@@ -60,10 +60,22 @@ def test_version_answer_returns_none_without_version_line():
     assert result is None
 
 
-def test_knowledge_first_reads_version_from_file_head(tmp_path):
-    import tempfile
-    from types import SimpleNamespace
+def test_version_answer_ignores_pri_lines_without_master_start():
+    pipeline = _pipeline()
+    located = _Located([
+        "[行3] 2026-11-26 10:46:14] [Atcmd_Decode_Cmd_C.. 1213] pri: CGPADDR cid[1] addr[100.69.82.107]",
+        "[行1998] [MASTER_Start 0259] pri: 2.6.11.2_L3C_10",
+    ])
+    result = pipeline._answer_version_directly(
+        [{"title": "设备端", "section": "1. 日志搜索版本号"}], located, [],
+    )
+    assert result is not None
+    assert "2.6.11.2" in result["summary"]
+    assert "100.69.82.107" not in result["summary"]
 
+
+
+def test_knowledge_first_reads_version_from_file_head(tmp_path):
     log = tmp_path / "big.log"
     body = "\n".join(
         ["[MASTER_Start 0259] pri: 2.6.11.2_L3C_10"]

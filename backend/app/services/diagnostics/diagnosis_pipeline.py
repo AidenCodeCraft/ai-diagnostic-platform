@@ -388,7 +388,9 @@ class DiagnosisPipeline:
         best: Optional[tuple[str, str]] = None
         for snippet in located.snippets:
             lowered = snippet.lower()
-            if "master_start" not in lowered and "pri:" not in lowered:
+            # 只认 MASTER_Start 版本行；其它带 pri: 的日志行（如 AT 命令回显）
+            # 里的数字/IP 不是程序版本号。
+            if "master_start" not in lowered:
                 continue
             match = self._VERSION_NUMBER_RE.search(snippet)
             if match:
