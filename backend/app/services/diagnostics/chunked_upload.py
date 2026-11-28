@@ -193,6 +193,7 @@ class ChunkedUploadService:
                     project_id=meta.get("project_id"),
                     upload_user_id=meta.get("upload_user_id"),
                     description=meta.get("description"),
+                    request_id=meta.get("request_id"),
                 )
             meta["completed"] = True
             self._write_meta(path, meta)

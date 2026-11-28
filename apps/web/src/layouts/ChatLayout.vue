@@ -94,11 +94,12 @@
             :messages="displayMessages" :loading="loadingPhase !== 'idle'" :isEmpty="displayMessages.length === 0"
             :chatId="currentChatId"
             @previewFile="previewFile" @openKnowledge="openKnowledge" @regenerate="handleRegenerate" @editSend="handleEditSend" @retryAnalysis="handleRetryAnalysis"
+            @reupload="handleReupload"
             @switchVersion="handleSwitchVersion"
             @annotate="handleAnnotate"
             @selectClarification="onSelectClarification" />
           <div class="input-wrapper">
-            <ChatInputArea v-model="inputText" :files="attachedFiles" :images="attachedImages"
+            <ChatInputArea ref="inputAreaRef" v-model="inputText" :files="attachedFiles" :images="attachedImages"
               :selectedModel="selectedModel"
               :isUploading="isUploading" :canReport="canGenerateReport" :hasMessages="messages.length > 0"
               :isStreaming="loadingPhase === 'streaming'"
@@ -304,6 +305,7 @@ const sidebarRef = ref<InstanceType<typeof ChatSidebar>>()
 const chatMenuChat = computed(() => recentChats.value.find(c => c.id === chatMenu.chatId))
 
 const msgListRef = ref<InstanceType<typeof ChatMessageList>>()
+const inputAreaRef = ref<InstanceType<typeof ChatInputArea>>()
 
 const isUploading = computed(() => attachedFiles.value.some(f => f.status === 'uploading'))
 const analysisMode = computed<'chat' | 'diagnose'>(() => attachedFiles.value.length > 0 ? 'diagnose' : 'chat')
@@ -479,6 +481,7 @@ async function selectChat(id: number, options: { navigate?: boolean; silent?: bo
         errorMessage: m.error_message || '',
         analysisId: m.analysis_id ?? undefined,
         logId: m.log_id ?? undefined,
+        requestId: m.request_id ?? undefined,
       }
       
       // 恢复持久化的思维链数据（短内容默认展开，长内容折叠）
@@ -900,9 +903,13 @@ function waitForAnalysis(
 /** 预处理进度轮询的停止函数，按 logId 存放（分析结束即停） */
 const ingestStops = new Map<number, () => void>()
 
-/** 大文件走分片上传的阈值与分片大小（与后端 CHUNK_SIZE 一致） */
-const CHUNK_THRESHOLD = 32 * 1024 * 1024
+/** 大文件走分片上传的阈值与分片大小（与后端 CHUNK_SIZE 一致）
+ * 12MB 级别的日志单请求直传在网关/后台标签页下容易卡住，阈值降到 8MB 走分片。 */
+const CHUNK_THRESHOLD = 8 * 1024 * 1024
 const CHUNK_SIZE = 8 * 1024 * 1024
+/** 单请求上传的超时与“无进度”上限 */
+const UPLOAD_TIMEOUT_MS = 120000
+const UPLOAD_STALL_MS = 60000
 
 function newRequestId(): string {
   try {
@@ -912,12 +919,12 @@ function newRequestId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
 }
 
-/** 上传单个日志：小文件直传，大文件分片（断点续传），返回后端 log id */
-async function uploadLogFile(fa: FileAttachment, text: string): Promise<number> {
+/** 上传单个日志：小文件直传，大文件分片（断点续传），返回后端 log id。
+ *  requestId 是幂等键：服务端同一 request_id 只会产生一条日志。 */
+async function uploadLogFile(fa: FileAttachment, text: string, requestId: string, chatId: number): Promise<number> {
   const file = fa.file
   if (file.size > CHUNK_THRESHOLD) {
     const fingerprint = `${fa.name}:${file.size}:${file.lastModified}`
-    const requestId = newRequestId()
     const init = await chatApi.initChunkedUpload({
       filename: fa.name,
       size: file.size,
@@ -926,6 +933,9 @@ async function uploadLogFile(fa: FileAttachment, text: string): Promise<number> 
       request_id: requestId,
     })
     const uploadId: string = init.data.upload_id
+    savePendingUpload(chatId, {
+      requestId, fileName: fa.name, size: file.size, fingerprint, uploadId,
+    })
     const chunkSize = Number(init.data.chunk_size) || CHUNK_SIZE
     const total = Number(init.data.total_chunks) || Math.ceil(file.size / chunkSize)
     const received = new Set<number>((init.data.received || []).map((n: any) => Number(n)))
@@ -944,13 +954,100 @@ async function uploadLogFile(fa: FileAttachment, text: string): Promise<number> 
   const fd = new FormData()
   fd.append('file', file)
   fd.append('description', text)
-  const resp = await client.post('/logs/upload', fd, {
-    timeout: 300000,
-    onUploadProgress: (e) => {
-      if (e.total) fa.progress = Math.round((e.loaded / e.total) * 100)
-    },
-  })
-  return Number(resp.data?.id)
+  fd.append('request_id', requestId)
+
+  // 单请求上传：120s 总超时 + 60s 无进度中止，避免页面无限等待
+  const controller = new AbortController()
+  let lastProgressAt = Date.now()
+  const watchdog = window.setInterval(() => {
+    if (Date.now() - lastProgressAt > UPLOAD_STALL_MS) {
+      controller.abort()
+    }
+  }, 5000)
+  const startedAt = Date.now()
+  try {
+    const resp = await client.post('/logs/upload', fd, {
+      timeout: UPLOAD_TIMEOUT_MS,
+      signal: controller.signal,
+      onUploadProgress: (e) => {
+        lastProgressAt = Date.now()
+        fa.progress = e.total ? Math.round((e.loaded / e.total) * 100) : Math.min(99, fa.progress + 1)
+      },
+    })
+    console.info(`[upload] ${fa.name} ok in ${Date.now() - startedAt}ms request_id=${requestId}`)
+    return Number(resp.data?.id)
+  } catch (e: any) {
+    if (controller.signal.aborted) {
+      console.warn(`[upload] ${fa.name} stalled for ${UPLOAD_STALL_MS}ms, aborted request_id=${requestId}`)
+      throw new Error(`上传 ${Math.round(UPLOAD_STALL_MS / 1000)} 秒没有进度，已自动中止，请重试`)
+    }
+    console.warn(`[upload] ${fa.name} failed after ${Date.now() - startedAt}ms request_id=${requestId}`, e)
+    throw e
+  } finally {
+    window.clearInterval(watchdog)
+  }
+}
+
+/** 上传失败/恢复失败时提示用户重新选择文件（由 ChatInputArea 打开文件选择器） */
+function handleReupload(msg: any) {
+  const name = msg?.files?.[0]?.name
+  ElMessage.info(name ? `请重新选择日志文件：${name}` : '请选择要重新上传的日志文件')
+  inputAreaRef.value?.openFilePicker?.()
+}
+
+function pendingUploadKey(chatId: number) {
+  return `dsh:pendingUpload:${chatId}`
+}
+
+/** 记录“上传进行中”的本地锚点：刷新后可据此续传或找回日志 */
+function savePendingUpload(chatId: number, rec: {
+  requestId: string
+  fileName: string
+  size: number
+  fingerprint: string
+  uploadId?: string
+}) {
+  try {
+    localStorage.setItem(pendingUploadKey(chatId), JSON.stringify({ ...rec, startedAt: Date.now() }))
+  } catch { /* ignore quota/private mode */ }
+}
+
+function loadPendingUpload(chatId: number): any {
+  try {
+    const raw = localStorage.getItem(pendingUploadKey(chatId))
+    return raw ? JSON.parse(raw) : null
+  } catch { return null }
+}
+
+function clearPendingUpload(chatId: number) {
+  try { localStorage.removeItem(pendingUploadKey(chatId)) } catch { /* ignore */ }
+}
+
+/** 刷新恢复：没有 log_id 时按 upload_id / request_id 找回服务端已存在的日志 */
+async function recoverUploadedLog(chatId: number, pending: any): Promise<number | null> {
+  const rec = loadPendingUpload(chatId)
+  const requestId = pending?.requestId || rec?.requestId
+  if (rec?.uploadId) {
+    try {
+      const { data } = await chatApi.getChunkedUploadStatus(rec.uploadId)
+      const total = Number(data.total_chunks || 0)
+      const received = Number(data.received_count || 0)
+      if (total > 0 && received >= total) {
+        const done = await chatApi.completeChunkedUpload(rec.uploadId)
+        const id = Number(done.data?.id)
+        if (id) return id
+      }
+    } catch (e) {
+      console.warn('[resume] chunked upload status failed:', e)
+    }
+  }
+  if (requestId) {
+    try {
+      const { data } = await chatApi.getLogByRequest(requestId)
+      if (data?.id) return Number(data.id)
+    } catch { /* not found */ }
+  }
+  return null
 }
 
 /** 把分析结果渲染成回答文本（与 processFiles 原逻辑一致） */
@@ -1080,12 +1177,48 @@ async function resumeSessionAnalysis(chatId: number) {
     pending.thinking.active = true
     if (!pending.thinking.text) pending.thinking.text = '正在恢复上次分析…'
 
+    // 1) 没有 log_id：说明上次卡在上传阶段。先按 upload_id / request_id 找回日志；
+    //    找不回则明确提示重新上传，而不是“服务端没有任务记录”。
+    if (!pending.logId) {
+      const recovered = await recoverUploadedLog(chatId, pending)
+      if (!recovered) {
+        await markAnalysisFailed(chatId, pending, '上次上传未完成，请重新上传日志')
+        return
+      }
+      pending.logId = recovered
+      if (pending._dbId != null) {
+        chatApi.updateMessage(chatId, pending._dbId, {
+          log_id: recovered, status: 'pending',
+        }).catch(() => { /* ignore */ })
+      }
+      clearPendingUpload(chatId)
+      console.info(`[resume] recovered upload for chat ${chatId} -> log ${recovered}`)
+    }
+
     let analysis: any = null
     try {
       const { data } = await chatApi.getSessionAnalysis(chatId)
       analysis = data?.analysis || null
     } catch (e) {
       console.warn('[resumeSessionAnalysis] query failed:', e)
+    }
+
+    // 2) 页面可能死在「上传成功 → 建分析任务」之间：有 log_id 但没有任务就补建
+    if (!analysis && pending.logId) {
+      const prevUser = [...list].reverse().find((m: any) => m.role === 'user')
+      const query = String(prevUser?.content || '').replace(/\n?\[上传文件:.*?\]/g, '').trim()
+      const queued = await chatApi.runAnalysisAsync(pending.logId, selectedModel.value, query, {
+        requestId: newRequestId(),
+        sessionId: chatId,
+      })
+      analysis = { id: queued.data?.id, status: queued.data?.status || 'pending' }
+      pending.analysisId = analysis.id
+      if (pending._dbId != null) {
+        chatApi.updateMessage(chatId, pending._dbId, {
+          analysis_id: analysis.id, status: 'pending',
+        }).catch(() => { /* ignore */ })
+      }
+      console.info(`[resume] recreated analysis ${analysis.id} for log ${pending.logId}`)
     }
 
     if (!analysis) {
@@ -1169,131 +1302,133 @@ async function handleRetryAnalysis(msg: any) {
 
 async function processFiles(files: FileAttachment[], text: string, chatId: number) {
   setLoadingPhase(chatId, 'uploading')
+  const queryText = text.replace(/\n?\[上传文件:.*?\]/g, '').trim()
+  const prepared: any[] = []
 
-  // 并发上传所有文件
-  const uploadResults = await Promise.allSettled(
-    files.map(async (fa) => {
-      fa.status = 'uploading'
-      try {
-        const logId = await uploadLogFile(fa, text)
-        fa.status = 'parsing'
-        if (import.meta.env.DEV) console.log(`[processFiles] upload OK: ${fa.name} → logId=${logId}`)
-        if (!logId || logId <= 0) {
-          throw new Error(`服务器返回了无效的日志ID: ${logId}`)
-        }
-        // 上传成功后立刻跟预处理链的真实进度：解析 → 模板 → 压缩 → 收尾
-        ingestStops.set(
-          logId,
-          watchIngestProgress(
-            logId,
-            (id) => client.get(`/logs/${id}/ingest-status`).then((r) => r.data),
-            (progress) => {
-              fa.ingest = progress
-              if (progress.failed) {
-                fa.status = 'error'
-                fa.error = `预处理失败（${progress.stage || '未知阶段'}）`
-              }
-            },
-          ),
-        )
-        return { fa, logId, ok: true }
-      } catch (e: any) {
-        fa.status = 'error'
-        fa.error = formatApiError(e)
-        if (import.meta.env.DEV) console.error(`[processFiles] upload FAIL: ${fa.name}`, fa.error)
-        return { fa, logId: 0, ok: false, error: e }
+  // 串行处理每个文件：先落「上传意图」，再上传；任一步失败都写失败态
+  for (const fa of files) {
+    fa.status = 'uploading'
+    const requestId = newRequestId()
+    const startedAt = Date.now()
+    const pId = `pending-${startedAt}-${Math.random().toString(36).slice(2, 6)}`
+    messageIds.add(pId)
+    const chatMsgs = ensureChatMessages(chatId)
+    chatMsgs.push({
+      id: pId,
+      role: 'assistant',
+      content: '',
+      createdAt: startedAt,
+      status: 'pending',
+      requestId,
+      thinking: { elapsed: 0, active: true, text: '正在读取日志文件并提取关键事件…' },
+      sources: [] as ChatSource[],
+    })
+    const processingMsg = chatMsgs[chatMsgs.length - 1]
+
+    // 关键：上传前先把 pending 意图落库（带 request_id）。即使上传响应丢失、
+    // 页面被刷新，刷新后也能凭 request_id 找回日志，或明确提示“上传未完成”。
+    try {
+      const { data: saved } = await chatApi.saveMessage(
+        chatId, 'assistant', '', undefined, undefined, undefined, undefined, undefined,
+        { status: 'pending', request_id: requestId },
+      )
+      if (saved?.id != null) processingMsg._dbId = saved.id
+    } catch (e) {
+      console.warn('[processFiles] save upload intent failed:', e)
+    }
+
+    savePendingUpload(chatId, {
+      requestId,
+      fileName: fa.name,
+      size: fa.file.size,
+      fingerprint: `${fa.name}:${fa.file.size}:${fa.file.lastModified}`,
+    })
+
+    try {
+      const logId = await uploadLogFile(fa, text, requestId, chatId)
+      if (!logId || logId <= 0) throw new Error(`服务器返回了无效的日志ID: ${logId}`)
+      fa.status = 'parsing'
+      processingMsg.logId = logId
+      if (processingMsg._dbId != null) {
+        chatApi.updateMessage(chatId, processingMsg._dbId, {
+          log_id: logId, request_id: requestId, status: 'pending',
+        }).catch(() => { /* 失败态已在下方兜底 */ })
       }
-    }),
-  )
+      clearPendingUpload(chatId)
+      ingestStops.set(
+        logId,
+        watchIngestProgress(
+          logId,
+          (id) => client.get(`/logs/${id}/ingest-status`).then((r) => r.data),
+          (progress) => {
+            fa.ingest = progress
+            if (progress.failed) {
+              fa.status = 'error'
+              fa.error = `预处理失败（${progress.stage || '未知阶段'}）`
+            }
+          },
+        ),
+      )
+      prepared.push({ fa, logId, msg: processingMsg, queryText })
+    } catch (e: any) {
+      // 上传失败但服务端可能已建日志（响应在客户端丢失）：按 request_id 兜底找回
+      let recoveredLogId: number | null = null
+      try {
+        const { data: found } = await chatApi.getLogByRequest(requestId)
+        if (found?.id) recoveredLogId = Number(found.id)
+      } catch { /* not found */ }
 
-  // 检查是否有成功上传的
-  const succeeded = uploadResults.filter(
-    (r): r is PromiseFulfilledResult<{ fa: FileAttachment; logId: number; ok: true }> =>
-      r.status === 'fulfilled' && r.value.ok,
-  )
-  const failed = uploadResults.filter(
-    (r): r is PromiseFulfilledResult<{ fa: FileAttachment; logId: number; ok: false; error: any }> =>
-      r.status === 'fulfilled' && !r.value.ok,
-  )
+      if (recoveredLogId) {
+        console.info(`[processFiles] recovered lost upload ${fa.name} -> log ${recoveredLogId}`)
+        fa.status = 'parsing'
+        processingMsg.logId = recoveredLogId
+        if (processingMsg._dbId != null) {
+          chatApi.updateMessage(chatId, processingMsg._dbId, {
+            log_id: recoveredLogId, status: 'pending',
+          }).catch(() => { /* ignore */ })
+        }
+        clearPendingUpload(chatId)
+        prepared.push({ fa, logId: recoveredLogId, msg: processingMsg, queryText })
+        continue
+      }
 
-  // 为失败的显示错误消息
-  for (const r of failed) {
-    addMessage('assistant', `❌ 上传 \`${r.value.fa.name}\` 失败：${formatApiError(r.value.error)}`, undefined, chatId)
+      clearPendingUpload(chatId)
+      const errText = `上传 \`${fa.name}\` 失败：${formatApiError(e)}`
+      await markAnalysisFailed(chatId, processingMsg, errText)
+      fa.status = 'error'
+      fa.error = formatApiError(e)
+    }
   }
 
-  if (succeeded.length === 0) {
+  if (prepared.length === 0) {
     setLoadingPhase(chatId, 'idle')
     return
   }
 
   setLoadingPhase(chatId, 'analyzing')
 
-  // 并发执行所有分析
+  // 并发执行所有分析（沿用上传阶段已建好的消息对象）
   await Promise.allSettled(
-    succeeded.map(async (item: any) => {
-      const { fa, logId } = item
-      const analysisStartedAt = Date.now()
-      const pId = analysisStartedAt.toString()
-      messageIds.add(pId)
-      const chatMsgs = ensureChatMessages(chatId)
-      chatMsgs.push({
-        id: pId,
-        role: 'assistant',
-        content: '',
-        createdAt: analysisStartedAt,
-        status: 'pending',
-        logId,
-        thinking: {
-          elapsed: 0,
-          active: true,
-          text: '正在读取日志文件并提取关键事件…',
-        },
-        sources: [] as ChatSource[],
-      })
-      const processingMsg = chatMsgs[chatMsgs.length - 1]
-
+    prepared.map(async (item: any) => {
+      const { fa, logId, msg: processingMsg, queryText: itemQuery } = item
+      const analysisStartedAt = Number(processingMsg.createdAt) || Date.now()
       const seenPhases = new Set<string>()
-      const updateThinking = (text: string) => {
-        // 思维链呈现 Agent 真实进度：按阶段追加，形成执行轨迹
-        if (!seenPhases.has(text)) {
-          seenPhases.add(text)
-          const prev = processingMsg.thinking.text
-          processingMsg.thinking.text = prev ? `${prev}\n${text}` : text
+      const updateThinking = (thinkingText: string) => {
+        if (!seenPhases.has(thinkingText)) {
+          seenPhases.add(thinkingText)
+          const prev = processingMsg.thinking?.text || ''
+          processingMsg.thinking.text = prev ? `${prev}\n${thinkingText}` : thinkingText
         }
-        processingMsg.thinking.elapsed = Math.max(1, Math.round((Date.now() - analysisStartedAt) / 1000))
+        processingMsg.thinking.elapsed = Math.max(
+          1, Math.round((Date.now() - analysisStartedAt) / 1000),
+        )
         if (currentChatId.value === chatId) msgListRef.value?.scrollToBottom()
-      }
-
-      // 安全校验：确保 logId 有效
-      if (!logId || logId <= 0) {
-        processingMsg.content = `❌ 分析 \`${fa.name}\` 失败：日志ID无效 (${logId})`
-        processingMsg.thinking.elapsed = 1
-        processingMsg.thinking.active = false
-        fa.status = 'error'
-        fa.error = `无效的日志ID: ${logId}`
-        return
       }
 
       try {
         updateThinking('正在解析日志并提取关键错误片段…')
-
-        // 先落一条 pending 占位消息：即使这一步之后刷新/断网，刷新后仍能看到
-        // “分析未完成”并可直接重试（带 log_id，后端可重新建任务）。
-        try {
-          const { data: saved } = await chatApi.saveMessage(
-            chatId, 'assistant', '', undefined, undefined, undefined, undefined, undefined,
-            { status: 'pending', log_id: logId },
-          )
-          if (saved?.id != null) processingMsg._dbId = saved.id
-        } catch (e) {
-          console.warn('[processFiles] save pending message failed:', e)
-        }
-
-        if (import.meta.env.DEV) console.log(`[processFiles] runAnalysisAsync: logId=${logId} model=${selectedModel.value} query=${text?.slice(0, 50)}`)
-        // 提问文本去掉文件标签，避免干扰后端按用户问题检索/分析
-        const queryText = text.replace(/\n?\[上传文件:.*?\]/g, '').trim()
         const requestId = newRequestId()
-        const queued = await chatApi.runAnalysisAsync(logId, selectedModel.value, queryText, {
+        const queued = await chatApi.runAnalysisAsync(logId, selectedModel.value, itemQuery, {
           requestId,
           sessionId: chatId,
         })
@@ -1302,17 +1437,17 @@ async function processFiles(files: FileAttachment[], text: string, chatId: numbe
         processingMsg.analysisId = analysisId
         if (processingMsg._dbId != null) {
           chatApi.updateMessage(chatId, processingMsg._dbId, {
-            analysis_id: analysisId,
-            log_id: logId,
-            status: 'pending',
-          }).catch(() => {})
+            analysis_id: analysisId, log_id: logId, status: 'pending',
+          }).catch(() => { /* ignore */ })
         }
         updateThinking('规则引擎匹配 + 知识库检索中…')
 
         const detail = await waitForAnalysis(analysisId, updateThinking)
         if (detail) {
           lastAnalysisByChat.set(chatId, detail)
-          processingMsg.thinking.elapsed = Math.max(1, Math.round((Date.now() - analysisStartedAt) / 1000))
+          processingMsg.thinking.elapsed = Math.max(
+            1, Math.round((Date.now() - analysisStartedAt) / 1000),
+          )
           await applyAnalysisResult(chatId, processingMsg, detail, fa.name)
           fa.status = 'done'
           ingestStops.get(logId)?.()
@@ -1320,18 +1455,20 @@ async function processFiles(files: FileAttachment[], text: string, chatId: numbe
         }
       } catch (e: any) {
         const errText = `分析 \`${fa.name}\` 失败：${formatApiError(e)}`
-        processingMsg.thinking.elapsed = Math.max(1, Math.round((Date.now() - analysisStartedAt) / 1000))
+        processingMsg.thinking.elapsed = Math.max(
+          1, Math.round((Date.now() - analysisStartedAt) / 1000),
+        )
         await markAnalysisFailed(chatId, processingMsg, errText)
         fa.status = 'error'
         fa.error = e.response?.data?.detail || e.message
         ingestStops.get(logId)?.()
         ingestStops.delete(logId)
       }
+
       if (currentChatId.value === chatId) msgListRef.value?.scrollToBottom()
     }),
   )
 }
-
 async function streamChat(text: string, chatId: number, reuseMsg?: any, imageIds?: number[]) {
   const thinkStart = Date.now()
   const aId = thinkStart.toString()

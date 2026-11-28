@@ -37,6 +37,7 @@ def upload_log(
     device: Optional[str] = Form(default=None),
     version: Optional[str] = Form(default=None),
     description: Optional[str] = Form(default=None),
+    request_id: Optional[str] = Form(default=None),
     db: Session = Depends(get_db_session),
 ) -> Log:
     """Upload a log file and persist the metadata in the database."""
@@ -48,6 +49,7 @@ def upload_log(
             device=device,
             version=version,
             description=description,
+            request_id=request_id,
         )
     except LogUploadError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
@@ -149,6 +151,15 @@ def pipeline_health(
     from app.services.diagnostics.pipeline_metrics import PipelineMetrics
 
     return PipelineMetrics(db).snapshot(window_hours=window_hours)
+
+
+@router.get("/by-request/{request_id}", response_model=LogResponse)
+def get_log_by_request(request_id: str, db: Session = Depends(get_db_session)) -> Log:
+    """按客户端上传幂等键查日志：刷新恢复时用它在“上传成功但页面已丢失”后找回 log_id。"""
+    log = LogService(db).get_log_by_request(request_id)
+    if not log:
+        raise HTTPException(status_code=404, detail="log not found for request_id")
+    return log
 
 
 @router.get("/{log_id}/ingest-status")

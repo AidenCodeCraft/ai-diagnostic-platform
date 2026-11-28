@@ -109,6 +109,7 @@ def add_message(
             error_message=body.get("error_message"),
             analysis_id=body.get("analysis_id"),
             log_id=body.get("log_id"),
+            request_id=body.get("request_id"),
             user_id=user_id,
         )
     except ValueError as exc:

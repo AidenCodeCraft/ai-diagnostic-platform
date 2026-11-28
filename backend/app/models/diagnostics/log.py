@@ -30,6 +30,8 @@ class Log(Base):
     device = Column(String(100), nullable=True)
     version = Column(String(50), nullable=True)
     description = Column(String(500), nullable=True)
+    # 上传幂等键：同一 request_id 重复上传返回同一条日志，避免孤儿日志
+    request_id = Column(String(64), nullable=True, index=True)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     updated_at = Column(
         DateTime,

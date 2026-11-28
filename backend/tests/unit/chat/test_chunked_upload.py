@@ -79,3 +79,74 @@ def test_append_version_lines_skipped_without_version_question():
         "base", ["[MASTER_Start 0259] pri: 2.6.11.2"], "为什么设备离线？",
     )
     assert out == "base"
+
+
+def test_upload_request_id_is_idempotent(client, db_session):
+    """同一 request_id 重复上传只产生一条日志（刷新重试不会留孤儿 log）。"""
+    from app.models import Log
+
+    data = _log_bytes()
+    first = client.post(
+        "/api/v1/logs/upload",
+        files={"file": ("a.log", data, "text/plain")},
+        data={"request_id": "rid-idem-1", "description": "版本"},
+    )
+    second = client.post(
+        "/api/v1/logs/upload",
+        files={"file": ("a.log", data, "text/plain")},
+        data={"request_id": "rid-idem-1", "description": "版本"},
+    )
+    assert first.status_code == 200, first.text
+    assert second.status_code == 200, second.text
+    assert first.json()["id"] == second.json()["id"]
+
+    rows = db_session.query(Log).filter(Log.request_id == "rid-idem-1").all()
+    assert len(rows) == 1
+
+    found = client.get("/api/v1/logs/by-request/rid-idem-1")
+    assert found.status_code == 200
+    assert found.json()["id"] == first.json()["id"]
+    assert client.get("/api/v1/logs/by-request/not-exist").status_code == 404
+
+
+def test_chunked_upload_keeps_request_id(client):
+    """分片上传完成时把 init 的 request_id 落到日志行，刷新可按 request_id 找回。"""
+    data = _log_bytes()
+    init = client.post(
+        "/api/v1/logs/uploads/init",
+        json={"filename": "chunk-rid.log", "size": len(data), "request_id": "rid-chunk-1"},
+    )
+    assert init.status_code == 200, init.text
+    upload_id = init.json()["upload_id"]
+    assert client.put(
+        f"/api/v1/logs/uploads/{upload_id}/chunks/0",
+        content=data,
+        headers={"Content-Type": "application/octet-stream"},
+    ).status_code == 200
+    done = client.post(f"/api/v1/logs/uploads/{upload_id}/complete")
+    assert done.status_code == 200, done.text
+
+    found = client.get("/api/v1/logs/by-request/rid-chunk-1")
+    assert found.status_code == 200
+    assert found.json()["id"] == done.json()["id"]
+
+
+def test_message_persists_upload_request_id(client):
+    session = client.post("/api/v1/chat-sessions", json={"title": "upload-resume"})
+    assert session.status_code == 201, session.text
+    session_id = session.json()["id"]
+
+    created = client.post(
+        f"/api/v1/chat-sessions/{session_id}/messages",
+        json={
+            "role": "assistant", "content": "", "status": "pending",
+            "request_id": "rid-msg-1",
+        },
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["request_id"] == "rid-msg-1"
+
+    listed = client.get(f"/api/v1/chat-sessions/{session_id}/messages")
+    assert listed.status_code == 200
+    assert listed.json()[-1]["request_id"] == "rid-msg-1"
+

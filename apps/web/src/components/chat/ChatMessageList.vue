@@ -80,6 +80,7 @@
           <div v-if="msg.role === 'assistant' && msg.status === 'failed'" class="msg-failed">
             <div class="msg-failed-text">{{ msg.errorMessage || '分析失败，可重试' }}</div>
             <button v-if="msg.logId" class="msg-retry-btn" @click="emit('retryAnalysis', msg)">重试分析</button>
+            <button v-else class="msg-retry-btn" @click="emit('reupload', msg)">重新上传</button>
           </div>
           <div v-if="msg.role === 'assistant' && msg.content && !msg.thinking?.active && !loading"
             class="message-actions">
@@ -235,6 +236,8 @@ const emit = defineEmits<{
   (e: 'annotate', msg: any): void
   /** 失败分析消息重试（沿用消息上的 logId 重新建任务） */
   (e: 'retryAnalysis', msg: any): void
+  /** 上传阶段就失败（没有 logId）：重新选择文件上传 */
+  (e: 'reupload', msg: any): void
 }>()
 
 // ── 引用文档 Tooltip ──────────────────────────────────────────

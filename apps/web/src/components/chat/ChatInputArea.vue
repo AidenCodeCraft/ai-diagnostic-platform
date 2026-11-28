@@ -73,7 +73,7 @@
               <path
                 d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
             </svg>
-            <input type="file" accept=".log,.txt,.zip" @change="$emit('fileInput', $event)" hidden multiple />
+            <input ref="fileInputRef" type="file" accept=".log,.txt,.zip" @change="$emit('fileInput', $event)" hidden multiple />
           </label>
           <button v-if="isStreaming" class="action-btn stop-btn" title="停止生成" @click="$emit('stop')">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="none">
@@ -240,6 +240,14 @@ function statusText(fa: FileAttachment): string {
     default: return ''
   }
 }
+
+// 供父组件（失败消息的「重新上传」）主动打开文件选择器
+const fileInputRef = ref<HTMLInputElement>()
+function openFilePicker() {
+  fileInputRef.value?.click()
+}
+
+defineExpose({ openFilePicker })
 </script>
 
 <style scoped>

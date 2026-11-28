@@ -107,6 +107,7 @@ class ChatService:
         error_message: Optional[str] = None,
         analysis_id: Optional[int] = None,
         log_id: Optional[int] = None,
+        request_id: Optional[str] = None,
     ) -> ChatMessage:
         session = self.get_session(session_id, user_id)  # 归属校验
         msg = ChatMessage(
@@ -116,6 +117,7 @@ class ChatService:
             image_ids=image_ids or None,
             status=status or "ok", error_message=error_message,
             analysis_id=analysis_id, log_id=log_id,
+            request_id=request_id,
         )
         self.db.add(msg)
         # 会话更新时间随消息刷新，侧栏「最近对话」按此倒序排列
@@ -140,6 +142,7 @@ class ChatService:
         allowed = {
             "content", "sources", "thinking", "versions", "active_version",
             "image_ids", "status", "error_message", "analysis_id", "log_id",
+            "request_id",
         }
         clearable = {"error_message"}
         for key, value in (fields or {}).items():

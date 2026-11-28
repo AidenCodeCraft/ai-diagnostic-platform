@@ -60,7 +60,9 @@ def _apply_compat_migrations() -> None:
         ("chat_messages", "error_message", "TEXT"),
         ("chat_messages", "analysis_id", "INTEGER"),
         ("chat_messages", "log_id", "INTEGER"),
+        ("chat_messages", "request_id", "VARCHAR(64)"),
         ("analyses", "request_id", "VARCHAR(64)"),
+        ("logs", "request_id", "VARCHAR(64)"),
         ("users", "theme", "VARCHAR(20)"),
     ]
 

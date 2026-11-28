@@ -31,6 +31,8 @@ export interface ChatMessage {
   /** 关联的异步分析任务（chat_sessions/{id}/analysis 恢复用） */
   analysis_id?: number | null
   log_id?: number | null
+  /** 上传幂等键：上传前即落库，刷新后可据此找回日志 */
+  request_id?: string | null
   created_at: string
 }
 
@@ -91,6 +93,7 @@ export const chatApi = {
       error_message?: string | null
       analysis_id?: number | null
       log_id?: number | null
+      request_id?: string | null
     },
   ) {
     return client.post<ChatMessage>(`/chat-sessions/${sessionId}/messages`, {
@@ -110,8 +113,13 @@ export const chatApi = {
     error_message?: string | null
     analysis_id?: number | null
     log_id?: number | null
+    request_id?: string | null
   }) {
     return client.put<ChatMessage>(`/chat-sessions/${sessionId}/messages/${messageId}`, payload)
+  },
+  /** 按上传幂等键查日志（刷新恢复：上传成功但页面已丢失时找回 log_id） */
+  getLogByRequest(requestId: string) {
+    return client.get(`/logs/by-request/${encodeURIComponent(requestId)}`, { timeout: 15000 })
   },
   /** 会话最近一次文件分析任务（刷新恢复用） */
   getSessionAnalysis(sessionId: number) {

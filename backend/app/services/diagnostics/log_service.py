@@ -40,8 +40,25 @@ class LogService:
         device: Optional[str] = None,
         version: Optional[str] = None,
         description: Optional[str] = None,
+        request_id: Optional[str] = None,
     ) -> Log:
-        """Persist an uploaded log file and create a database record."""
+        """Persist an uploaded log file and create a database record.
+
+        request_id 是客户端生成的幂等键：同一 request_id 重复上传（例如刷新后
+        重试）直接返回已存在的日志，避免产生孤儿日志与重复预处理。
+        """
+        if request_id:
+            existing = (
+                self.db.query(Log)
+                .filter(Log.request_id == request_id)
+                .order_by(Log.id.asc())
+                .first()
+            )
+            if existing is not None:
+                logger.info(
+                    "[upload] idempotent hit: request_id=%s log_id=%s", request_id, existing.id,
+                )
+                return existing
         upload_dir = self._resolve_upload_dir()
         upload_dir.mkdir(parents=True, exist_ok=True)
 
@@ -87,6 +104,7 @@ class LogService:
             device=device,
             version=version,
             description=description,
+            request_id=request_id,
         )
         self.db.add(log)
         self.db.commit()
@@ -127,6 +145,16 @@ class LogService:
 
     def get_log(self, log_id: int) -> Optional[Log]:
         return self.db.query(Log).filter(Log.id == log_id).first()
+
+    def get_log_by_request(self, request_id: str) -> Optional[Log]:
+        if not request_id:
+            return None
+        return (
+            self.db.query(Log)
+            .filter(Log.request_id == request_id)
+            .order_by(Log.id.asc())
+            .first()
+        )
 
     # ------------------------------------------------------------------
     # Update

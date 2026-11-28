@@ -45,4 +45,6 @@ class ChatMessage(Base):
     # 附件分析消息关联的分析任务与日志，用于刷新后恢复轮询/重试
     analysis_id = Column(Integer, nullable=True)
     log_id = Column(Integer, nullable=True)
+    # 上传幂等键：前端在发起上传前生成并随消息落库，刷新后可据此找回日志
+    request_id = Column(String(64), nullable=True, index=True)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
