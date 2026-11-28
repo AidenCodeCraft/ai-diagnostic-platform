@@ -1,0 +1,60 @@
+from types import SimpleNamespace
+
+from app.services.diagnostics.diagnosis_pipeline import DiagnosisPipeline
+
+
+class _Located:
+    def __init__(self, snippets):
+        self.snippets = snippets
+        self.hit_lines = list(range(1, len(snippets) + 1))
+        self.matched_keywords = ["master_start"]
+        self.scanned_lines = 100
+        self.hit_count = len(snippets)
+
+    @property
+    def text(self):
+        return "\n".join(self.snippets)
+
+
+def _pipeline():
+    pipeline = object.__new__(DiagnosisPipeline)
+    pipeline.model = "mock"
+    return pipeline
+
+
+def test_collect_keywords_from_snippet_backticks():
+    pipeline = _pipeline()
+    items = [{
+        "id": 17,
+        "title": "设备端",
+        "section": "1. 日志搜索版本号",
+        "snippet": "检索 `master_start`，命中 [MASTER_Start 0259] pri: 2.6.7.1G_L3C_10",
+    }]
+    keywords = pipeline._collect_keywords([(items[0], None)])
+    assert "master_start" in keywords
+    assert "版本" not in keywords
+
+
+def test_version_answer_prefers_actual_log_value():
+    pipeline = _pipeline()
+    located = _Located([
+        "[行2218] [2026-11-26 11:05:08] [MASTER_Start 0259] pri: 2.6.11.2_L3C_10",
+        "[行2219] next line",
+    ])
+    detections = [{"doc_id": 17, "title": "设备端", "verdict": "hit"}]
+    result = pipeline._answer_version_directly(
+        [{"title": "设备端", "section": "1. 日志搜索版本号"}], located, detections,
+    )
+    assert result is not None
+    assert "2.6.11.2" in result["summary"]
+    assert "2.6.7.1G" in result["root_cause"]
+    assert result["pipeline_stages"]["mode"] == "knowledge_first"
+    assert result["confidence"] > 0.9
+    assert result["trimmed_log"] == located.text
+
+
+def test_version_answer_returns_none_without_version_line():
+    pipeline = _pipeline()
+    located = _Located(["## 示例行 只是一段说明，没有版本行"])
+    result = pipeline._answer_version_directly([], located, [])
+    assert result is None

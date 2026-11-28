@@ -29,6 +29,7 @@ from app.services.knowledge.document_meta_service import KnowledgeSectionService
 from app.services.infrastructure.llm_service import LLMService
 from app.services.diagnostics.parser_service import LogParserService
 from app.services.diagnostics.knowledge_log_locator import KnowledgeLogLocator
+from app.services.diagnostics.keyword_context_locator import KeywordContextLocator
 from app.services.system.rule_engine import RuleEngine
 
 logger = get_logger(__name__)
@@ -106,6 +107,14 @@ class DiagnosisPipeline:
                     on_stage(text)
             except Exception:  # noqa: BLE001 - 进度回调失败不影响分析
                 logger.debug("[Pipeline] on_stage callback failed", exc_info=True)
+
+        # ═══════════════════════════════════════════════════════════
+        # 知识优先路径：问题 → 知识库关键字 → 日志上下文片段
+        # 大日志（~100MB）不应先做全量解析；只有定位不到关键字时才回退。
+        # ═══════════════════════════════════════════════════════════
+        knowledge_first = self._knowledge_first(file_path, user_query, notify)
+        if knowledge_first is not None:
+            return knowledge_first
 
         # ═══════════════════════════════════════════════════════════
         # Stage 1: 日志解析 → 结构化事件
@@ -229,6 +238,245 @@ class DiagnosisPipeline:
                 "knowledge_hits": len(knowledge_results),
                 "detections": len(detections),
                 "evidence": len(evidence),
+            },
+        }
+
+    # ==================================================================
+    # 知识优先：知识库 → 关键字 → 日志上下文（大日志不先全量解析）
+    # ==================================================================
+
+    _KNOWLEDGE_STOPWORDS = {
+        "日志", "设备", "平台", "分析", "问题", "错误", "版本", "关键字",
+        "搜索", "查看", "说明", "示例", "其中", "进行", "出现", "the",
+        "and", "for", "log", "error", "info", "warn",
+    }
+    _VERSION_NUMBER_RE = _re_module.compile(
+        r"\b(\d+(?:\.\d+){2,3})(?:[._-][A-Za-z0-9]+)*\b"
+    )
+
+    def _knowledge_first(
+        self, file_path: str, user_query: str, notify,
+    ) -> Optional[Dict[str, Any]]:
+        query = (user_query or "").strip()
+        if len(query) < 2:
+            return None
+        try:
+            items = self.knowledge.search(query, page_size=5).get("items", [])
+        except Exception as exc:  # noqa: BLE001 - 检索失败时回退旧流程
+            logger.warning("[Pipeline] 知识检索失败，回退全量流程: %s", exc)
+            return None
+        if not items:
+            logger.info("[Pipeline] 知识库无命中，回退全量流程")
+            return None
+
+        profile_items = []
+        for item in items:
+            profile = None
+            doc_id = item.get("id")
+            if doc_id is not None:
+                try:
+                    profile = self.profile_service.get(int(doc_id))
+                except Exception:  # noqa: BLE001
+                    profile = None
+            profile_items.append((item, profile))
+
+        keywords = self._collect_keywords(profile_items)
+        if not keywords:
+            logger.info("[Pipeline] 知识库未给出可定位关键字，回退全量流程")
+            return None
+
+        notify("① 已检索知识库，按关键字定位日志上下文…")
+        located = KeywordContextLocator().locate(file_path, keywords)
+        if not located.hit_count:
+            logger.info("[Pipeline] 日志未命中知识库关键字，回退全量流程")
+            return None
+
+        notify("② 已定位日志片段，结合知识库判断现象…")
+        detections = self._build_evidence_detections(profile_items, located)
+
+        if self._VERSION_QUERY_RE.search(query):
+            version_result = self._answer_version_directly(items, located, detections)
+            if version_result is not None:
+                notify("③ 已从日志中读取程序版本号")
+                return version_result
+
+        return self._answer_with_evidence(query, items, located, detections)
+
+    def _collect_keywords(self, profile_items: list) -> List[str]:
+        """从知识库命中项与诊断剧本中收集可定位日志的关键字。"""
+        raw: List[str] = []
+        for item, profile in profile_items:
+            if profile is not None:
+                for keyword in profile.log_keywords or []:
+                    raw.append(str(keyword))
+            text = " ".join(
+                str(item.get(key) or "") for key in ("title", "section", "snippet")
+            )
+            raw.extend(_re_module.findall(r"`([^`]{2,60})`", text))
+            raw.extend(_re_module.findall(r"[A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]+", text))
+
+        cleaned: List[str] = []
+        for keyword in raw:
+            token = keyword.strip().strip("`").lower()
+            if len(token) < 3 or token in self._KNOWLEDGE_STOPWORDS:
+                continue
+            if any(ch in token for ch in "[](){}|*+?\\^$"):
+                continue
+            if token not in cleaned:
+                cleaned.append(token)
+            if len(cleaned) >= 30:
+                break
+        return cleaned
+
+    def _build_evidence_detections(
+        self, profile_items: list, located,
+    ) -> List[Dict[str, Any]]:
+        detections: List[Dict[str, Any]] = []
+        for item, profile in profile_items:
+            keys = {
+                str(keyword).lower()
+                for keyword in (getattr(profile, "log_keywords", None) or [])
+            }
+            matched: List[Dict[str, Any]] = []
+            for snippet in (located.snippets if keys else []):
+                lowered = snippet.lower()
+                if not any(key in lowered for key in keys):
+                    continue
+                match = _re_module.match(r"\[行(\d+)\]", snippet)
+                matched.append({
+                    "line_no": int(match.group(1)) if match else 0,
+                    "text": snippet[:240],
+                    "via": "keyword",
+                    "section": str(item.get("section") or ""),
+                })
+                if len(matched) >= 10:
+                    break
+            detections.append({
+                "doc_id": int(item.get("id") or 0),
+                "title": str(item.get("title") or ""),
+                "supported": bool(matched),
+                "verdict": "hit" if matched else "miss",
+                "matched_lines": matched,
+                "keyword_hits": len(matched),
+                "pattern_hits": 0,
+                "expected": str(getattr(profile, "expected", "") or ""),
+                "root_cause": str(getattr(profile, "root_cause", "") or ""),
+                "solution": str(getattr(profile, "solution", "") or ""),
+                "confidence": float(getattr(profile, "confidence", 0.0) or 0.0),
+            })
+        return detections
+
+    def _answer_version_directly(
+        self, items: list, located, detections: List[Dict[str, Any]],
+    ) -> Optional[Dict[str, Any]]:
+        """版本类问题：直接从命中的版本行取值，不让 LLM 猜。"""
+        best: Optional[tuple[str, str]] = None
+        for snippet in located.snippets:
+            lowered = snippet.lower()
+            if "master_start" not in lowered and "pri:" not in lowered:
+                continue
+            match = self._VERSION_NUMBER_RE.search(snippet)
+            if match:
+                best = (match.group(1), snippet)
+                break
+        if best is None:
+            return None
+
+        version, line = best
+        top = items[0] if items else {}
+        title = str(top.get("title") or "设备端")
+        section = str(top.get("section") or "日志搜索版本号")
+        summary = (
+            "## 程序版本号\n"
+            f"从日志中按知识库关键字检索到命中行：\n\n`{line[:300]}`\n\n"
+            f"其中程序版本号为：**{version}**。\n\n"
+            f"知识库《{title} · {section}》给出的方法是：检索 `master_start`，"
+            "命中 `[MASTER_Start ...] pri: <版本>_<构建>` 行，取 `pri:` 后的版本串。"
+        )
+        root_cause = (
+            f"日志版本行的实际值为 {version}；知识库中的 2.6.7.1G 只是格式示例，"
+            "不能当作本次结果。"
+        )
+        return self._knowledge_result(
+            summary, root_cause, 0.95,
+            [
+                "如需交叉核对，可在设备启动日志中再次搜索 master_start。",
+                "若同一启动存在多条版本行，以启动阶段最后一条为准。",
+            ],
+            located, detections, len(items),
+        )
+
+    def _answer_with_evidence(
+        self, query: str, items: list, located, detections: List[Dict[str, Any]],
+    ) -> Dict[str, Any]:
+        prompt = self._evidence_prompt(query, items, located)
+        try:
+            llm_result = LLMService(model=self.model).generate_summary(
+                log_content=prompt, events=[], prompt_built=True,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[Pipeline] 证据模式 LLM 失败: %s", exc)
+            llm_result = {}
+        payload = self._normalize(llm_result or {})
+        summary = payload.get("summary") or "已定位相关日志片段，但不足以判断现象。"
+        root_cause = payload.get("root_cause") or "证据不足，无法确认。"
+        try:
+            confidence = float(payload.get("confidence") or 0.3)
+        except (TypeError, ValueError):
+            confidence = 0.3
+        return self._knowledge_result(
+            summary, root_cause, confidence,
+            self._normalize_list(payload.get("next_steps") or []),
+            located, detections, len(items),
+        )
+
+    @staticmethod
+    def _evidence_prompt(query: str, items: list, located) -> str:
+        knowledge_lines = []
+        for item in items:
+            knowledge_lines.append(
+                f"### {item.get('title', '')} · {item.get('section', '')}\n"
+                f"{str(item.get('snippet') or '')[:600]}"
+            )
+        return (
+            "你是设备日志诊断助手。请只依据下面的知识库现象描述与日志关键字上下文，"
+            "判断当前现象并给出结论；不要假设自己看过整份日志。\n\n"
+            f"## 用户问题\n{query}\n\n"
+            "## 知识库命中（现象描述/处理方法）\n"
+            + "\n".join(knowledge_lines)
+            + "\n\n## 日志关键字上下文（仅命中行及前后几行，不是全文）\n"
+            + located.text[:12000]
+            + "\n\n要求：\n"
+            "1. 结论必须能对应到上面的日志行；上下文不足时明确说明缺什么。\n"
+            "2. 不要编造日志中不存在的关键字或版本号。\n"
+            "3. 只输出合法 JSON：{\"summary\": \"...\", \"root_cause\": \"...\", "
+            "\"confidence\": 0.0, \"next_steps\": [\"...\"]}。"
+        )
+
+    @staticmethod
+    def _knowledge_result(
+        summary: str, root_cause: str, confidence: float, next_steps: List[str],
+        located, detections: List[Dict[str, Any]], knowledge_hits: int,
+    ) -> Dict[str, Any]:
+        evidence = [d for d in detections if d.get("verdict") in ("hit", "partial")]
+        return {
+            "summary": summary,
+            "root_cause": root_cause,
+            "confidence": confidence,
+            "next_steps": next_steps,
+            "rule_hits": 0,
+            "knowledge_hits": knowledge_hits,
+            "event_count": 0,
+            "error_count": 0,
+            "trimmed_log": located.text,
+            "detections": detections,
+            "evidence": evidence,
+            "support_missing": False,
+            "pipeline_stages": {
+                "mode": "knowledge_first",
+                "hits": located.hit_count,
+                "scanned_lines": located.scanned_lines,
+                "keywords": located.matched_keywords[:10],
             },
         }
 
