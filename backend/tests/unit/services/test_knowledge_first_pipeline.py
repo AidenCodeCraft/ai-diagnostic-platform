@@ -75,6 +75,23 @@ def test_version_answer_ignores_pri_lines_without_master_start():
 
 
 
+def test_large_log_without_keywords_skips_full_parse(tmp_path, monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "LARGE_LOG_MB", 1, raising=False)
+    log = tmp_path / "large.log"
+    log.write_bytes(b"x" * (2 * 1024 * 1024))
+
+    pipeline = object.__new__(DiagnosisPipeline)
+    pipeline.model = "mock"
+    pipeline.knowledge = SimpleNamespace(search=lambda query, page_size=5: {"items": []})
+
+    result = pipeline.run(str(log), user_query="设备为什么离线？", on_stage=None)
+    assert result["support_missing"] is True
+    assert result["pipeline_stages"]["mode"] == "large_log_skipped"
+    assert "全量解析" in result["summary"]
+
+
 def test_knowledge_first_reads_version_from_file_head(tmp_path):
     log = tmp_path / "big.log"
     body = "\n".join(

@@ -16,12 +16,14 @@ RAG 约束：
 from __future__ import annotations
 
 import json
+import os
 import re as _re_module
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.logging_config import get_logger
 from app.services.knowledge.knowledge_service import KnowledgeService
 from app.services.knowledge.profile_service import KnowledgeProfileService
@@ -115,6 +117,21 @@ class DiagnosisPipeline:
         knowledge_first = self._knowledge_first(file_path, user_query, notify)
         if knowledge_first is not None:
             return knowledge_first
+
+        # 大日志没有命中知识库关键字时也不做全量解析：解析百兆日志既慢又容易拖垮
+        # 分析线程，改为返回可操作的提示。
+        try:
+            size_bytes = os.path.getsize(file_path)
+        except OSError:
+            size_bytes = 0
+        large_mb = int(getattr(settings, "LARGE_LOG_MB", 32) or 0)
+        if large_mb and size_bytes > large_mb * 1024 * 1024:
+            logger.info(
+                "[Pipeline] 大日志跳过全量解析: file=%s size=%d (>%dMB)",
+                filename, size_bytes, large_mb,
+            )
+            notify("日志较大，仅按知识库关键字定位，不做全量解析")
+            return self._large_log_result(user_query, size_bytes, large_mb)
 
         # ═══════════════════════════════════════════════════════════
         # Stage 1: 日志解析 → 结构化事件
@@ -469,6 +486,44 @@ class DiagnosisPipeline:
             "3. 只输出合法 JSON：{\"summary\": \"...\", \"root_cause\": \"...\", "
             "\"confidence\": 0.0, \"next_steps\": [\"...\"]}。"
         )
+
+    def _large_log_result(
+        self, query: str, size_bytes: int, limit_mb: int,
+    ) -> Dict[str, Any]:
+        """大日志未命中知识库关键字时的兜底：不解析全文，返回可操作提示。"""
+        size_mb = max(1, round(size_bytes / (1024 * 1024)))
+        summary = (
+            "## 未做全量解析\n"
+            f"该日志约 {size_mb}MB，超过 {limit_mb}MB 的全量解析阈值。"
+            "为避免卡顿或内存占用过高，本次只按知识库关键字在日志中定位相关片段，"
+            "没有解析整份日志。\n\n"
+            "可以把问题描述得更具体（现象、报错文本、模块名或时间点），"
+            "我会重新用知识库关键字定位日志上下文后再判断。"
+        )
+        return {
+            "summary": summary,
+            "root_cause": "",
+            "confidence": 0.2,
+            "next_steps": [
+                "补充具体现象或报错关键字后重试。",
+                "如需全量解析，可在日志详情页手动触发解析（耗时较长）。",
+            ],
+            "rule_hits": 0,
+            "knowledge_hits": 0,
+            "event_count": 0,
+            "error_count": 0,
+            "trimmed_log": "",
+            "detections": [],
+            "evidence": [],
+            "support_missing": True,
+            "pipeline_stages": {
+                "mode": "large_log_skipped",
+                "hits": 0,
+                "size_bytes": size_bytes,
+                "limit_mb": limit_mb,
+                "query": (query or "")[:120],
+            },
+        }
 
     @staticmethod
     def _knowledge_result(

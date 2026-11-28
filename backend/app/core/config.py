@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     REDIS_URL: str = "redis://localhost:6379/0"
     UPLOAD_DIR: str = "data/raw"
     MAX_UPLOAD_MB: int = 200          # 单文件上传大小上限（MB）
+    LARGE_LOG_MB: int = 32            # 超过该大小的日志不做全量解析，只做关键字定位
     MAX_PARSE_LINES: int = 200_000    # 解析阶段最多读取行数（防大文件爆内存）
     MAX_ANALYSIS_CHARS: int = 400_000  # 送入分析流水线的最大字符数
     RULES_FILE: str = "data/rules/diagnostic_rules.json"  # 规则持久化文件

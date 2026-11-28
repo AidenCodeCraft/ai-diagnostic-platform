@@ -115,7 +115,16 @@ class LogService:
             log.id, filename, bytes_written, upload_user_id or "anon",
         )
 
-        # 异步预处理链（P2）：投递失败绝不影响上传本身的成功
+        # 异步预处理链（P2）：投递失败绝不影响上传本身的成功。
+        # 百兆级日志跳过自动全量解析（parse 会占满 CPU/内存），
+        # 分析时改走「知识库关键字 → 日志上下文」的定位路径。
+        large_mb = int(getattr(settings, "LARGE_LOG_MB", 32) or 0)
+        if large_mb and bytes_written > large_mb * 1024 * 1024:
+            logger.info(
+                "[upload] 大日志跳过自动解析: id=%s size=%d bytes (>%dMB)",
+                log.id, bytes_written, large_mb,
+            )
+            return log
         self._enqueue_ingest(log)
         return log
 

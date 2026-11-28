@@ -187,6 +187,7 @@ services:
       # ── 上传 ───────────────────────────────────────
       UPLOAD_DIR: /app/data/raw
       MAX_UPLOAD_MB: "200"
+      LARGE_LOG_MB: "32"
       MAX_PARSE_LINES: "200000"
       # ── LLM ────────────────────────────────────────
       LLM_PROVIDER: mock
