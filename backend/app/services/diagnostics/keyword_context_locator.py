@@ -25,6 +25,8 @@ DEFAULT_MAX_HITS = 60
 DEFAULT_MAX_CHARS = 20_000
 DEFAULT_CHUNK_SIZE = 1024 * 1024
 MAX_LINE_CHARS = 320
+# 单次扫描的硬上限，防止异常大文件把一次请求拖成分钟级
+MAX_SCAN_BYTES = 256 * 1024 * 1024
 
 
 @dataclass
@@ -37,6 +39,7 @@ class KeywordContext:
     scanned_lines: int = 0
     scanned_bytes: int = 0
     truncated: bool = False
+    before: bool = False
 
     @property
     def text(self) -> str:
@@ -62,7 +65,20 @@ class KeywordContextLocator:
         self.max_chars = max(200, int(max_chars))
         self.chunk_size = max(4096, int(chunk_size))
 
-    def locate(self, file_path: str | Path, keywords: Iterable[str]) -> KeywordContext:
+    def locate(
+        self,
+        file_path: str | Path,
+        keywords: Iterable[str],
+        *,
+        before: bool = False,
+        limit_bytes: int | None = None,
+    ) -> KeywordContext:
+        """在日志中定位关键字上下文。
+
+        ``before=True`` 表示只关心文件开头（例如上传响应、版本号、启动状态），
+        此时可用 ``limit_bytes`` 把扫描范围限制在前若干字节，避免整文件扫描。
+        ``limit_bytes=None`` 时最多扫描 ``MAX_SCAN_BYTES``。
+        """
         keys = self._normalize_keywords(keywords)
         result = KeywordContext()
         if not keys:
@@ -72,6 +88,11 @@ class KeywordContextLocator:
         if not path.exists():
             logger.warning("[KeywordLocator] file not found: %s", path)
             return result
+
+        scan_limit = MAX_SCAN_BYTES if limit_bytes is None else max(0, int(limit_bytes))
+        if before and limit_bytes is None:
+            scan_limit = MAX_SCAN_BYTES
+        result.before = bool(before)
 
         previous: deque[tuple[int, str]] = deque(maxlen=self.context_lines)
         emitted_until = 0
@@ -98,8 +119,9 @@ class KeywordContextLocator:
 
         try:
             with path.open("rb") as handle:
-                while True:
-                    chunk = handle.read(self.chunk_size)
+                while result.scanned_bytes < scan_limit:
+                    remaining = scan_limit - result.scanned_bytes
+                    chunk = handle.read(min(self.chunk_size, remaining))
                     if not chunk:
                         break
                     result.scanned_bytes += len(chunk)

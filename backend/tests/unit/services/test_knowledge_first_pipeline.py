@@ -58,3 +58,35 @@ def test_version_answer_returns_none_without_version_line():
     located = _Located(["## 示例行 只是一段说明，没有版本行"])
     result = pipeline._answer_version_directly([], located, [])
     assert result is None
+
+
+def test_knowledge_first_reads_version_from_file_head(tmp_path):
+    import tempfile
+    from types import SimpleNamespace
+
+    log = tmp_path / "big.log"
+    body = "\n".join(
+        ["[MASTER_Start 0259] pri: 2.6.11.2_L3C_10"]
+        + [f"noise line {i} " + "y" * 60 for i in range(5000)]
+    )
+    log.write_text(body, encoding="utf-8")
+
+    pipeline = object.__new__(DiagnosisPipeline)
+    pipeline.model = "mock"
+    pipeline.knowledge = SimpleNamespace(
+        search=lambda query, page_size=5: {
+            "items": [{
+                "id": 17,
+                "title": "设备端",
+                "section": "1. 日志搜索版本号",
+                "snippet": "检索 `master_start` 命中 [MASTER_Start] pri: 版本号",
+            }]
+        }
+    )
+    pipeline.profile_service = SimpleNamespace(get=lambda _doc_id: None)
+
+    result = pipeline._knowledge_first(str(log), "这个日志中的程序版本号是多少？", lambda _s: None)
+    assert result is not None
+    assert "2.6.11.2" in result["summary"]
+    assert result["pipeline_stages"]["mode"] == "knowledge_first"
+

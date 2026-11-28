@@ -186,7 +186,7 @@ services:
       REDIS_URL: redis://redis:6379/0
       # ── 上传 ───────────────────────────────────────
       UPLOAD_DIR: /app/data/raw
-      MAX_UPLOAD_MB: "100"
+      MAX_UPLOAD_MB: "200"
       MAX_PARSE_LINES: "200000"
       # ── LLM ────────────────────────────────────────
       LLM_PROVIDER: mock

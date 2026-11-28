@@ -71,3 +71,21 @@ def test_locator_returns_empty_for_unknown_keyword():
         assert result.text == ""
     finally:
         Path(path).unlink(missing_ok=True)
+
+
+def test_locator_before_limit_only_scans_prefix():
+    path = _write([
+        "master_start in prefix",
+        *[f"noise {i} " + "x" * 80 for i in range(200)],
+        "master_start in tail",
+    ])
+    try:
+        result = KeywordContextLocator().locate(
+            path, ["master_start"], before=True, limit_bytes=512,
+        )
+        assert result.before is True
+        assert result.hit_count == 1
+        assert result.scanned_bytes <= 512
+        assert "prefix" in result.text
+    finally:
+        Path(path).unlink(missing_ok=True)

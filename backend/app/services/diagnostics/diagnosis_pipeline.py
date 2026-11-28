@@ -286,6 +286,21 @@ class DiagnosisPipeline:
             return None
 
         notify("① 已检索知识库，按关键字定位日志上下文…")
+        if self._VERSION_QUERY_RE.search(query):
+            # 版本号一般出现在上传响应/启动段，先只扫文件开头，避免大日志全文扫描；
+            # 找不到再退回全文件关键字定位。
+            head = KeywordContextLocator().locate(
+                file_path,
+                ["master_start", "pri:", "版本号", "firmware", "version"],
+                before=True,
+                limit_bytes=8 * 1024 * 1024,
+            )
+            if head.hit_count:
+                version_result = self._answer_version_directly(items, head, [])
+                if version_result is not None:
+                    notify("② 已从日志开头读取程序版本号")
+                    return version_result
+
         located = KeywordContextLocator().locate(file_path, keywords)
         if not located.hit_count:
             logger.info("[Pipeline] 日志未命中知识库关键字，回退全量流程")
