@@ -424,9 +424,14 @@ class AnalysisTaskService:
         log_facts = raw_result.get("log_facts", []) or []
         needs_clarification = bool(raw_result.get("needs_clarification", False))
         questions = raw_result.get("questions", []) or []
+        answer_markdown = str(raw_result.get("answer_markdown") or "").strip()
+        sources = raw_result.get("sources", []) or []
 
         # Pre-compute the Markdown representation on backend
-        if needs_clarification and questions:
+        if answer_markdown:
+            # 知识优先模式自带简洁模板（问题解答 / 关键要点 / 结论 / 参考来源）
+            diagnosis_markdown = answer_markdown
+        elif needs_clarification and questions:
             clarify_lines: List[str] = ["## 需要补充信息", summary or "信息不足，请补充关键信息。", ""]
             for q in questions:
                 options = "、".join(q.get("options") or [])
@@ -492,6 +497,7 @@ class AnalysisTaskService:
             "diagnosis_markdown": diagnosis_markdown,
             "detections": detections,
             "evidence": evidence,
+            "sources": sources,
             "support_missing": support_missing,
             "log_facts": log_facts,
             "needs_clarification": needs_clarification,

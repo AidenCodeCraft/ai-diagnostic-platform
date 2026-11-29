@@ -67,11 +67,17 @@ def test_version_answer_ignores_pri_lines_without_master_start():
         "[行1998] [MASTER_Start 0259] pri: 2.6.11.2_L3C_10",
     ])
     result = pipeline._answer_version_directly(
-        [{"title": "设备端", "section": "1. 日志搜索版本号"}], located, [],
+        [{"id": 17, "title": "设备端", "section": "1. 日志搜索版本号 > 关键字解释"}], located, [],
     )
     assert result is not None
     assert "2.6.11.2" in result["summary"]
     assert "100.69.82.107" not in result["summary"]
+    markdown = result["answer_markdown"]
+    assert markdown.startswith("## 问题解答")
+    assert "## 关键要点" in markdown
+    assert "**当前日志中的程序版本号为：2.6.11.2**" in markdown
+    assert "参考来源：" in markdown
+    assert result["sources"] and result["sources"][0]["id"] == 17
 
 
 

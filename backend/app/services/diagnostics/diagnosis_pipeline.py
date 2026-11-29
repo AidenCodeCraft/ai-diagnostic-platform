@@ -417,16 +417,53 @@ class DiagnosisPipeline:
             return None
 
         version, line = best
-        top = items[0] if items else {}
-        title = str(top.get("title") or "设备端")
-        section = str(top.get("section") or "日志搜索版本号")
+        line_no_match = _re_module.search(r"\[行(\d+)\]", line)
+        line_no = line_no_match.group(1) if line_no_match else ""
+        field_match = _re_module.search(r"pri:\s*([^\s`]+)", line)
+        version_field = field_match.group(1) if field_match else version
+
+        sources = self._build_sources(items)
+        kw_source = self._pick_source(sources, "关键字解释", exclude=True) or (sources[0] if sources else None)
+        exp_source = self._pick_source(sources, "关键字解释") or kw_source
+        # 若「关键字」来源其实是概述/作者类章节，退回带关键字解释的设备端章节
+        if kw_source and exp_source:
+            kw_text = str(kw_source.get("section") or "")
+            if "关键字" not in kw_text and "日志搜索版本号" not in kw_text:
+                kw_source = exp_source
+        kw_num = int(kw_source.get("num") or 1) if kw_source else 1
+        exp_num = int(exp_source.get("num") or kw_num) if exp_source else kw_num
+        kw_anchor = self._anchor(str(kw_source.get("section") or "")) if kw_source else ""
+        exp_anchor = self._anchor(str(exp_source.get("section") or "")) if exp_source else ""
+        doc_id = kw_source.get("id") if kw_source else ""
+        doc_title = str((kw_source or {}).get("title") or "设备端")
+
         summary = (
-            "## 程序版本号\n"
-            f"从日志中按知识库关键字检索到命中行：\n\n`{line[:300]}`\n\n"
-            f"其中程序版本号为：**{version}**。\n\n"
-            f"知识库《{title} · {section}》给出的方法是：检索 `master_start`，"
-            "命中 `[MASTER_Start ...] pri: <版本>_<构建>` 行，取 `pri:` 后的版本串。"
+            "## 问题解答\n\n"
+            f"查询日志中的程序版本号，使用的关键字是 `master_start`"
+            f" [{kw_num}](ref://{kw_num}#{kw_anchor})。\n\n"
+            "日志中该关键字命中如下内容：\n\n"
+            "```\n"
+            f"{line[:300]}\n"
+            "```\n\n"
+            f"其中 `{version_field}` 表示版本号 `{version}`"
+            f" [{exp_num}](ref://{exp_num}#{exp_anchor})。\n\n"
+            "## 关键要点\n\n"
+            "- **关键字**：`master_start`\n"
+            f"- **命中行**：第 {line_no or '?'} 行\n"
+            f"- **版本字段**：`{version_field}`\n\n"
+            "## 结论\n\n"
+            f"**当前日志中的程序版本号为：{version}**\n\n"
+            f"参考来源：知识库\"[{doc_title}](ref://{doc_id})\"文档中"
+            f"\"[{kw_source.get('section') if kw_source else '1. 日志搜索版本号 > 关键字'}]"
+            f"(ref://{doc_id}#{kw_anchor})\"部分"
         )
+        if exp_source and exp_source is not kw_source:
+            summary += (
+                f"\n参考来源：知识库\"[{doc_title}](ref://{exp_source.get('id')})\"文档中"
+                f"\"[{exp_source.get('section')}]"
+                f"(ref://{exp_source.get('id')}#{exp_anchor})\"部分"
+            )
+
         root_cause = (
             f"日志版本行的实际值为 {version}；知识库中的 2.6.7.1G 只是格式示例，"
             "不能当作本次结果。"
@@ -438,6 +475,7 @@ class DiagnosisPipeline:
                 "若同一启动存在多条版本行，以启动阶段最后一条为准。",
             ],
             located, detections, len(items),
+            answer_markdown=summary, sources=sources,
         )
 
     def _answer_with_evidence(
@@ -452,17 +490,69 @@ class DiagnosisPipeline:
             logger.warning("[Pipeline] 证据模式 LLM 失败: %s", exc)
             llm_result = {}
         payload = self._normalize(llm_result or {})
-        summary = payload.get("summary") or "已定位相关日志片段，但不足以判断现象。"
-        root_cause = payload.get("root_cause") or "证据不足，无法确认。"
+        answer = str(payload.get("answer") or payload.get("summary") or
+                     "已定位相关日志片段，但不足以判断现象。").strip()
+        conclusion = str(
+            payload.get("conclusion") or payload.get("root_cause") or "证据不足，无法确认。"
+        ).strip()
+        key_points = self._normalize_list(payload.get("key_points") or [])
         try:
             confidence = float(payload.get("confidence") or 0.3)
         except (TypeError, ValueError):
             confidence = 0.3
+
+        sources = self._build_sources(items)
+        lines = ["## 问题解答", "", answer, "", "## 关键要点", ""]
+        if key_points:
+            lines.extend(f"- {point}" for point in key_points[:5])
+        else:
+            lines.append(f"- 依据：知识库《{str((items[0] if items else {}).get('section') or '相关条目')}》")
+        lines.extend(["", "## 结论", "", f"**{conclusion}**"])
+        for src in sources[:2]:
+            anchor = self._anchor(str(src.get("section") or ""))
+            lines.append("")
+            lines.append(
+                f"参考来源：知识库\"[{src.get('title')}](ref://{src.get('id')})\"文档中"
+                f"\"[{src.get('section')}](ref://{src.get('id')}#{anchor})\"部分"
+            )
+        answer_markdown = "\n".join(lines)
         return self._knowledge_result(
-            summary, root_cause, confidence,
+            answer, conclusion, confidence,
             self._normalize_list(payload.get("next_steps") or []),
             located, detections, len(items),
+            answer_markdown=answer_markdown, sources=sources,
         )
+
+    @staticmethod
+    def _build_sources(items: list) -> List[Dict[str, Any]]:
+        sources: List[Dict[str, Any]] = []
+        for index, item in enumerate(items, start=1):
+            sources.append({
+                "id": item.get("id"),
+                "num": index,
+                "title": str(item.get("title") or ""),
+                "source": "知识库",
+                "section": str(item.get("section") or ""),
+                "excerpt": str(item.get("content") or item.get("snippet") or "")[:300],
+            })
+        return sources
+
+    @staticmethod
+    def _pick_source(sources: List[Dict[str, Any]], needle: str,
+                     *, exclude: bool = False,
+                     prefer: str = "日志搜索版本号") -> Optional[Dict[str, Any]]:
+        candidates = [
+            src for src in sources
+            if (needle in str(src.get("section") or "")) != exclude
+        ]
+        for src in candidates:
+            if prefer and prefer in str(src.get("section") or ""):
+                return src
+        return candidates[0] if candidates else None
+
+    @staticmethod
+    def _anchor(section: str) -> str:
+        return section.replace("%", "%25").replace(" ", "%20").replace(">", "%3E")
 
     @staticmethod
     def _evidence_prompt(query: str, items: list, located) -> str:
@@ -483,8 +573,9 @@ class DiagnosisPipeline:
             + "\n\n要求：\n"
             "1. 结论必须能对应到上面的日志行；上下文不足时明确说明缺什么。\n"
             "2. 不要编造日志中不存在的关键字或版本号。\n"
-            "3. 只输出合法 JSON：{\"summary\": \"...\", \"root_cause\": \"...\", "
-            "\"confidence\": 0.0, \"next_steps\": [\"...\"]}。"
+            "3. 语言精炼：answer 最多 3 句，key_points 最多 3 条，conclusion 一句话。\n"
+            "4. 只输出合法 JSON：{\"answer\": \"...\", \"key_points\": [\"...\"], "
+            "\"conclusion\": \"...\", \"confidence\": 0.0, \"next_steps\": [\"...\"]}。"
         )
 
     def _large_log_result(
@@ -529,6 +620,7 @@ class DiagnosisPipeline:
     def _knowledge_result(
         summary: str, root_cause: str, confidence: float, next_steps: List[str],
         located, detections: List[Dict[str, Any]], knowledge_hits: int,
+        answer_markdown: str = "", sources: Optional[List[Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
         evidence = [d for d in detections if d.get("verdict") in ("hit", "partial")]
         return {
@@ -536,6 +628,8 @@ class DiagnosisPipeline:
             "root_cause": root_cause,
             "confidence": confidence,
             "next_steps": next_steps,
+            "answer_markdown": answer_markdown,
+            "sources": sources or [],
             "rule_hits": 0,
             "knowledge_hits": knowledge_hits,
             "event_count": 0,
