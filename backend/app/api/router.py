@@ -27,7 +27,6 @@ from app.api.diagnostics.logs import router as logs_router
 from app.api.diagnostics.parser import router as parser_router
 from app.api.diagnostics.parsing import router as parsing_router
 from app.api.diagnostics.analyses import router as analyses_router
-from app.api.diagnostics.reports import router as reports_router
 
 # ── Knowledge ────────────────────────────────────────────────
 from app.api.knowledge import router as knowledge_router
@@ -71,7 +70,6 @@ api_router.include_router(logs_router, dependencies=[Depends(require_auth)])
 api_router.include_router(parser_router, dependencies=[Depends(require_auth)])
 api_router.include_router(parsing_router, dependencies=[Depends(require_auth)])
 api_router.include_router(analyses_router, dependencies=[Depends(require_auth)])
-api_router.include_router(reports_router, dependencies=[Depends(require_auth)])
 
 # Knowledge
 api_router.include_router(knowledge_router)

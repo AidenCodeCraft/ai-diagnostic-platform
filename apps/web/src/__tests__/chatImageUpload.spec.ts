@@ -16,8 +16,6 @@ function mountInput(images: ImageAttachment[] = []) {
       images,
       selectedModel: 'deepseek-v4-flash',
       isUploading: false,
-      canReport: false,
-      hasMessages: false,
     },
     global: {
       stubs: { 'el-select': true, 'el-option': true },

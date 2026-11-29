@@ -8,14 +8,13 @@ from typing import Any, List
 class SimplePlanner:
     """Generates a fixed diagnostic workflow plan.
 
-    Plan: parse_log → rule_check → llm_analyze → generate_report
+    Plan: parse_log → rule_check → llm_analyze
     """
 
     DEFAULT_PLAN = [
         "parse_log",
         "rule_check",
         "llm_analyze",
-        "generate_report",
     ]
 
     def build_plan(self, log_id: int, **context: Any) -> List[str]:

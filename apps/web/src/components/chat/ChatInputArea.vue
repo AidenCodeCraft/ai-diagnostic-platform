@@ -51,13 +51,6 @@
             @update:model-value="emit('modelChange', $event as string)">
             <el-option v-for="m in availableModels" :key="m.value" :label="m.label" :value="m.value" />
           </el-select>
-          <button class="action-btn report-btn" :disabled="!canReport" title="生成诊断报告" @click="$emit('generateReport')">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-              <polyline points="14 2 14 8 20 8" />
-            </svg>
-            <span v-if="hasMessages">生成报告</span>
-          </button>
         </div>
         <div class="actions-right">
           <label class="action-btn attach-btn" title="上传截图（PNG/JPG/WebP，可粘贴）">
@@ -108,8 +101,6 @@ const props = defineProps<{
   images?: ImageAttachment[]
   selectedModel: string
   isUploading: boolean
-  canReport: boolean
-  hasMessages: boolean
   /** 当前对话正在流式生成中 */
   isStreaming?: boolean
 }>()
@@ -123,7 +114,6 @@ const emit = defineEmits<{
   (e: 'removeImage', id: string): void
   (e: 'removeFile', id: string): void
   (e: 'modelChange', model: string): void
-  (e: 'generateReport'): void
 }>()
 
 const model = computed({

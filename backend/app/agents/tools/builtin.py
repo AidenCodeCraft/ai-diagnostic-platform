@@ -76,38 +76,6 @@ class LLMAnalyzeTool(Tool):
             return ToolResult(success=False, error=str(exc))
 
 
-class GenerateReportTool(Tool):
-    name = "generate_report"
-    description = "Generate a diagnostic report. Requires db_session, log_id, and llm_analyze_result."
-
-    def execute(self, **kwargs: Any) -> ToolResult:
-        db = kwargs.get("db_session")
-        log_id = kwargs.get("log_id")
-        llm_result = kwargs.get("llm_analyze_result", {})
-
-        if not db or not log_id:
-            return ToolResult(success=False, error="db_session and log_id are required")
-
-        try:
-            from app.services.diagnostics.report_service import ReportService
-            report = ReportService(db).generate_report(log_id)
-            return ToolResult(success=True, data=report)
-        except ValueError:
-            summary = llm_result.get("summary", "No analysis available.")
-            root_cause = llm_result.get("root_cause", "Unknown.")
-            return ToolResult(
-                success=True,
-                data={
-                    "summary": summary,
-                    "root_cause": root_cause,
-                    "next_steps": llm_result.get("next_steps", []),
-                    "model": llm_result.get("model", "unknown"),
-                },
-            )
-        except Exception as exc:
-            return ToolResult(success=False, error=str(exc))
-
-
 # ------------------------------------------------------------------
 # Factory
 # ------------------------------------------------------------------
@@ -119,5 +87,4 @@ def create_default_registry() -> ToolRegistry:
     registry.register(ParseLogTool())
     registry.register(RuleCheckTool())
     registry.register(LLMAnalyzeTool())
-    registry.register(GenerateReportTool())
     return registry

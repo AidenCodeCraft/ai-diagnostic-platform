@@ -11,7 +11,6 @@ from app.schemas.diagnostics import (
     LogCreate, LogUpdate, LogResponse,
     AnalysisCreate, AnalysisUpdate, AnalysisResponse, AnalysisListResponse,
     ParsedEventSchema, ParseResult,
-    ReportResponse, ReportDetail, ReportListResponse,
 )
 from app.schemas.knowledge import (
     KnowledgeCreate, KnowledgeUpdate, KnowledgeResponse, KnowledgeSearchResult,
@@ -34,7 +33,6 @@ __all__ = [
     "LogCreate", "LogUpdate", "LogResponse",
     "AnalysisCreate", "AnalysisUpdate", "AnalysisResponse", "AnalysisListResponse",
     "ParsedEventSchema", "ParseResult",
-    "ReportResponse", "ReportDetail", "ReportListResponse",
     "KnowledgeCreate", "KnowledgeUpdate", "KnowledgeResponse", "KnowledgeSearchResult",
     "KnowledgeListResponse", "KnowledgeTreeNode", "KnowledgeTreeResponse",
     "KnowledgeImageResponse",

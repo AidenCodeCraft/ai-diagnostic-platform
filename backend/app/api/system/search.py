@@ -1,4 +1,4 @@
-"""Unified search API across logs, knowledge, analyses, and reports."""
+"""Unified search API across logs, knowledge, analyses, and bugs."""
 
 from typing import Any, Optional
 
@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user_id
 from app.database.session import get_db
 from app.models.chat import ChatSession, ChatMessage
-from app.models.diagnostics import Log, Analysis, Report
+from app.models.diagnostics import Log, Analysis
 from app.models.knowledge import KnowledgeDocument
 from app.models.system import BugCase
 
@@ -19,7 +19,7 @@ router = APIRouter(prefix="/search", tags=["search"])
 @router.get("")
 def unified_search(
     q: str = Query(..., min_length=1, description="搜索关键词"),
-    type: str = Query("all", description="搜索类型: all, logs, knowledge, analyses, reports, bugs, chats"),
+    type: str = Query("all", description="搜索类型: all, logs, knowledge, analyses, bugs, chats"),
     limit: int = Query(20, ge=1, le=100, description="每类返回数量"),
     db: Session = Depends(get_db),
     user_id: Optional[int] = Depends(get_current_user_id),
@@ -96,18 +96,6 @@ def unified_search(
             for a in items
         ]
 
-    def search_reports():
-        items = (
-            db.query(Report)
-            .filter(Report.title.ilike(pattern))
-            .limit(limit)
-            .all()
-        )
-        return [
-            {"id": r.id, "log_id": r.log_id, "analysis_id": r.analysis_id, "title": r.title, "summary": (r.title or "")[:200]}
-            for r in items
-        ]
-
     def search_bugs():
         items = (
             db.query(BugCase)
@@ -148,7 +136,6 @@ def unified_search(
         "logs": search_logs,
         "knowledge": search_knowledge,
         "analyses": search_analyses,
-        "reports": search_reports,
         "bugs": search_bugs,
         "chats": search_chats,
     }

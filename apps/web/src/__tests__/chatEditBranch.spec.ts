@@ -54,7 +54,6 @@ vi.mock('@/components/common/UserMenu.vue', () => ({ default: stub }))
 vi.mock('@/components/common/SettingsDialog.vue', () => ({ default: stub }))
 vi.mock('@/components/common/HelpDialog.vue', () => ({ default: stub }))
 vi.mock('@/components/common/DownloadDialog.vue', () => ({ default: stub }))
-vi.mock('@/components/common/ReportDialog.vue', () => ({ default: stub }))
 vi.mock('@/components/common/BranchPanel.vue', () => ({ default: stub }))
 
 vi.mock('element-plus', () => ({
@@ -71,7 +70,6 @@ async function mountChat() {
       children: [
         { path: 'chat', component: stub },
         { path: 'knowledge', component: stub },
-        { path: 'reports', component: stub },
       ],
     }],
   })

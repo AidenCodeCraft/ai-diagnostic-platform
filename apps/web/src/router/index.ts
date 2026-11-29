@@ -22,7 +22,6 @@ const router = createRouter({
       children: [
         { path: '/chat', name: 'Chat', component: () => import('@/views/ChatView.vue'), meta: { title: 'AI 诊断' } },
         { path: '/knowledge', name: 'Knowledge', component: () => import('@/views/KnowledgeBase.vue'), meta: { title: '知识库' } },
-        { path: '/reports', name: 'Reports', component: () => import('@/views/ReportList.vue'), meta: { title: '诊断报告' } },
       ],
     },
     {
@@ -44,6 +43,7 @@ const router = createRouter({
         { path: 'about', name: 'AdminAbout', component: () => import('@/views/admin/About.vue'), meta: { title: '关于系统' } },
       ],
     },
+    { path: '/:pathMatch(.*)*', redirect: '/chat' },
   ],
 })
 

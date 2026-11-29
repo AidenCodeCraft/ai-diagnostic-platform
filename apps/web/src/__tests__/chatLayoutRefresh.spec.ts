@@ -58,7 +58,6 @@ vi.mock('@/components/common/UserMenu.vue', () => ({ default: stub }))
 vi.mock('@/components/common/SettingsDialog.vue', () => ({ default: stub }))
 vi.mock('@/components/common/HelpDialog.vue', () => ({ default: stub }))
 vi.mock('@/components/common/DownloadDialog.vue', () => ({ default: stub }))
-vi.mock('@/components/common/ReportDialog.vue', () => ({ default: stub }))
 vi.mock('@/components/common/BranchPanel.vue', () => ({ default: stub }))
 
 vi.mock('element-plus', () => ({
@@ -77,7 +76,6 @@ async function mountAt(path: string) {
         children: [
           { path: 'chat', component: stub },
           { path: 'knowledge', component: stub },
-          { path: 'reports', component: stub },
         ],
       },
     ],
@@ -115,12 +113,6 @@ describe('ChatLayout 刷新恢复会话', () => {
 
     expect(chatApiMock.getMessages).toHaveBeenCalledWith(42)
     expect(router.currentRoute.value.path).toBe('/knowledge')
-  })
-
-  it('在诊断报告页刷新：停留在诊断报告页', async () => {
-    const { router } = await mountAt('/reports')
-
-    expect(router.currentRoute.value.path).toBe('/reports')
   })
 
   it('在对话页刷新：仍停在对话页并恢复消息', async () => {

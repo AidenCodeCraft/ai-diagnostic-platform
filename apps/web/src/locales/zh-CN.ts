@@ -30,7 +30,6 @@ export default {
   nav: {
     newChat: '新对话',
     knowledgeBase: '知识库',
-    diagnosticReports: '诊断报告',
     adminPanel: '管理后台',
     recentChats: '最近对话',
     noChats: '暂无对话记录',
@@ -84,7 +83,6 @@ export default {
     analysisFailed: '分析失败',
     streamFailed: '流式回复失败',
     messageSaveFailed: '用户消息保存失败，刷新后可能无法恢复',
-    generateReport: '生成诊断报告',
     exportChat: '导出对话',
     previewFile: '预览文件',
     uploadProgress: '上传进度',
@@ -149,37 +147,6 @@ export default {
   },
 
   // 报告
-  reports: {
-    title: '诊断报告',
-    id: '报告ID',
-    logId: '日志ID',
-    model: '模型',
-    summary: '摘要',
-    confidence: '置信度',
-    createdAt: '创建时间',
-    viewDetail: '查看详情',
-    exportMarkdown: '导出Markdown',
-    generateReport: '生成诊断报告',
-    selectMessages: '选择需要包含在报告中的对话消息',
-    selectAll: '全选',
-    deselectAll: '取消全选',
-    selectUserOnly: '仅选用户消息',
-    selectAIOnly: '仅选AI回复',
-    selected: '已选',
-    messages: '条',
-    generate: '生成报告',
-    noMessages: '当前对话暂无消息',
-    emptyMessage: '(空消息)',
-    generating: '正在生成报告...',
-    generateSuccess: '诊断报告已生成',
-    generateFailed: '报告生成失败',
-    noReports: '暂无诊断报告',
-    reportDetail: '报告详情',
-    exportFailed: '导出失败',
-    exportSuccess: '导出成功',
-    rootCause: '根因分析',
-    nextSteps: '建议措施',
-  },
 
   // 管理后台
   admin: {
@@ -327,8 +294,6 @@ export default {
     faq4A: '在左侧边栏点击"知识库"进入知识库管理页面，您可以创建笔记、上传手册/FAQ/数据手册等文档。系统会自动对文档进行分块和向量索引，支持混合搜索。',
     faq5Q: '对话历史会保存多久？',
     faq5A: '对话历史会持久化存储在服务器数据库中，您可以随时查看历史对话。在设置中可以选择清除对话数据。',
-    faq6Q: '如何导出诊断报告？',
-    faq6A: '在对话界面中，上传日志并完成分析后，输入区会出现"生成诊断报告"按钮。您可以选择需要包含的对话消息，系统会根据选中的内容生成 Markdown 格式的诊断报告。',
   },
 
   // 下载

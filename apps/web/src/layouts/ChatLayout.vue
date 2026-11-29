@@ -64,16 +64,6 @@
     <!-- 下载客户端弹窗 -->
     <DownloadDialog :visible="showDownload" @close="showDownload = false" />
 
-    <!-- 生成诊断报告弹窗 -->
-    <ReportDialog
-      :visible="showReportDialog"
-      :messages="selectableMessages"
-      :chatTitle="currentChatTitle"
-      :model="selectedModel"
-      @close="showReportDialog = false"
-      @generate="onReportGenerate"
-    />
-
     <!-- ============================================================ -->
     <!-- 对话主区域                                                    -->
     <!-- ============================================================ -->
@@ -101,12 +91,11 @@
           <div class="input-wrapper">
             <ChatInputArea ref="inputAreaRef" v-model="inputText" :files="attachedFiles" :images="attachedImages"
               :selectedModel="selectedModel"
-              :isUploading="isUploading" :canReport="canGenerateReport" :hasMessages="messages.length > 0"
+              :isUploading="isUploading"
               :isStreaming="loadingPhase === 'streaming'"
               @send="sendMessage" @stop="stopChatStream(currentChatId)" @fileInput="onFileInput"
               @imageInput="onImageInput" @removeImage="removeImage"
-              @removeFile="removeFile" @modelChange="onModelChange"
-              @generateReport="generateDiagnosticReport" />
+              @removeFile="removeFile" @modelChange="onModelChange" />
           </div>
         </div>
       </template>
@@ -147,7 +136,6 @@ import SettingsDialog from '@/components/common/SettingsDialog.vue'
 import HelpDialog from '@/components/common/HelpDialog.vue'
 import GoldenSampleDialog from '@/components/common/GoldenSampleDialog.vue'
 import DownloadDialog from '@/components/common/DownloadDialog.vue'
-import ReportDialog from '@/components/common/ReportDialog.vue'
 import BranchPanel from '@/components/common/BranchPanel.vue'
 import type { ChatRecord, FileAttachment, ImageAttachment, MsgAttachment } from '@/components/chat/types'
 import { useChatBranch } from '@/composables/useChatBranch'
@@ -207,7 +195,6 @@ function setSending(chatId: number, on: boolean) {
 const loadingPhase = computed<LoadingPhase>(() => loadingPhases.get(currentChatId.value) ?? 'idle')
 const isSending = computed(() => sendingChatIds.has(currentChatId.value))
 const messages = computed<any[]>(() => messagesByChat.get(currentChatId.value) ?? [])
-const canGenerateReport = ref(false)
 
 // 多对话并行提问配置（管理后台 → 系统配置 → 系统参数）
 const chatConcurrency = reactive({ parallelEnabled: true, maxParallel: 3 })
@@ -264,7 +251,6 @@ const showUserMenu = ref(false)
 const showSettings = ref(false)
 const showHelp = ref(false)
 const showDownload = ref(false)
-const showReportDialog = ref(false)
 
 // ── 分支管理 ────────────────────────────────────────────────
 const { state: branchState, currentBranch, branchCount, createBranch, switchBranch, getBranches, reset: resetBranches, deleteBranch: removeBranch } = useChatBranch()
@@ -283,15 +269,6 @@ function onBranchSwitch(branchId: string) {
 function onBranchDelete(branchId: string) {
   removeBranch(branchId)
 }
-
-/** 供报告生成选择的消息列表（仅 user + assistant，去除系统消息） */
-const selectableMessages = computed(() =>
-  messages.value.filter(m => m.role === 'user' || m.role === 'assistant')
-)
-const currentChatTitle = computed(() => {
-  const chat = recentChats.value.find(c => c.id === currentChatId.value)
-  return chat?.title || '诊断报告'
-})
 
 const recentChats = ref<ChatRecord[]>([])
 const searchChatQuery = ref('')
@@ -424,7 +401,6 @@ function touchChat(chatId: number) {
 async function newChat() {
   currentChatId.value = 0
   removeActiveChatId()
-  canGenerateReport.value = false
   inputText.value = ''
   attachedFiles.value = []
   resetBranches()
@@ -433,7 +409,7 @@ async function newChat() {
 
 async function selectChat(id: number, options: { navigate?: boolean; silent?: boolean } = {}) {
   // navigate=false：仅恢复消息（刷新页面时），不改变当前路由——
-  // 否则在知识库/诊断报告页刷新会被强制跳回 /chat。
+  // 否则在知识库页刷新会被强制跳回 /chat。
   // silent=true：自动恢复场景，失败时不打断用户。
   const { navigate = true, silent = false } = options
   // 已有完整本地消息时跳过；刷新后 messages 为空，必须重新拉取。
@@ -503,13 +479,7 @@ async function selectChat(id: number, options: { navigate?: boolean; silent?: bo
 
     // 刷新/切换回来时恢复上次未完成的分析（pending），避免“问题在、回答没了”
     void resumeSessionAnalysis(id)
-    
-    // 检查是否有日志分析结果，如果有则可以生成报告
-    const hasAnalysis = msgs.some((m: any) => 
-      m.role === 'assistant' && m.content && m.content.includes('诊断结果')
-    )
-    canGenerateReport.value = hasAnalysis
-    
+
     if (navigate) router.push('/chat')
     setLoadingPhase(id, 'idle')
     
@@ -525,7 +495,6 @@ async function selectChat(id: number, options: { navigate?: boolean; silent?: bo
       removeActiveChatId()
       if (currentChatId.value === id) {
         currentChatId.value = 0
-        canGenerateReport.value = false
       }
       setLoadingPhase(id, 'idle')
       loadSessions().catch(() => {})
@@ -1107,7 +1076,6 @@ async function applyAnalysisResult(
       log_id: msg.logId ?? null,
     }).then(({ data: saved }) => { if (saved?.id != null) msg._dbId = saved.id }).catch(() => {})
   }
-  canGenerateReport.value = true
 }
 
 /** 标记分析失败并落库（刷新后仍能看到失败态与重试按钮） */
@@ -1822,66 +1790,6 @@ function formatApiError(e: any): string {
   return e.message || '未知错误'
 }
 
-async function generateDiagnosticReport() {
-  if (messages.value.length === 0) {
-    ElMessage.warning('当前对话暂无内容，请先进行对话或上传日志分析')
-    return
-  }
-  showReportDialog.value = true
-}
-
-function onReportGenerate(selectedIds: Set<string>, format: 'markdown' | 'pdf' = 'markdown') {
-  const selected = messages.value.filter(m => selectedIds.has(m.id))
-  if (selected.length === 0) {
-    ElMessage.warning('请至少选择一条消息')
-    return
-  }
-
-  if (format === 'pdf') {
-    // PDF 导出
-    import('@/utils/pdfExport').then(({ exportToPdf }) => {
-      const pdfMessages = selected.map((m: any) => ({
-        role: m.role,
-        content: m.content || '',
-        createdAt: m.createdAt || Date.now(),
-      }))
-      exportToPdf(pdfMessages, {
-        title: currentChatTitle.value,
-        model: selectedModel.value,
-        includeMetadata: true,
-      }).then(() => {
-        ElMessage.success(`PDF 报告已生成，包含 ${selected.length} 条消息`)
-        showReportDialog.value = false
-      }).catch((err: any) => {
-        ElMessage.error('PDF 导出失败: ' + (err.message || '未知错误'))
-      })
-    }).catch((err: any) => {
-      ElMessage.error('PDF 模块加载失败: ' + (err.message || '未知错误'))
-    })
-    return
-  }
-
-  // Markdown 导出
-  const exportMessages: ExportMessage[] = selected.map((m: any) => ({
-    role: m.role,
-    content: m.content || '',
-    createdAt: m.createdAt || Date.now(),
-    sources: m.sources,
-    thinking: m.thinking,
-  }))
-
-  exportChatUtil(exportMessages, {
-    title: currentChatTitle.value,
-    model: selectedModel.value,
-    includeMetadata: true,
-    includeSources: true,
-    includeThinking: false,
-  })
-
-  ElMessage.success(`诊断报告已生成，包含 ${selected.length} 条消息`)
-  showReportDialog.value = false
-}
-
 onMounted(async () => {
   selectedModel.value = localStorage.getItem('selectedModel') || 'deepseek-v4-flash'
   loadChatConcurrencyConfig()  // 多对话并行提问配置（管理后台系统参数）
@@ -1891,7 +1799,7 @@ onMounted(async () => {
   const loaded = await loadSessions()
   if (!savedChatId || !loaded) return
   if (recentChats.value.some(c => c.id === savedChatId)) {
-    // 只恢复消息，不跳转路由：刷新时停留在当前页面（知识库/诊断报告等）
+    // 只恢复消息，不跳转路由：刷新时停留在当前页面（知识库等）
     await selectChat(savedChatId, { navigate: false, silent: true })
   } else {
     // 列表里已没有该会话：静默清理恢复状态

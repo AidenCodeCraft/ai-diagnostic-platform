@@ -289,9 +289,6 @@ export const chatApi = {
   searchKnowledge(q: string) {
     return client.get('/knowledge/search', { params: { q } })
   },
-  generateReport(logId: number) {
-    return client.post(`/reports/${logId}`)
-  },
 }
 
 export interface ChatImageUpload {

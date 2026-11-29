@@ -210,7 +210,7 @@ def test_base_agent_plan_result():
 def test_simple_planner_returns_default_plan():
     planner = SimplePlanner()
     plan = planner.build_plan(log_id=1)
-    assert plan == ["parse_log", "rule_check", "llm_analyze", "generate_report"]
+    assert plan == ["parse_log", "rule_check", "llm_analyze"]
 
 
 # ------------------------------------------------------------------
@@ -237,5 +237,4 @@ def test_create_default_registry():
     assert "parse_log" in registry
     assert "rule_check" in registry
     assert "llm_analyze" in registry
-    assert "generate_report" in registry
-    assert len(registry.tool_names) == 4
+    assert len(registry.tool_names) == 3
