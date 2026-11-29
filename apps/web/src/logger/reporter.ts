@@ -77,6 +77,8 @@ export class Reporter {
 
   private async flush(): Promise<void> {
     if (this.flushing || this.queue.length === 0) return
+    // 未登录（登录页）时不上报：保留队列，登录后继续发送，避免 401 噪音
+    if (!sessionStorage.getItem('token')) return
     this.flushing = true
 
     const batch = this.queue.splice(0, this.config.batchSize)
@@ -101,6 +103,7 @@ export class Reporter {
   }
 
   private onBeforeUnload = (): void => {
+    if (!sessionStorage.getItem('token')) return
     // 使用 sendBeacon 在页面卸载时发送
     if (this.queue.length > 0) {
       const payload = JSON.stringify(this.queue)
@@ -111,6 +114,7 @@ export class Reporter {
 
   private async retryFailedLogs(): Promise<void> {
     if (this.retrying) return
+    if (!sessionStorage.getItem('token')) return
     this.retrying = true
 
     try {

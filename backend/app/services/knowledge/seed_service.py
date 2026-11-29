@@ -1,7 +1,7 @@
 """知识库种子数据服务。
 
 覆盖四类内容：case / faq / code_logic / knowledge。
-可通过脚本 `python -m scripts.seed_knowledge` 或管理接口 `POST /admin/knowledge/seed` 调用。
+可通过脚本 `python -m scripts.seed_knowledge` 调用（管理后台的示例数据导入入口已移除）。
 """
 
 from __future__ import annotations

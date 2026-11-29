@@ -186,7 +186,6 @@ export default {
     logRetentionDays: 'Log Retention (days)',
     saveParams: 'Save',
     paramsSaved: 'System parameters saved',
-    dataCleanup: 'Data Cleanup',
     clearAllChats: 'Clear All Chat Data',
     clearAllChatsDesc: 'Delete all chat records for the current user. This cannot be undone.',
     clearConfirm: 'Are you sure you want to clear all chat data? This cannot be undone.',

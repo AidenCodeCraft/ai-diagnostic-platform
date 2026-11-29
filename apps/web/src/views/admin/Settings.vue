@@ -19,57 +19,91 @@
             </el-button>
           </div>
 
+          <p class="llm-hint">模型以列表展示；点击「编辑」或任意一行展开完整参数，保存后自动收起。</p>
+
           <div class="models-list">
-            <div v-for="(model, index) in llmModels" :key="index" class="model-card" :class="{ default: model.isDefault }">
-              <div class="model-header">
-                <div class="model-title-row">
-                  <el-input v-model="model.name" placeholder="模型名称" style="width:200px" size="small" />
-                  <el-tag v-if="model.isDefault" type="success" size="small">默认</el-tag>
-                  <el-button v-else text type="primary" size="small" @click="setDefault(index)">设为默认</el-button>
+            <div
+              v-for="(model, index) in llmModels"
+              :key="index"
+              class="model-row"
+              :class="{ default: model.isDefault, editing: editingIndex === index }"
+            >
+              <!-- 收起态：一行摘要，点击或点「编辑」展开 -->
+              <div v-if="editingIndex !== index" class="model-row-head" @click="startEdit(index)">
+                <div class="model-row-main">
+                  <span class="model-row-name">{{ model.name || '未命名模型' }}</span>
+                  <el-tag v-if="model.isDefault" type="success" size="small" effect="light">默认</el-tag>
+                  <el-tag size="small" type="info" effect="plain">{{ providerLabel(model.provider) }}</el-tag>
                 </div>
-                <el-button text type="danger" size="small" :disabled="llmModels.length === 1" @click="removeModel(index)">删除</el-button>
+                <div class="model-row-meta">
+                  <span class="model-row-id">{{ model.model || '未设置模型标识' }}</span>
+                  <span class="model-row-key">{{ maskKey(model.api_key) }}</span>
+                </div>
+                <div class="model-row-actions" @click.stop>
+                  <el-button text type="primary" size="small" @click="startEdit(index)">编辑</el-button>
+                  <el-button v-if="!model.isDefault" text size="small" @click="setDefault(index)">设为默认</el-button>
+                  <el-button text type="danger" size="small" :disabled="llmModels.length === 1" @click="removeModel(index)">删除</el-button>
+                </div>
               </div>
 
-              <div class="model-config-grid">
-                <div class="config-field">
-                  <label>Provider</label>
-                  <el-select v-model="model.provider" size="small" style="width:100%">
-                    <el-option label="DeepSeek" value="deepseek" />
-                    <el-option label="OpenAI Compatible" value="openai_compatible" />
-                  </el-select>
+              <!-- 展开态：仅编辑时显示完整表单 -->
+              <div v-else class="model-editor">
+                <div class="model-editor-head">
+                  <span class="model-editor-title">{{ model.name || '未命名模型' }}</span>
+                  <el-tag v-if="model.isDefault" type="success" size="small" effect="light">默认</el-tag>
                 </div>
 
-                <div class="config-field">
-                  <label>模型标识</label>
-                  <el-select v-model="model.model" size="small" style="width:100%" :placeholder="model.provider === 'deepseek' ? '选择模型' : '输入模型名称'" allow-create filterable>
-                    <template v-if="model.provider === 'deepseek'">
-                      <el-option label="deepseek-v4-flash (推荐)" value="deepseek-v4-flash">
-                        <span>deepseek-v4-flash</span>
-                        <el-tag size="small" type="success" style="margin-left:8px">推荐</el-tag>
-                      </el-option>
-                      <el-option label="deepseek-v4-pro" value="deepseek-v4-pro" />
-                    </template>
-                  </el-select>
+                <div class="model-config-grid">
+                  <div class="config-field">
+                    <label>显示名称</label>
+                    <el-input v-model="model.name" placeholder="例如 DeepSeek V4 Flash" size="small" />
+                  </div>
+
+                  <div class="config-field">
+                    <label>Provider</label>
+                    <el-select v-model="model.provider" size="small" style="width:100%">
+                      <el-option label="DeepSeek" value="deepseek" />
+                      <el-option label="OpenAI Compatible" value="openai_compatible" />
+                    </el-select>
+                  </div>
+
+                  <div class="config-field">
+                    <label>模型标识</label>
+                    <el-select v-model="model.model" size="small" style="width:100%" :placeholder="model.provider === 'deepseek' ? '选择模型' : '输入模型名称'" allow-create filterable>
+                      <template v-if="model.provider === 'deepseek'">
+                        <el-option label="deepseek-v4-flash (推荐)" value="deepseek-v4-flash">
+                          <span>deepseek-v4-flash</span>
+                          <el-tag size="small" type="success" style="margin-left:8px">推荐</el-tag>
+                        </el-option>
+                        <el-option label="deepseek-v4-pro" value="deepseek-v4-pro" />
+                      </template>
+                    </el-select>
+                  </div>
+
+                  <div class="config-field">
+                    <label>Temperature</label>
+                    <el-input-number v-model="model.temperature" :min="0" :max="2" :step="0.1" :precision="1" size="small" style="width:100%" />
+                  </div>
+
+                  <div class="config-field full-width">
+                    <label>Base URL</label>
+                    <el-input v-model="model.base_url" size="small" :placeholder="model.provider === 'deepseek' ? 'https://api.deepseek.com' : 'https://api.openai.com/v1'" />
+                  </div>
+
+                  <div class="config-field full-width">
+                    <label>API Key</label>
+                    <el-input v-model="model.api_key" type="password" show-password size="small" placeholder="sk-..." />
+                  </div>
+
+                  <div class="config-field">
+                    <label>Max Tokens</label>
+                    <el-input-number v-model="model.max_tokens" :min="100" :max="32000" :step="100" size="small" style="width:100%" />
+                  </div>
                 </div>
 
-                <div class="config-field full-width">
-                  <label>Base URL</label>
-                  <el-input v-model="model.base_url" size="small" :placeholder="model.provider === 'deepseek' ? 'https://api.deepseek.com' : 'https://api.openai.com/v1'" />
-                </div>
-
-                <div class="config-field full-width">
-                  <label>API Key</label>
-                  <el-input v-model="model.api_key" type="password" show-password size="small" placeholder="sk-..." />
-                </div>
-
-                <div class="config-field">
-                  <label>Temperature</label>
-                  <el-input-number v-model="model.temperature" :min="0" :max="2" :step="0.1" :precision="1" size="small" style="width:100%" />
-                </div>
-
-                <div class="config-field">
-                  <label>Max Tokens</label>
-                  <el-input-number v-model="model.max_tokens" :min="100" :max="32000" :step="100" size="small" style="width:100%" />
+                <div class="model-editor-actions">
+                  <el-button size="small" @click="cancelEdit">取消</el-button>
+                  <el-button type="primary" size="small" :loading="saving" @click="saveModelEdit(index)">保存修改</el-button>
                 </div>
               </div>
             </div>
@@ -116,37 +150,6 @@
           <el-button type="primary" style="margin-top:12px" @click="saveSysConfig">保存配置</el-button>
         </div>
       </el-tab-pane>
-
-      <!-- 数据清理 -->
-      <el-tab-pane label="数据清理" name="cleanup">
-        <div class="config-section">
-          <div class="cleanup-card">
-            <div class="cleanup-info">
-              <h4>清除所有对话数据</h4>
-              <p>清除当前用户的所有聊天对话记录，此操作不可恢复</p>
-            </div>
-            <div class="cleanup-action">
-              <el-button type="danger" plain :loading="clearingData" @click="clearAllChatData">清除所有对话数据</el-button>
-            </div>
-          </div>
-        </div>
-      </el-tab-pane>
-
-      <!-- 数据管理 -->
-      <el-tab-pane label="数据管理" name="data">
-        <div class="config-section">
-          <div class="cleanup-card">
-            <div class="cleanup-info">
-              <h4>知识库示例数据</h4>
-              <p>导入 case / faq / code_logic / knowledge 四类示例知识，用于快速验证检索与诊断流程。</p>
-            </div>
-            <div class="cleanup-action">
-              <el-button type="primary" :loading="seeding" @click="seedKnowledge(false)">导入示例知识</el-button>
-              <el-button :loading="seeding" @click="seedKnowledge(true)">重置并重建</el-button>
-            </div>
-          </div>
-        </div>
-      </el-tab-pane>
     </el-tabs>
   </div>
 </template>
@@ -155,8 +158,6 @@
 import { ref, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { adminApi } from '@/api/admin'
-import { chatApi } from '@/api/chat'
-import { useUserStore } from '@/stores/user'
 
 interface LLMModel {
   name: string
@@ -171,7 +172,8 @@ interface LLMModel {
 
 const activeTab = ref('llm')
 const saving = ref(false)
-const seeding = ref(false)
+const editingIndex = ref<number | null>(null)
+let editSnapshot: LLMModel | null = null
 
 const llmModels = ref<LLMModel[]>([
   {
@@ -195,70 +197,38 @@ const sysConfig = ref({
   max_online_users: 200,
 })
 
-const cleanupDate = ref('')
-const cleanupLogDate = ref('')
-const clearingData = ref(false)
-
-const userStore = useUserStore()
-
-async function seedKnowledge(reset: boolean) {
-  if (reset) {
-    try {
-      await ElMessageBox.confirm(
-        '将删除同名示例知识并重新创建，确定继续吗？',
-        '确认重置',
-        { type: 'warning', confirmButtonText: '重置并重建', cancelButtonText: '取消' },
-      )
-    } catch { return }
-  }
-  seeding.value = true
-  try {
-    const { data } = await adminApi.seedKnowledge(reset)
-    ElMessage.success(`示例知识已处理：新增 ${data.created}，跳过 ${data.skipped}，删除 ${data.deleted}`)
-  } catch (err: any) {
-    ElMessage.error('导入失败: ' + (err.response?.data?.detail || err.message))
-  } finally {
-    seeding.value = false
-  }
+function providerLabel(provider: string): string {
+  return provider === 'deepseek' ? 'DeepSeek' : 'OpenAI 兼容'
 }
 
-async function clearAllChatData() {
-  try {
-    await ElMessageBox.confirm(
-      '确定要清除当前用户的所有对话数据吗？此操作不可恢复。',
-      '确认清除',
-      { type: 'warning', confirmButtonText: '确认清除', cancelButtonText: '取消' }
-    )
-  } catch { return }
+function maskKey(key: string): string {
+  const value = (key || '').trim()
+  if (!value) return '未配置 API Key'
+  if (value.length <= 8) return '已配置'
+  return `${value.slice(0, 4)}…${value.slice(-4)}`
+}
 
-  clearingData.value = true
-  try {
-    // 获取当前用户的所有会话
-    const { data } = await chatApi.listSessions()
-    const sessions = data?.items || []
-    if (sessions.length === 0) {
-      ElMessage.info('没有需要清除的对话数据')
-      return
-    }
-    // 逐个删除
-    let deleted = 0
-    await Promise.all(
-      sessions.map(async (s: any) => {
-        try {
-          await chatApi.deleteSession(s.id)
-          deleted++
-        } catch { /* 单个删除失败继续 */ }
-      })
-    )
-    ElMessage.success(`已清除 ${deleted} 个对话记录`)
-  } catch (err: any) {
-    ElMessage.error('清除失败: ' + (err.response?.data?.detail || err.message))
-  } finally {
-    clearingData.value = false
+function startEdit(index: number) {
+  if (editingIndex.value === index) return
+  cancelEdit()
+  editingIndex.value = index
+  editSnapshot = { ...llmModels.value[index] }
+}
+
+function cancelEdit() {
+  if (editingIndex.value === null) return
+  if (editSnapshot) {
+    llmModels.value[editingIndex.value] = editSnapshot
+  } else {
+    // 新增后取消：移除尚未保存的草稿
+    llmModels.value.splice(editingIndex.value, 1)
   }
+  editingIndex.value = null
+  editSnapshot = null
 }
 
 function addModel() {
+  cancelEdit()
   llmModels.value.push({
     name: '新模型',
     provider: 'deepseek',
@@ -269,6 +239,43 @@ function addModel() {
     max_tokens: 8000,
     isDefault: false
   })
+  editingIndex.value = llmModels.value.length - 1
+  editSnapshot = null
+}
+
+function validateModel(model: LLMModel): string | null {
+  if (!model.name.trim()) return '请填写模型名称'
+  if (!model.model.trim()) return '请选择或填写模型标识'
+  if (!model.api_key.trim()) return '请填写 API Key'
+  return null
+}
+
+async function persistLLMConfig(): Promise<boolean> {
+  saving.value = true
+  try {
+    await adminApi.saveLLMConfig({ models: llmModels.value })
+    ElMessage.success('LLM 配置已保存，即时生效')
+    window.dispatchEvent(new CustomEvent('llm-config-updated'))
+    return true
+  } catch (err: any) {
+    console.error('[Settings] Failed to save LLM config:', err)
+    ElMessage.error('保存失败: ' + (err.response?.data?.detail || err.message))
+    return false
+  } finally {
+    saving.value = false
+  }
+}
+
+async function saveModelEdit(index: number) {
+  const error = validateModel(llmModels.value[index])
+  if (error) {
+    ElMessage.warning(error)
+    return
+  }
+  if (await persistLLMConfig()) {
+    editingIndex.value = null
+    editSnapshot = null
+  }
 }
 
 async function removeModel(index: number) {
@@ -283,15 +290,22 @@ async function removeModel(index: number) {
       cancelButtonText: '取消',
       type: 'warning'
     })
-    
-    const wasDefault = llmModels.value[index].isDefault
-    llmModels.value.splice(index, 1)
-    
-    if (wasDefault && llmModels.value.length > 0) {
-      llmModels.value[0].isDefault = true
-    }
   } catch {
-    // 取消删除
+    return
+  }
+
+  if (editingIndex.value === index) {
+    editingIndex.value = null
+    editSnapshot = null
+  } else if (editingIndex.value !== null && editingIndex.value > index) {
+    editingIndex.value -= 1
+  }
+
+  const wasDefault = llmModels.value[index].isDefault
+  llmModels.value.splice(index, 1)
+
+  if (wasDefault && llmModels.value.length > 0) {
+    llmModels.value[0].isDefault = true
   }
 }
 
@@ -314,37 +328,17 @@ async function loadLLMConfig() {
 }
 
 async function saveLLMConfig() {
-  // 验证必填字段
-  const hasEmptyKey = llmModels.value.some(m => !m.api_key.trim())
-  if (hasEmptyKey) {
-    ElMessage.warning('请填写所有模型的 API Key')
-    return
+  for (const model of llmModels.value) {
+    const error = validateModel(model)
+    if (error) {
+      ElMessage.warning(error)
+      return
+    }
   }
 
-  const hasEmptyName = llmModels.value.some(m => !m.name.trim())
-  if (hasEmptyName) {
-    ElMessage.warning('请填写所有模型的名称')
-    return
-  }
-
-  const hasEmptyModel = llmModels.value.some(m => !m.model.trim())
-  if (hasEmptyModel) {
-    ElMessage.warning('请选择或填写所有模型的标识')
-    return
-  }
-
-  saving.value = true
-  try {
-    await adminApi.saveLLMConfig({ models: llmModels.value })
-    ElMessage.success('LLM 配置已保存，即时生效')
-    
-    // 触发全局事件通知其他组件更新模型列表
-    window.dispatchEvent(new CustomEvent('llm-config-updated'))
-  } catch (err: any) {
-    console.error('[Settings] Failed to save LLM config:', err)
-    ElMessage.error('保存失败: ' + (err.response?.data?.detail || err.message))
-  } finally {
-    saving.value = false
+  if (await persistLLMConfig()) {
+    editingIndex.value = null
+    editSnapshot = null
   }
 }
 
@@ -406,14 +400,26 @@ onMounted(() => {
 .llm-config-section { padding-top: 16px; }
 .llm-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
 .llm-header h3 { margin: 0; font-size: 16px; font-weight: 600; color: var(--chat-layout-text); }
+.llm-hint { margin: -8px 0 14px; font-size: 12px; color: var(--chat-source-muted); }
 
-.models-list { display: flex; flex-direction: column; gap: 16px; margin-bottom: 24px; }
-.model-card { padding: 20px; border: 2px solid var(--chat-popup-border); border-radius: 12px; background: var(--chat-source-bg); transition: all 0.2s; }
-.model-card.default { border-color: var(--adm-ok-border); background: var(--adm-ok-bg); }
-.model-card:hover { box-shadow: var(--adm-card-hover-shadow); }
+.models-list { display: flex; flex-direction: column; gap: 10px; margin-bottom: 24px; }
+.model-row { border: 1px solid var(--chat-popup-border); border-radius: 10px; background: var(--chat-source-bg); transition: border-color 0.2s, box-shadow 0.2s; }
+.model-row:hover { box-shadow: var(--adm-card-hover-shadow); }
+.model-row.default { border-color: var(--adm-ok-border); background: var(--adm-ok-bg); }
+.model-row.editing { border-color: var(--el-color-primary); }
 
-.model-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
-.model-title-row { display: flex; align-items: center; gap: 12px; }
+.model-row-head { display: flex; align-items: center; gap: 16px; padding: 12px 16px; cursor: pointer; }
+.model-row-main { display: flex; align-items: center; gap: 8px; min-width: 220px; }
+.model-row-name { font-size: 14px; font-weight: 600; color: var(--chat-layout-text); }
+.model-row-meta { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; font-size: 12px; color: var(--chat-source-muted); }
+.model-row-id { font-family: var(--el-font-family-mono, monospace); }
+.model-row-key { opacity: 0.8; }
+.model-row-actions { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
+
+.model-editor { padding: 16px; }
+.model-editor-head { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; }
+.model-editor-title { font-size: 15px; font-weight: 600; color: var(--chat-layout-text); }
+.model-editor-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--chat-popup-border); }
 
 .model-config-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .config-field { display: flex; flex-direction: column; gap: 6px; }
@@ -422,15 +428,11 @@ onMounted(() => {
 
 .config-actions { display: flex; gap: 12px; padding-top: 8px; border-top: 1px solid var(--chat-popup-border); }
 
-.cleanup-card { display: flex; align-items: center; justify-content: space-between; padding: 16px; background: var(--chat-source-bg); border: 1px solid var(--chat-popup-border); border-radius: 8px; }
-.cleanup-info h4 { margin: 0 0 4px; font-size: 14px; color: var(--chat-layout-text); }
-.cleanup-info p { margin: 0; font-size: 12px; color: var(--chat-source-muted); }
-.cleanup-action { display: flex; align-items: center; flex-shrink: 0; }
-
 @media (max-width: 768px) {
   .config-item { flex-direction: column; align-items: flex-start; gap: 6px; }
   .config-label { text-align: left; }
-  .cleanup-card { flex-direction: column; align-items: flex-start; gap: 12px; }
+  .model-row-head { flex-wrap: wrap; }
+  .model-row-meta { flex-basis: 100%; }
   .model-config-grid { grid-template-columns: 1fr; }
   .config-field.full-width { grid-column: 1; }
 }

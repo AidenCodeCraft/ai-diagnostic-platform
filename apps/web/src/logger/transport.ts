@@ -79,13 +79,16 @@ export class RemoteTransport implements Transport {
       tags: entry.tags,
     }))
 
+    // 未登录（登录页/会话过期）时不带凭据上报，避免 401 噪音；登录后队列会继续发送
+    const token = sessionStorage.getItem('token')
+    if (!token) return true
+
     const body = JSON.stringify({ entries: payload })
 
     try {
-      const token = sessionStorage.getItem('token')
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-      if (token) {
-        headers['Authorization'] = `Bearer ${token}`
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${token}`,
       }
 
       const resp = await fetch(this.endpoint, {

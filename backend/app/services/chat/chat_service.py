@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
-from app.models import ChatSession, ChatMessage, ChatImageUpload, RetrievalTrace
+from app.models import ChatSession, ChatMessage, ChatImageUpload, RetrievalTrace, TokenUsage
 from app.services.chat.diagnostic_chat_agent import DiagnosticChatAgent
 from app.services.chat.context_manager import ContextManager
 from app.services.chat.title_generator import should_generate_title
@@ -90,6 +90,7 @@ class ChatService:
         self.db.query(ChatImageUpload).filter(
             ChatImageUpload.session_id == session_id,
         ).delete()
+        self.db.query(TokenUsage).filter(TokenUsage.session_id == session_id).delete()
         self.db.delete(s)
         self.db.commit()
 

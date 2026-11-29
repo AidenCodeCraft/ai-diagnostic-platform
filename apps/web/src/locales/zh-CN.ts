@@ -194,7 +194,6 @@ export default {
     logRetentionDays: '日志保留天数',
     saveParams: '保存配置',
     paramsSaved: '系统参数已保存',
-    dataCleanup: '数据清理',
     clearAllChats: '清除所有对话数据',
     clearAllChatsDesc: '清除当前用户的所有聊天对话记录，此操作不可恢复',
     clearConfirm: '确定要清除当前用户的所有对话数据吗？此操作不可恢复。',

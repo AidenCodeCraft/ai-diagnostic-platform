@@ -36,8 +36,8 @@ class TestChatService:
         assert result["id"] == 42
 
     def test_delete_session_clears_dependent_rows(self, db_session):
-        """删除会话要先清理消息/检索轨迹，否则线上外键（无 ON DELETE）会 500。"""
-        from app.models import ChatMessage, ChatSession, RetrievalTrace
+        """删除会话要先清理消息/检索轨迹/token 用量，否则线上外键（无 ON DELETE）会 500。"""
+        from app.models import ChatMessage, ChatSession, RetrievalTrace, TokenUsage
         from app.services.chat.chat_service import ChatService
 
         session = ChatSession(title="t", user_id=1)
@@ -52,12 +52,14 @@ class TestChatService:
         db_session.add(RetrievalTrace(
             session_id=session.id, message_id=msg.id, question="hi",
         ))
+        db_session.add(TokenUsage(session_id=session.id, scene="chat", total_tokens=10))
         db_session.commit()
 
         ChatService(db_session).delete_session(session.id, user_id=1)
 
         assert db_session.query(ChatMessage).filter_by(session_id=session.id).count() == 0
         assert db_session.query(RetrievalTrace).filter_by(session_id=session.id).count() == 0
+        assert db_session.query(TokenUsage).filter_by(session_id=session.id).count() == 0
         assert db_session.query(ChatSession).filter_by(id=session.id).count() == 0
 
     def test_get_nonexistent_session_returns_404(self, db_session):

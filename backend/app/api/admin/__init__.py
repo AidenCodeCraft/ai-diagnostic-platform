@@ -275,23 +275,3 @@ def save_system_config(
         request=request,
     )
     return {"ok": True, "message": "系统参数已保存", "config": config["system"]}
-
-
-@router.post("/knowledge/seed", dependencies=[Depends(require_admin)])
-def seed_knowledge(
-    request: Request,
-    reset: bool = Query(default=False),
-    db: Session = Depends(get_db_session),
-    operator: User = Depends(require_admin_user),
-) -> Dict[str, Any]:
-    """导入知识库示例数据（四类模板）；reset=true 时先删除同名示例再重建。"""
-    from app.services.knowledge.seed_service import seed
-
-    result = seed(db, reset=reset)
-    record_operation(
-        db, operator, "knowledge.seed",
-        target_type="knowledge",
-        detail={"reset": reset},
-        request=request,
-    )
-    return result
