@@ -15,6 +15,8 @@ from app.services.chat.diagnostic_chat_agent import DiagnosticChatAgent
 from app.services.chat.context_manager import ContextManager
 from app.services.chat.title_generator import should_generate_title
 from app.services.knowledge.provider_registry import ProviderRegistry
+from app.services.providers.usage import usage_scope
+from app.services.system.token_usage_service import record_usage
 
 logger = logging.getLogger(__name__)
 
@@ -344,7 +346,9 @@ class ChatService:
             provider_name_raw = str(session.model or "deepseek")
             title = self._generate_title_sync(
                 history_messages,
-                provider_name=provider_name_raw
+                provider_name=provider_name_raw,
+                session_id=session_id,
+                user_id=getattr(session, "user_id", None),
             )
             
             setattr(session, 'title', title)
@@ -363,6 +367,8 @@ class ChatService:
         self,
         messages: List[Dict[str, str]],
         provider_name: str,
+        session_id: Optional[int] = None,
+        user_id: Optional[int] = None,
     ) -> str:
         """同步版本的标题生成。"""
         from app.services.chat.title_generator import generate_title_prompt
@@ -386,7 +392,15 @@ class ChatService:
             
             # 调用 LLM
             provider = self._get_provider(provider_name)
-            title = provider.chat([{"role": "user", "content": prompt}])
+            collected: List[Dict[str, Any]] = []
+            title_messages = [{"role": "user", "content": prompt}]
+            with usage_scope(collected.append):
+                title = provider.chat(title_messages)
+            self._record_token_usage(
+                collected, session_id=session_id, user_id=user_id,
+                provider=provider_name, model=provider_name, scene="title",
+                messages=title_messages, reply=title,
+            )
             
             # 清理标题
             title = title.strip().replace('"', '').replace("'", '').replace('：', '').replace(':', '')
@@ -478,10 +492,17 @@ class ChatService:
         if direct_reply is not None:
             reply = direct_reply
         else:
+            collected: List[Dict[str, Any]] = []
             try:
-                reply = self._get_provider(provider_name).chat(messages)
+                with usage_scope(collected.append):
+                    reply = self._get_provider(provider_name).chat(messages)
             except Exception as e:
                 reply = f"[AI 服务暂时不可用: {e}]"
+            self._record_token_usage(
+                collected, session_id=session_id, user_id=user_id,
+                provider=provider_name, model=provider_name, scene="chat_sync",
+                messages=messages, reply=reply,
+            )
 
         self.add_message(session_id, "assistant", reply, user_id=user_id)
         self._auto_title(session_id, content)
@@ -568,6 +589,9 @@ class ChatService:
 
         full_reply = ""
         stream_iter = None
+        collected_usage: List[Dict[str, Any]] = []
+        scope = usage_scope(collected_usage.append)
+        scope.__enter__()
         try:
             provider = self._get_provider(provider_name)
             stream_iter = provider.chat_stream(messages)
@@ -593,6 +617,7 @@ class ChatService:
             full_reply = f"[AI 服务暂时不可用: {e}]"
             yield f"data: {json.dumps({'token': full_reply})}\n\n"
         finally:
+            scope.close()
             # 客户端停止/断开时显式关闭上游 LLM 流（含 HTTP 连接），不依赖 GC
             if stream_iter is not None:
                 close = getattr(stream_iter, "close", None)
@@ -601,6 +626,11 @@ class ChatService:
                         close()
                     except Exception:  # noqa: BLE001 - 关闭失败不影响响应
                         pass
+            self._record_token_usage(
+                collected_usage, session_id=session_id, user_id=user_id,
+                provider=provider_name, model=provider_name, scene="chat",
+                messages=messages, reply=full_reply,
+            )
 
         try:
             self._auto_title(session_id, content)
@@ -614,6 +644,32 @@ class ChatService:
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
+
+    def _record_token_usage(
+        self,
+        collected: List[Dict[str, Any]],
+        *,
+        session_id: Optional[int],
+        user_id: Optional[int],
+        provider: str,
+        model: str,
+        scene: str,
+        messages: Any = None,
+        reply: Any = None,
+    ) -> None:
+        """把一次调用的 usage 落库（provider 未上报时按字符数估算）。"""
+        usage = collected[0] if collected else None
+        record_usage(
+            self.db,
+            user_id=user_id,
+            session_id=session_id,
+            provider=provider,
+            model=model,
+            scene=scene,
+            usage=usage,
+            messages=messages,
+            reply=reply,
+        )
 
     # 模块级单例 ProviderRegistry（避免每次调用重新读取 system_config.json）
     _provider_registry: ProviderRegistry | None = None

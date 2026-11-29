@@ -1,6 +1,8 @@
 <template>
-  <div class="users-page">
-    <h2 class="page-title">用户管理</h2>
+  <div class="admin-page users-page">
+    <div class="page-head">
+      <h2 class="page-title">用户管理</h2>
+    </div>
 
     <!-- 工具栏 -->
     <div class="users-toolbar">
@@ -273,8 +275,6 @@ onMounted(fetchUsers)
 </script>
 
 <style scoped>
-.page-title { font-size: 20px; font-weight: 600; color: var(--chat-layout-text); margin: 0 0 20px; }
-
 .users-toolbar { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
 .toolbar-total { margin-left: auto; font-size: 13px; color: var(--chat-source-muted); }
 

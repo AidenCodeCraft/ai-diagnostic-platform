@@ -17,6 +17,7 @@ import httpx
 
 from app.services.prompts.diagnostic_prompt import DiagnosticPrompt
 from app.services.providers.base import BaseProvider
+from app.services.providers.usage import report_usage
 
 logger = logging.getLogger(__name__)
 
@@ -122,14 +123,22 @@ class OpenAICompatibleProvider(BaseProvider):
                 json={"model": self.model, "messages": messages, "temperature": 0.7, "max_tokens": 8192},
             )
             resp.raise_for_status()
-            return resp.json().get("choices", [{}])[0].get("message", {}).get("content", "").strip()
+            payload = resp.json()
+            if payload.get("usage"):
+                report_usage(payload["usage"])
+            return payload.get("choices", [{}])[0].get("message", {}).get("content", "").strip()
 
     def _call_api_stream(self, messages: List[Dict[str, str]]) -> Generator[Any, None, None]:
         with httpx.Client(timeout=60.0) as client:
             with client.stream(
                 "POST", self.base_url,
                 headers={"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"},
-                json={"model": self.model, "messages": messages, "temperature": 0.7, "max_tokens": 8192, "stream": True},
+                json={
+                    "model": self.model, "messages": messages, "temperature": 0.7,
+                    "max_tokens": 8192, "stream": True,
+                    # 不显式开启时多数 OpenAI 兼容服务不在流里返回 usage
+                    "stream_options": {"include_usage": True},
+                },
             ) as resp:
                 resp.raise_for_status()
                 for line in resp.iter_lines():
@@ -139,6 +148,8 @@ class OpenAICompatibleProvider(BaseProvider):
                             return
                         try:
                             chunk = json.loads(data)
+                            if chunk.get("usage"):
+                                report_usage(chunk["usage"])
                             choice = (chunk.get("choices") or [{}])[0]
                             delta = choice.get("delta", {})
                             reasoning = delta.get("reasoning_content", "")
@@ -160,7 +171,10 @@ class OpenAICompatibleProvider(BaseProvider):
                 json={"model": self.model, "messages": [{"role": "user", "content": prompt}], "temperature": 0.2, "max_tokens": 8192},
             )
             resp.raise_for_status()
-            return resp.json().get("choices", [{}])[0].get("message", {}).get("content", "").strip()
+            payload = resp.json()
+            if payload.get("usage"):
+                report_usage(payload["usage"])
+            return payload.get("choices", [{}])[0].get("message", {}).get("content", "").strip()
 
     @staticmethod
     def _parse_json(raw: str) -> Optional[Dict[str, Any]]:

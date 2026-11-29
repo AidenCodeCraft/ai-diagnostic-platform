@@ -39,6 +39,13 @@ def _as_utc(value: Any) -> Optional[datetime]:
     return value
 
 
+def _window_since(window_hours: int) -> Optional[datetime]:
+    """时间窗起点；window_hours <= 0 表示「全部时间」，返回 None 表示不加时间过滤。"""
+    if window_hours <= 0:
+        return None
+    return datetime.now(timezone.utc) - timedelta(hours=window_hours)
+
+
 # 单价（元）：与 docs/16-Implementation/Chat-Image-Recognition-Design.md §6 一致
 OCR_YUAN_PER_PAGE = 0.0015
 VISION_YUAN_PER_INPUT_TOKEN = 2 / 1_000_000      # 高峰价，估算用
@@ -56,8 +63,12 @@ class PipelineMetrics:
     # 预处理链
     # ------------------------------------------------------------------
 
-    def ingest_stats(self) -> Dict[str, Any]:
-        tasks = self.db.query(AgentTask).all()
+    def ingest_stats(self, window_hours: int = DEFAULT_WINDOW_HOURS) -> Dict[str, Any]:
+        since = _window_since(window_hours)
+        query = self.db.query(AgentTask)
+        if since is not None:
+            query = query.filter(AgentTask.created_at >= since)
+        tasks = query.all()
         by_status: Dict[str, int] = {}
         by_stage: Dict[str, Dict[str, int]] = {}
         failed: List[Dict[str, Any]] = []
@@ -97,14 +108,11 @@ class PipelineMetrics:
     # ------------------------------------------------------------------
 
     def retrieval_stats(self, window_hours: int = DEFAULT_WINDOW_HOURS) -> Dict[str, Any]:
-        since = datetime.now(timezone.utc) - timedelta(hours=window_hours)
-        rows = (
-            self.db.query(RetrievalTrace)
-            .filter(RetrievalTrace.created_at >= since)
-            .order_by(RetrievalTrace.id.desc())
-            .limit(RECENT_LIMIT)
-            .all()
-        )
+        since = _window_since(window_hours)
+        query = self.db.query(RetrievalTrace)
+        if since is not None:
+            query = query.filter(RetrievalTrace.created_at >= since)
+        rows = query.order_by(RetrievalTrace.id.desc()).limit(RECENT_LIMIT).all()
 
         total_ms: List[float] = []
         zero_hit = 0
@@ -192,12 +200,11 @@ class PipelineMetrics:
         估算用高峰单价（宁可高估），避免"看起来便宜"导致预算失控；
         真实账单以服务商为准。
         """
-        since = datetime.now(timezone.utc) - timedelta(hours=window_hours)
-        rows = (
-            self.db.query(ChatImageUpload)
-            .filter(ChatImageUpload.created_at >= since)
-            .all()
-        )
+        since = _window_since(window_hours)
+        query = self.db.query(ChatImageUpload)
+        if since is not None:
+            query = query.filter(ChatImageUpload.created_at >= since)
+        rows = query.all()
 
         by_status: Dict[str, int] = {}
         by_path: Dict[str, int] = {}
@@ -245,10 +252,13 @@ class PipelineMetrics:
         }
 
     def snapshot(self, window_hours: int = DEFAULT_WINDOW_HOURS) -> Dict[str, Any]:
+        from app.services.system.token_usage_service import TokenUsageService
+
         return {
-            "ingest": self.ingest_stats(),
+            "ingest": self.ingest_stats(window_hours),
             "retrieval": self.retrieval_stats(window_hours),
             "vector": self.vector_health(),
             "image_cost": self.image_cost_stats(window_hours),
+            "token_usage": TokenUsageService(self.db).summary(window_hours),
             "generated_at": datetime.now(timezone.utc).isoformat(),
         }

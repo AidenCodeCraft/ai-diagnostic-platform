@@ -1,8 +1,8 @@
 <template>
-  <div class="admin-logs">
-    <div class="page-header">
+  <div class="admin-page admin-logs">
+    <div class="page-head">
       <h2 class="page-title">日志与任务</h2>
-      <div class="header-actions">
+      <div class="head-actions">
         <el-button size="small" :loading="loading" @click="fetchLogs">刷新</el-button>
         <el-button type="primary" size="small" :disabled="!selectedIds.length" :loading="batching" @click="runBatch">
           批量分析（{{ selectedIds.length }}）
@@ -22,7 +22,7 @@
         <el-table-column prop="status" label="状态" width="110">
           <template #default="{ row }"><el-tag size="small">{{ row.status }}</el-tag></template>
         </el-table-column>
-        <el-table-column label="上传时间" width="180">
+        <el-table-column label="上传时间" width="215">
           <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
         </el-table-column>
         <el-table-column label="操作" width="140">
@@ -251,10 +251,6 @@ onUnmounted(stopPolling)
 </script>
 
 <style scoped>
-.admin-logs { max-width: 1200px; }
-.page-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
-.page-title { font-size: 20px; font-weight: 600; color: var(--chat-layout-text); margin: 0; }
-.header-actions { display: flex; gap: 8px; }
 .empty-hint { padding: 24px; text-align: center; color: var(--chat-copy-text); font-size: 13px; }
 .event-filter { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
 .event-total { color: var(--chat-source-muted); font-size: 13px; }

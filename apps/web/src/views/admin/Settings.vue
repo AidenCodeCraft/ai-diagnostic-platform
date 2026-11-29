@@ -1,6 +1,8 @@
 <template>
-  <div class="settings-page">
-    <h2 class="page-title">系统配置</h2>
+  <div class="admin-page settings-page">
+    <div class="page-head">
+      <h2 class="page-title">系统配置</h2>
+    </div>
 
     <el-tabs v-model="activeTab" class="settings-tabs">
       <!-- LLM 配置 -->
@@ -395,7 +397,6 @@ onMounted(() => {
   --adm-card-hover-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
 }
 
-.page-title { font-size: 20px; font-weight: 600; color: var(--chat-layout-text); margin: 0 0 20px; }
 .settings-tabs { background: var(--chat-popup-bg); border: 1px solid var(--chat-popup-border); border-radius: 10px; padding: 0 16px 16px; }
 .config-section { padding-top: 8px; }
 .config-item { display: flex; align-items: center; gap: 16px; margin-bottom: 14px; }

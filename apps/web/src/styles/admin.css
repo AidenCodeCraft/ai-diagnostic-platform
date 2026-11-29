@@ -1,0 +1,56 @@
+/* ------------------------------------------------------------------
+ * 管理后台统一版式（全局，非 scoped）
+ *
+ * 各 admin 视图的页根容器统一挂 `.admin-page`，页头统一为
+ *   <div class="page-head">
+ *     <h2 class="page-title">标题</h2>
+ *     <div class="head-actions">…</div>
+ *   </div>
+ * 内容区宽度一律撑满 `.admin-content`（其自身 24px padding 即为统一边距），
+ * 不再由各页各自声明 max-width / padding，避免切页时标题位置跳动。
+ *
+ * 注意：本文件的规则与视图内 scoped 样式同权重时会由后者胜出，
+ * 因此各视图不再重复声明 `.page-title` / `.page-head` / 页根 padding。
+ * ------------------------------------------------------------------ */
+
+.admin-page {
+  width: 100%;
+  max-width: none;
+  padding: 0;
+  margin: 0;
+  box-sizing: border-box;
+}
+
+/* 页头：固定高度 + 固定下间距，切页时标题位置不动 */
+.admin-page > .page-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  min-height: 32px;
+  margin: 0 0 16px;
+}
+
+.admin-page .page-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 32px;
+  color: var(--chat-layout-text);
+}
+
+.admin-page .head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* 页头下方的说明文案：与标题同一起点，不再额外吃掉间距 */
+.admin-page .page-hint {
+  margin: 0 0 16px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--chat-source-muted);
+}

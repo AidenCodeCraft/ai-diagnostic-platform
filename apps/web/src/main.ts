@@ -11,6 +11,7 @@ import router from './router'
 import i18n from './locales'
 import './styles/global.css'
 import './styles/chat-theme.css'
+import './styles/admin.css'
 
 // Logger — initialize early so all startup errors are captured
 import { createLogger } from './logger'

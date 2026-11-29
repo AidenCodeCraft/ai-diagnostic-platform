@@ -1,6 +1,8 @@
 <template>
-  <div class="overview-page">
-    <h2 class="page-title">概览</h2>
+  <div class="admin-page overview-page">
+    <div class="page-head">
+      <h2 class="page-title">概览</h2>
+    </div>
 
     <!-- 加载/错误状态 -->
     <div v-if="loading" class="panel-empty">加载中...</div>
@@ -162,8 +164,6 @@ onMounted(async () => {
   --adm-icon-analyses: #23402e;
   --adm-icon-knowledge: #43283c;
 }
-
-.page-title { font-size: 20px; font-weight: 600; color: var(--chat-layout-text); margin: 0 0 20px; }
 
 .stat-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; margin-bottom: 16px; }
 .stat-card {

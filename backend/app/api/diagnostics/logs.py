@@ -141,12 +141,13 @@ def list_logs(
 
 @router.get("/pipeline/health")
 def pipeline_health(
-    window_hours: int = Query(24, ge=1, le=720),
+    window_hours: int = Query(24, ge=0, le=8760),
     db: Session = Depends(get_db_session),
 ) -> Dict[str, Any]:
     """预处理链 + 检索质量 + 向量库的运维快照（P3 观测）。
 
     只读数据库与本进程状态，不访问 broker；broker 挂了也应该能打开这个接口。
+    window_hours=0 表示「全部时间」（不限时间窗）。
     """
     from app.services.diagnostics.pipeline_metrics import PipelineMetrics
 

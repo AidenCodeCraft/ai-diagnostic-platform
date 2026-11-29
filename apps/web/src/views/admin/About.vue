@@ -1,6 +1,8 @@
 <template>
-  <div class="about-page">
-    <h2 class="page-title">关于系统</h2>
+  <div class="admin-page about-page">
+    <div class="page-head">
+      <h2 class="page-title">关于系统</h2>
+    </div>
 
     <div class="about-card">
       <div class="about-head">
@@ -37,8 +39,6 @@ const facts = [
 </script>
 
 <style scoped>
-.page-title { font-size: 20px; font-weight: 600; color: var(--chat-layout-text); margin: 0 0 20px; }
-
 .about-card {
   background: var(--chat-popup-bg);
   border: 1px solid var(--chat-popup-border);

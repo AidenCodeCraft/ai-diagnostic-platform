@@ -1,8 +1,10 @@
 <template>
   <div class="admin-page">
-    <div class="page-header">
+    <div class="page-head">
       <h2 class="page-title">项目管理</h2>
-      <el-button type="primary" @click="openCreate">新建项目</el-button>
+      <div class="head-actions">
+        <el-button type="primary" @click="openCreate">新建项目</el-button>
+      </div>
     </div>
 
     <el-table :data="items" stripe v-loading="loading">
@@ -169,21 +171,6 @@ onMounted(fetch)
 </script>
 
 <style scoped>
-.admin-page {
-  max-width: 1200px;
-}
-.page-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 16px;
-}
-.page-title {
-  font-size: 20px;
-  font-weight: 600;
-  color: var(--chat-layout-text);
-  margin: 0;
-}
 .pager {
   margin-top: 16px;
   justify-content: center;

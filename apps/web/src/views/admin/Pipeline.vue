@@ -1,5 +1,5 @@
 <template>
-  <div class="pipeline-page">
+  <div class="admin-page pipeline-page">
     <div class="page-head">
       <h2 class="page-title">运行监控</h2>
       <div class="head-actions">
@@ -7,6 +7,8 @@
           <el-option :value="24" label="近 24 小时" />
           <el-option :value="72" label="近 3 天" />
           <el-option :value="168" label="近 7 天" />
+          <el-option :value="720" label="近 30 天" />
+          <el-option :value="0" label="全部" />
         </el-select>
         <el-button size="small" @click="load">刷新</el-button>
       </div>
@@ -15,6 +17,7 @@
     <p class="page-hint">
       本页只读数据库与进程状态，不访问消息队列——队列故障时本页仍应可打开。
       「估算费用」按高峰单价计算（宁高估不低估），真实账单以服务商为准。
+      Token 统计来自本服务记账（`token_usage` 表），服务商未返回用量时按字符数估算并单独标注。
     </p>
 
     <el-alert
@@ -95,7 +98,79 @@
       </el-card>
     </div>
 
-    <p class="foot">快照时间：{{ health?.generated_at || '—' }}</p>
+    <el-card shadow="never" class="token-card">
+      <template #header>
+        <div class="card-head">
+          <span>Token 消耗统计</span>
+          <span class="card-sub">
+            {{ tokenWindowLabel }} · {{ tokenSummary?.calls ?? 0 }} 次调用
+            <template v-if="tokenSummary?.estimated_calls">
+              （其中 {{ tokenSummary.estimated_calls }} 次为估算）
+            </template>
+          </span>
+        </div>
+      </template>
+
+      <div class="metrics">
+        <div class="metric"><span class="k">总 tokens</span><span class="v">{{ formatNumber(tokenSummary?.total_tokens) }}</span></div>
+        <div class="metric"><span class="k">输入 tokens</span><span class="v">{{ formatNumber(tokenSummary?.prompt_tokens) }}</span></div>
+        <div class="metric"><span class="k">输出 tokens</span><span class="v">{{ formatNumber(tokenSummary?.completion_tokens) }}</span></div>
+        <div class="metric"><span class="k">账号数</span><span class="v">{{ tokenSummary?.accounts?.length ?? 0 }}</span></div>
+      </div>
+
+      <div class="section-title">账号维度消耗（点击展开该账号的消耗位置分布）</div>
+      <el-table
+        :data="accountRows"
+        size="small"
+        stripe
+        row-key="rowKey"
+        :expand-row-keys="expandedAccounts"
+        :row-class-name="accountRowClass"
+        @row-click="toggleAccount"
+      >
+        <el-table-column type="expand">
+          <template #default="{ row }">
+            <div class="expand-inner">
+              <div v-if="!row.scenes?.length" class="empty-hint">该账号在此时间窗内没有可归类的消耗记录。</div>
+              <el-table v-else :data="row.scenes" size="small">
+                <el-table-column prop="label" label="消耗位置" />
+                <el-table-column prop="tokens" label="tokens" width="120">
+                  <template #default="{ row: scene }">{{ formatNumber(scene.tokens) }}</template>
+                </el-table-column>
+                <el-table-column prop="calls" label="调用次数" width="100" />
+                <el-table-column label="占比" width="120">
+                  <template #default="{ row: scene }">{{ formatShare(scene.tokens, row.tokens) }}</template>
+                </el-table-column>
+              </el-table>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column prop="username" label="账号" min-width="160" />
+        <el-table-column prop="tokens" label="消耗总量" width="140">
+          <template #default="{ row }">{{ formatNumber(row.tokens) }}</template>
+        </el-table-column>
+        <el-table-column prop="calls" label="调用次数" width="110" />
+        <el-table-column label="占比" width="120">
+          <template #default="{ row }">{{ formatShare(row.tokens, tokenSummary?.total_tokens) }}</template>
+        </el-table-column>
+      </el-table>
+      <div v-if="!accountRows.length" class="empty-hint">此时间窗内暂无 token 记账数据。</div>
+
+      <div class="section-title">全平台消耗位置分布</div>
+      <el-table :data="sceneRows" size="small" stripe>
+        <el-table-column prop="label" label="消耗位置" />
+        <el-table-column prop="tokens" label="tokens" width="140">
+          <template #default="{ row }">{{ formatNumber(row.tokens) }}</template>
+        </el-table-column>
+        <el-table-column prop="calls" label="调用次数" width="110" />
+        <el-table-column label="占比" width="120">
+          <template #default="{ row }">{{ formatShare(row.tokens, tokenSummary?.total_tokens) }}</template>
+        </el-table-column>
+      </el-table>
+      <div v-if="!sceneRows.length" class="empty-hint">此时间窗内暂无 token 记账数据。</div>
+    </el-card>
+
+    <p class="foot">快照时间：{{ formatUtcDateTime(health?.generated_at) }}</p>
   </div>
 </template>
 
@@ -103,9 +178,11 @@
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { pipelineApi, type PipelineHealth } from '@/api/pipeline'
+import { formatNumber, formatUtcDateTime } from '@/utils/format'
 
 const health = ref<PipelineHealth | null>(null)
 const windowHours = ref(24)
+const expandedAccounts = ref<string[]>([])
 
 const stageRows = computed(() => {
   const byStage = health.value?.ingest?.by_stage || {}
@@ -130,6 +207,25 @@ const pathRows = computed(() =>
 
 const failedTasks = computed(() => health.value?.ingest?.failed || [])
 
+const tokenSummary = computed(() => health.value?.token_usage)
+
+const accountRows = computed(() =>
+  (tokenSummary.value?.accounts || []).map((account) => ({
+    ...account,
+    rowKey: account.user_id == null ? 'system' : String(account.user_id),
+  })),
+)
+
+const sceneRows = computed(() => tokenSummary.value?.scenes || [])
+
+/** 时间窗文案：0 表示全部时间 */
+const tokenWindowLabel = computed(() => {
+  const hours = windowHours.value
+  if (!hours) return '全部时间'
+  if (hours % 24 === 0) return `近 ${hours / 24} 天`
+  return `近 ${hours} 小时`
+})
+
 /** 向量侧异常必须显式提示：它决定检索是否有语义能力 */
 const vectorAlert = computed(() => {
   const vector = health.value?.vector
@@ -153,10 +249,29 @@ function formatRate(value: number | null | undefined): string {
   return `${(value * 100).toFixed(1)}%`
 }
 
+/** 占比：分母为 0 时显示破折号，避免出现 NaN% */
+function formatShare(value: number | null | undefined, total: number | null | undefined): string {
+  if (!total) return '—'
+  return `${(((value || 0) / total) * 100).toFixed(1)}%`
+}
+
+/** 让整行可点：点击表格行即展开该账号的消耗分布 */
+function accountRowClass({ row }: { row: { rowKey: string } }): string {
+  return expandedAccounts.value.includes(row.rowKey) ? 'is-expanded-account' : 'is-clickable'
+}
+
+function toggleAccount(row: { rowKey: string }) {
+  const key = row.rowKey
+  expandedAccounts.value = expandedAccounts.value.includes(key)
+    ? expandedAccounts.value.filter((item) => item !== key)
+    : [...expandedAccounts.value, key]
+}
+
 async function load() {
   try {
     const { data } = await pipelineApi.health(windowHours.value)
     health.value = data
+    expandedAccounts.value = []
   } catch (e: any) {
     ElMessage.error(e?.response?.data?.detail || '加载运行监控失败')
   }
@@ -166,31 +281,6 @@ onMounted(load)
 </script>
 
 <style scoped>
-.pipeline-page {
-  padding: 20px 24px;
-}
-.page-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 8px;
-}
-.page-title {
-  font-size: 18px;
-  font-weight: 600;
-  margin: 0;
-}
-.head-actions {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-.page-hint {
-  color: var(--el-text-color-secondary);
-  font-size: 12px;
-  margin: 0 0 12px;
-  line-height: 1.6;
-}
 .vector-alert {
   margin-bottom: 12px;
 }
@@ -199,10 +289,20 @@ onMounted(load)
   grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
   gap: 16px;
 }
+.token-card {
+  margin-top: 16px;
+}
 .card-head {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.card-sub {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--chat-source-muted);
 }
 .metrics {
   display: flex;
@@ -225,6 +325,21 @@ onMounted(load)
 }
 .metric.highlight .v {
   color: var(--el-color-danger);
+}
+.section-title {
+  margin: 16px 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--chat-layout-text);
+}
+.expand-inner {
+  padding: 4px 16px 8px 32px;
+}
+.empty-hint {
+  padding: 16px 0;
+  text-align: center;
+  font-size: 13px;
+  color: var(--chat-source-muted);
 }
 .failed-block {
   margin-top: 12px;

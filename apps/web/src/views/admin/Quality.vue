@@ -1,5 +1,5 @@
 <template>
-  <div class="quality-page">
+  <div class="admin-page quality-page">
     <div class="page-head">
       <h2 class="page-title">黄金集回归</h2>
       <div class="head-actions">
@@ -367,14 +367,6 @@ onMounted(reloadAll)
 </script>
 
 <style scoped>
-.quality-page { padding: 20px; }
-.page-head { display: flex; align-items: center; justify-content: space-between; }
-.page-title { margin: 0 0 6px; font-size: 18px; font-weight: 600; }
-.head-actions { display: flex; gap: 8px; }
-.page-hint {
-  margin: 0 0 16px; font-size: 12px; line-height: 1.6;
-  color: var(--el-text-color-secondary, #909399);
-}
 .tab-header { display: flex; justify-content: flex-end; margin-bottom: 10px; }
 .tab-tip {
   margin-bottom: 10px; padding: 8px 12px; font-size: 12px;

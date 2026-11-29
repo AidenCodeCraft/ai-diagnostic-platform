@@ -12,6 +12,7 @@ import httpx
 
 from app.services.prompts.diagnostic_prompt import DiagnosticPrompt
 from app.services.providers.base import BaseProvider
+from app.services.providers.usage import report_usage
 
 logger = logging.getLogger(__name__)
 
@@ -255,6 +256,8 @@ class DeepSeekProvider(BaseProvider):
                     "temperature": 0.7,
                     "max_tokens": self.max_tokens,
                     "stream": True,
+                    # 服务商默认只在最后一帧带 usage，不显式开启就拿不到 token 数
+                    "stream_options": {"include_usage": True},
                 },
             ) as response:
                 response.raise_for_status()
@@ -265,6 +268,9 @@ class DeepSeekProvider(BaseProvider):
                             return
                         try:
                             chunk = json.loads(data)
+                            # usage 可能出现在任意一帧（DeepSeek 在最后的空 choices 帧）
+                            if chunk.get("usage"):
+                                report_usage(chunk["usage"])
                             choice = (chunk.get("choices") or [{}])[0]
                             delta = choice.get("delta", {})
                             # Reasoning-capable DeepSeek models return their
@@ -301,6 +307,8 @@ class DeepSeekProvider(BaseProvider):
             )
             response.raise_for_status()
             payload = response.json()
+            if payload.get("usage"):
+                report_usage(payload["usage"])
             content = (
                 payload.get("choices", [{}])[0]
                 .get("message", {})
@@ -332,6 +340,8 @@ class DeepSeekProvider(BaseProvider):
             )
             response.raise_for_status()
             payload = response.json()
+            if payload.get("usage"):
+                report_usage(payload["usage"])
             content = (
                 payload.get("choices", [{}])[0]
                 .get("message", {})

@@ -45,18 +45,56 @@ export interface ImageCostStats {
   unit_prices: Record<string, number>
 }
 
+/** 某个消耗位置（scene）的 token 分布 */
+export interface TokenSceneStat {
+  scene: string
+  label: string
+  tokens: number
+  calls: number
+}
+
+/** 账号维度的 token 消耗 */
+export interface TokenAccountStat {
+  user_id: number | null
+  username: string
+  tokens: number
+  calls: number
+  scenes: TokenSceneStat[]
+}
+
+export interface TokenUsageStats {
+  window_hours: number
+  prompt_tokens: number
+  completion_tokens: number
+  total_tokens: number
+  calls: number
+  estimated_calls: number
+  accounts: TokenAccountStat[]
+  scenes: TokenSceneStat[]
+  models: Array<{ model: string; tokens: number; calls: number }>
+  generated_at: string
+}
+
 export interface PipelineHealth {
   ingest: IngestStats
   retrieval: RetrievalStats
   vector: VectorHealth
   image_cost: ImageCostStats
+  token_usage?: TokenUsageStats
   generated_at: string
 }
 
 export const pipelineApi = {
-  /** 运行快照：预处理链 + 检索质量 + 向量库 + 截图识别成本 */
+  /** 运行快照：预处理链 + 检索质量 + 向量库 + 截图识别成本 + token 消耗 */
   health(windowHours = 24) {
     return client.get<PipelineHealth>('/logs/pipeline/health', {
+      params: { window_hours: windowHours },
+    })
+  },
+
+  /** 账号维度 token 消耗与消耗位置分布（0 = 全部时间） */
+  tokenUsage(windowHours = 24) {
+    return client.get<TokenUsageStats>('/admin/token-usage/summary', {
       params: { window_hours: windowHours },
     })
   },
