@@ -10,8 +10,8 @@
         <div class="llm-config-section">
           <div class="llm-header">
             <h3>模型配置</h3>
-            <el-button type="primary" size="small" @click="addModel">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right:4px">
+            <el-button type="primary" @click="addModel">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right:6px">
                 <line x1="12" y1="5" x2="12" y2="19"/>
                 <line x1="5" y1="12" x2="19" y2="12"/>
               </svg>
@@ -19,7 +19,7 @@
             </el-button>
           </div>
 
-          <p class="llm-hint">模型以列表展示；点击「编辑」或任意一行展开完整参数，保存后自动收起。</p>
+          <p class="llm-hint">模型以列表展示；点击「编辑」或任意一行展开参数，保存后自动收起。</p>
 
           <div class="models-list">
             <div
@@ -56,62 +56,63 @@
                 <div class="model-config-grid">
                   <div class="config-field">
                     <label>显示名称</label>
-                    <el-input v-model="model.name" placeholder="例如 DeepSeek V4 Flash" size="small" />
+                    <el-input v-model="model.name" size="large" placeholder="例如 DeepSeek V4 Flash" />
                   </div>
 
                   <div class="config-field">
-                    <label>Provider</label>
-                    <el-select v-model="model.provider" size="small" style="width:100%">
-                      <el-option label="DeepSeek" value="deepseek" />
-                      <el-option label="OpenAI Compatible" value="openai_compatible" />
+                    <label>供应商</label>
+                    <el-select v-model="model.provider" size="large" style="width:100%" @change="onProviderChange(model)">
+                      <el-option
+                        v-for="item in PROVIDER_OPTIONS"
+                        :key="item.value"
+                        :label="item.label"
+                        :value="item.value"
+                      />
                     </el-select>
                   </div>
 
-                  <div class="config-field">
-                    <label>模型标识</label>
-                    <el-select v-model="model.model" size="small" style="width:100%" :placeholder="model.provider === 'deepseek' ? '选择模型' : '输入模型名称'" allow-create filterable>
-                      <template v-if="model.provider === 'deepseek'">
-                        <el-option label="deepseek-v4-flash (推荐)" value="deepseek-v4-flash">
-                          <span>deepseek-v4-flash</span>
-                          <el-tag size="small" type="success" style="margin-left:8px">推荐</el-tag>
-                        </el-option>
-                        <el-option label="deepseek-v4-pro" value="deepseek-v4-pro" />
-                      </template>
+                  <div class="config-field full-width">
+                    <label>API 地址</label>
+                    <el-input
+                      v-model="model.base_url"
+                      size="large"
+                      :placeholder="providerBaseUrl(model.provider) || 'https://api.example.com/v1'"
+                    />
+                  </div>
+
+                  <div class="config-field full-width">
+                    <label>API 密钥</label>
+                    <el-input v-model="model.api_key" type="password" show-password size="large" placeholder="sk-..." />
+                  </div>
+
+                  <div class="config-field full-width">
+                    <label>可用模型</label>
+                    <el-select
+                      v-model="model.model"
+                      size="large"
+                      style="width:100%"
+                      filterable
+                      allow-create
+                      default-first-option
+                      placeholder="选择模型，或直接输入模型标识后回车添加"
+                    >
+                      <el-option
+                        v-for="name in providerModels(model.provider)"
+                        :key="name"
+                        :label="name"
+                        :value="name"
+                      />
                     </el-select>
-                  </div>
-
-                  <div class="config-field">
-                    <label>Temperature</label>
-                    <el-input-number v-model="model.temperature" :min="0" :max="2" :step="0.1" :precision="1" size="small" style="width:100%" />
-                  </div>
-
-                  <div class="config-field full-width">
-                    <label>Base URL</label>
-                    <el-input v-model="model.base_url" size="small" :placeholder="model.provider === 'deepseek' ? 'https://api.deepseek.com' : 'https://api.openai.com/v1'" />
-                  </div>
-
-                  <div class="config-field full-width">
-                    <label>API Key</label>
-                    <el-input v-model="model.api_key" type="password" show-password size="small" placeholder="sk-..." />
-                  </div>
-
-                  <div class="config-field">
-                    <label>Max Tokens</label>
-                    <el-input-number v-model="model.max_tokens" :min="100" :max="32000" :step="100" size="small" style="width:100%" />
+                    <span class="config-field-hint">列表按供应商给出；没有需要的可手动输入模型标识。</span>
                   </div>
                 </div>
 
                 <div class="model-editor-actions">
-                  <el-button size="small" @click="cancelEdit">取消</el-button>
-                  <el-button type="primary" size="small" :loading="saving" @click="saveModelEdit(index)">保存修改</el-button>
+                  <el-button @click="cancelEdit">取消</el-button>
+                  <el-button type="primary" :loading="saving" @click="saveModelEdit(index)">保存修改</el-button>
                 </div>
               </div>
             </div>
-          </div>
-
-          <div class="config-actions">
-            <el-button type="primary" :loading="saving" @click="saveLLMConfig">保存全部配置</el-button>
-            <el-button @click="loadLLMConfig">重置</el-button>
           </div>
         </div>
       </el-tab-pane>
@@ -155,9 +156,10 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { adminApi } from '@/api/admin'
+import type { LLMProviderInfo } from '@/api/admin'
 
 interface LLMModel {
   name: string
@@ -165,15 +167,95 @@ interface LLMModel {
   model: string
   api_key: string
   base_url: string
+  /** 不在界面上编辑，保存时原样带回，保持后端既有取值 */
   temperature: number
   max_tokens: number
   isDefault: boolean
+}
+
+/** 供应商目录：默认值先顶上，拿到 /admin/config/llm/providers 后再覆盖 */
+const FALLBACK_PROVIDERS: LLMProviderInfo[] = [
+  {
+    value: 'deepseek',
+    label: 'DeepSeek',
+    base_url: 'https://api.deepseek.com',
+    models: [
+      { value: 'deepseek-v4-flash', label: 'deepseek-v4-flash', recommended: true },
+      { value: 'deepseek-v4-pro', label: 'deepseek-v4-pro' },
+      { value: 'deepseek-chat', label: 'deepseek-chat' },
+      { value: 'deepseek-reasoner', label: 'deepseek-reasoner' },
+    ],
+  },
+  {
+    value: 'openai_compatible',
+    label: 'OpenAI 兼容',
+    base_url: 'https://api.openai.com/v1',
+    models: [
+      { value: 'gpt-4o', label: 'gpt-4o' },
+      { value: 'gpt-4o-mini', label: 'gpt-4o-mini' },
+      { value: 'qwen-max', label: 'qwen-max' },
+      { value: 'qwen-plus', label: 'qwen-plus' },
+      { value: 'glm-4-plus', label: 'glm-4-plus' },
+    ],
+  },
+]
+
+const providers = ref<LLMProviderInfo[]>(FALLBACK_PROVIDERS)
+
+const PROVIDER_OPTIONS = computed(() =>
+  providers.value.map((item) => ({ label: item.label, value: item.value })),
+)
+
+function providerInfo(provider: string): LLMProviderInfo | undefined {
+  return providers.value.find((item) => item.value === provider)
+}
+
+function providerModels(provider: string): string[] {
+  return (providerInfo(provider)?.models || []).map((item) => item.value)
+}
+
+function providerBaseUrl(provider: string): string {
+  return providerInfo(provider)?.base_url || ''
+}
+
+/** 切换供应商时，把 API 地址与模型重置为该供应商的默认值 */
+function onProviderChange(model: LLMModel) {
+  model.base_url = providerBaseUrl(model.provider) || model.base_url
+  const models = providerModels(model.provider)
+  if (models.length && !models.includes(model.model)) {
+    model.model = models[0]
+  }
+}
+
+async function loadProviders() {
+  try {
+    const { data } = await adminApi.getLLMProviders()
+    if (data && Array.isArray(data.providers) && data.providers.length > 0) {
+      providers.value = data.providers
+    }
+  } catch (err) {
+    console.error('[Settings] Failed to load LLM providers:', err)
+    // 保留内置目录
+  }
 }
 
 const activeTab = ref('llm')
 const saving = ref(false)
 const editingIndex = ref<number | null>(null)
 let editSnapshot: LLMModel | null = null
+
+function emptyModel(): LLMModel {
+  return {
+    name: '',
+    provider: 'deepseek',
+    model: providerModels('deepseek')[0] || '',
+    api_key: '',
+    base_url: providerBaseUrl('deepseek'),
+    temperature: 1.0,
+    max_tokens: 8000,
+    isDefault: false,
+  }
+}
 
 const llmModels = ref<LLMModel[]>([
   {
@@ -198,7 +280,8 @@ const sysConfig = ref({
 })
 
 function providerLabel(provider: string): string {
-  return provider === 'deepseek' ? 'DeepSeek' : 'OpenAI 兼容'
+  const matched = providers.value.find((item) => item.value === provider)
+  return matched ? matched.label : provider
 }
 
 function maskKey(key: string): string {
@@ -229,24 +312,17 @@ function cancelEdit() {
 
 function addModel() {
   cancelEdit()
-  llmModels.value.push({
-    name: '新模型',
-    provider: 'deepseek',
-    model: 'deepseek-v4-flash',
-    api_key: '',
-    base_url: 'https://api.deepseek.com',
-    temperature: 1.0,
-    max_tokens: 8000,
-    isDefault: false
-  })
+  llmModels.value.push(emptyModel())
   editingIndex.value = llmModels.value.length - 1
   editSnapshot = null
 }
 
 function validateModel(model: LLMModel): string | null {
-  if (!model.name.trim()) return '请填写模型名称'
-  if (!model.model.trim()) return '请选择或填写模型标识'
-  if (!model.api_key.trim()) return '请填写 API Key'
+  if (!model.name.trim()) return '请填写显示名称'
+  if (!model.provider.trim()) return '请选择供应商'
+  if (!model.base_url.trim()) return '请填写 API 地址'
+  if (!model.model.trim()) return '请选择或填写可用模型'
+  if (!model.api_key.trim()) return '请填写 API 密钥'
   return null
 }
 
@@ -327,21 +403,6 @@ async function loadLLMConfig() {
   }
 }
 
-async function saveLLMConfig() {
-  for (const model of llmModels.value) {
-    const error = validateModel(model)
-    if (error) {
-      ElMessage.warning(error)
-      return
-    }
-  }
-
-  if (await persistLLMConfig()) {
-    editingIndex.value = null
-    editSnapshot = null
-  }
-}
-
 async function saveSysConfig() {
   saving.value = true
   try {
@@ -373,6 +434,7 @@ async function loadSysConfig() {
 }
 
 onMounted(() => {
+  loadProviders()
   loadLLMConfig()
   loadSysConfig()
 })
@@ -416,17 +478,16 @@ onMounted(() => {
 .model-row-key { opacity: 0.8; }
 .model-row-actions { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
 
-.model-editor { padding: 16px; }
-.model-editor-head { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; }
-.model-editor-title { font-size: 15px; font-weight: 600; color: var(--chat-layout-text); }
-.model-editor-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--chat-popup-border); }
+.model-editor { padding: 20px; }
+.model-editor-head { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }
+.model-editor-title { font-size: 16px; font-weight: 600; color: var(--chat-layout-text); }
+.model-editor-actions { display: flex; justify-content: flex-end; gap: 12px; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--chat-popup-border); }
 
-.model-config-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-.config-field { display: flex; flex-direction: column; gap: 6px; }
+.model-config-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px 24px; }
+.config-field { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .config-field.full-width { grid-column: 1 / -1; }
-.config-field label { font-size: 13px; font-weight: 500; color: var(--chat-source-muted); }
-
-.config-actions { display: flex; gap: 12px; padding-top: 8px; border-top: 1px solid var(--chat-popup-border); }
+.config-field label { font-size: 14px; font-weight: 500; color: var(--chat-source-muted); }
+.config-field-hint { font-size: 12px; line-height: 1.5; color: var(--chat-source-muted); }
 
 @media (max-width: 768px) {
   .config-item { flex-direction: column; align-items: flex-start; gap: 6px; }

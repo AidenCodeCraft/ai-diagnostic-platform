@@ -28,6 +28,36 @@ class TestAdminAuth:
             "/api/v1/admin/config/system", headers=engineer_headers,
         ).status_code == 200
 
+    def test_llm_providers_requires_admin(self, anon_client, client, engineer_headers, admin_headers):
+        """供应商目录只给后台配置页用，普通用户不可读。"""
+        assert anon_client.get("/api/v1/admin/config/llm/providers").status_code == 401
+        assert client.get(
+            "/api/v1/admin/config/llm/providers", headers=engineer_headers,
+        ).status_code == 403
+        assert client.get(
+            "/api/v1/admin/config/llm/providers", headers=admin_headers,
+        ).status_code == 200
+
+    def test_llm_providers_payload_shape(self, client, admin_headers):
+        """供应商条目必须带 value/label/base_url/models，供前端下拉直接消费。"""
+        resp = client.get("/api/v1/admin/config/llm/providers", headers=admin_headers)
+        assert resp.status_code == 200, resp.text
+        providers = resp.json()["providers"]
+        assert providers, "供应商清单不能为空"
+
+        by_value = {item["value"]: item for item in providers}
+        assert "deepseek" in by_value
+        deepseek = by_value["deepseek"]
+        assert deepseek["label"] == "DeepSeek"
+        assert deepseek["base_url"].startswith("https://api.deepseek.com")
+        values = [m["value"] for m in deepseek["models"]]
+        assert "deepseek-v4-flash" in values
+        assert any(m.get("recommended") for m in deepseek["models"])
+
+        for item in providers:
+            assert item["value"] and item["label"] and item["base_url"]
+            assert isinstance(item["models"], list) and item["models"]
+
     def test_llm_config_api_key_masked_and_preserved(self, client, admin_headers, tmp_path, monkeypatch):
         import app.api.admin as admin_module
 

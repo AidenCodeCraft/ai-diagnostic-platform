@@ -9,6 +9,21 @@ export interface ModelOption {
   isDefault: boolean
 }
 
+/** 供应商可选模型（管理后台 → LLM 配置下拉建议） */
+export interface ProviderModelItem {
+  value: string
+  label: string
+  recommended?: boolean
+}
+
+/** 供应商条目 */
+export interface LLMProviderInfo {
+  value: string
+  label: string
+  base_url: string
+  models: ProviderModelItem[]
+}
+
 /** 系统参数（管理后台 → 系统配置 → 系统参数） */
 export interface SystemConfig {
   max_upload_mb: number
@@ -118,6 +133,11 @@ export const adminApi = {
   /** 获取可用模型列表（用于对话界面选择器） */
   getAvailableModels() {
     return client.get<{ models: ModelOption[] }>('/admin/config/llm/models')
+  },
+
+  /** 获取供应商及其可用模型清单（LLM 配置下拉数据源） */
+  getLLMProviders() {
+    return client.get<{ providers: LLMProviderInfo[] }>('/admin/config/llm/providers')
   },
 
   /** 获取完整的 LLM 配置 */

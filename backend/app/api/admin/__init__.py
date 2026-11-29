@@ -218,6 +218,50 @@ def save_llm_config(
     return {"ok": True, "message": "LLM 配置已保存"}
 
 
+PROVIDER_MODEL_CATALOG: Dict[str, Dict[str, Any]] = {
+    "deepseek": {
+        "label": "DeepSeek",
+        "base_url": "https://api.deepseek.com",
+        "models": [
+            {"value": "deepseek-v4-flash", "label": "deepseek-v4-flash", "recommended": True},
+            {"value": "deepseek-v4-pro", "label": "deepseek-v4-pro"},
+            {"value": "deepseek-chat", "label": "deepseek-chat"},
+            {"value": "deepseek-reasoner", "label": "deepseek-reasoner"},
+        ],
+    },
+    "openai_compatible": {
+        "label": "OpenAI 兼容",
+        "base_url": "https://api.openai.com/v1",
+        "models": [
+            {"value": "gpt-4o", "label": "gpt-4o"},
+            {"value": "gpt-4o-mini", "label": "gpt-4o-mini"},
+            {"value": "qwen-max", "label": "qwen-max"},
+            {"value": "qwen-plus", "label": "qwen-plus"},
+            {"value": "glm-4-plus", "label": "glm-4-plus"},
+        ],
+    },
+}
+
+
+@router.get("/config/llm/providers", dependencies=[Depends(require_admin)])
+def get_llm_providers() -> Dict[str, Any]:
+    """供应商及其可用模型清单（管理后台「LLM 配置」下拉的数据源）。
+
+    只提供常见模型作为建议，前端下拉仍允许手动输入其他模型标识。
+    """
+    return {
+        "providers": [
+            {
+                "value": key,
+                "label": item["label"],
+                "base_url": item["base_url"],
+                "models": item["models"],
+            }
+            for key, item in PROVIDER_MODEL_CATALOG.items()
+        ]
+    }
+
+
 @router.get("/config/llm/models", dependencies=[Depends(require_auth)])
 def get_available_models():
     """Get list of configured models for selection in chat interface."""
