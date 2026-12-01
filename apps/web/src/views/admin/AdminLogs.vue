@@ -224,8 +224,11 @@ const colWidths = computed(() => {
   const attach = 72
   const action = 64
   const time = 180
-  const title = Math.min(Math.max(Math.round(total * 0.26), 220), 300)
-  const rest = total - (id + status + attach + action + time + title)
+  const fixed = id + status + attach + action + time
+  const remaining = total - fixed
+  /* 标题列：总宽 26%，限制 220~300；同时给用户名与模型列留出下限，避免模型名被挤没 */
+  const title = Math.min(Math.max(Math.round(total * 0.26), 220), 300, remaining - 310)
+  const rest = remaining - title
   const username = Math.max(120, Math.round(rest * 0.34))
   const model = rest - username
   return { id, username, title, model, status, time, attach, action }
