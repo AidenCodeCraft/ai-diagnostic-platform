@@ -11,23 +11,18 @@
           <div class="llm-header">
             <h3>模型配置</h3>
             <el-button type="primary" @click="addModel">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right:6px">
-                <line x1="12" y1="5" x2="12" y2="19"/>
-                <line x1="5" y1="12" x2="19" y2="12"/>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                style="margin-right:6px">
+                <line x1="12" y1="5" x2="12" y2="19" />
+                <line x1="5" y1="12" x2="19" y2="12" />
               </svg>
               添加模型
             </el-button>
           </div>
 
-          <p class="llm-hint">模型以列表展示；点击「编辑」或任意一行展开参数，保存后自动收起。</p>
-
           <div class="models-list">
-            <div
-              v-for="(model, index) in llmModels"
-              :key="index"
-              class="model-row"
-              :class="{ default: model.isDefault, editing: editingIndex === index }"
-            >
+            <div v-for="(model, index) in llmModels" :key="index" class="model-row"
+              :class="{ default: model.isDefault, editing: editingIndex === index }">
               <!-- 收起态：一行摘要，点击或点「编辑」展开 -->
               <div v-if="editingIndex !== index" class="model-row-head" @click="startEdit(index)">
                 <div class="model-row-main">
@@ -42,7 +37,8 @@
                 <div class="model-row-actions" @click.stop>
                   <el-button text type="primary" size="small" @click="startEdit(index)">编辑</el-button>
                   <el-button v-if="!model.isDefault" text size="small" @click="setDefault(index)">设为默认</el-button>
-                  <el-button text type="danger" size="small" :disabled="llmModels.length === 1" @click="removeModel(index)">删除</el-button>
+                  <el-button text type="danger" size="small" :disabled="llmModels.length === 1"
+                    @click="removeModel(index)">删除</el-button>
                 </div>
               </div>
 
@@ -61,23 +57,17 @@
 
                   <div class="config-field">
                     <label>供应商</label>
-                    <el-select v-model="model.provider" size="large" style="width:100%" @change="onProviderChange(model)">
-                      <el-option
-                        v-for="item in PROVIDER_OPTIONS"
-                        :key="item.value"
-                        :label="item.label"
-                        :value="item.value"
-                      />
+                    <el-select v-model="model.provider" size="large" style="width:100%"
+                      @change="onProviderChange(model)">
+                      <el-option v-for="item in PROVIDER_OPTIONS" :key="item.value" :label="item.label"
+                        :value="item.value" />
                     </el-select>
                   </div>
 
                   <div class="config-field full-width">
                     <label>API 地址</label>
-                    <el-input
-                      v-model="model.base_url"
-                      size="large"
-                      :placeholder="providerBaseUrl(model.provider) || 'https://api.example.com/v1'"
-                    />
+                    <el-input v-model="model.base_url" size="large"
+                      :placeholder="providerBaseUrl(model.provider) || 'https://api.example.com/v1'" />
                   </div>
 
                   <div class="config-field full-width">
@@ -87,21 +77,10 @@
 
                   <div class="config-field full-width">
                     <label>可用模型</label>
-                    <el-select
-                      v-model="model.model"
-                      size="large"
-                      style="width:100%"
-                      filterable
-                      allow-create
-                      default-first-option
-                      placeholder="选择模型，或直接输入模型标识后回车添加"
-                    >
-                      <el-option
-                        v-for="name in providerModels(model.provider)"
-                        :key="name"
-                        :label="name"
-                        :value="name"
-                      />
+                    <el-select v-model="model.model" size="large" style="width:100%" filterable allow-create
+                      default-first-option placeholder="选择模型，或直接输入模型标识后回车添加">
+                      <el-option v-for="name in providerModels(model.provider)" :key="name" :label="name"
+                        :value="name" />
                     </el-select>
                     <span class="config-field-hint">列表按供应商给出；没有需要的可手动输入模型标识。</span>
                   </div>
@@ -140,7 +119,8 @@
           </div>
           <div class="config-item">
             <label class="config-label">单用户最大并行提问数</label>
-            <el-input-number v-model="sysConfig.max_parallel_chats" :min="1" :max="10" :disabled="!sysConfig.parallel_chat_enabled" style="width:160px" />
+            <el-input-number v-model="sysConfig.max_parallel_chats" :min="1" :max="10"
+              :disabled="!sysConfig.parallel_chat_enabled" style="width:160px" />
             <span class="config-hint">同一用户可同时进行提问的对话数量上限</span>
           </div>
           <div class="config-item">
@@ -160,12 +140,14 @@
           <el-divider style="margin:12px 0" />
           <div class="config-item">
             <label class="config-label">Token 输入单价</label>
-            <el-input-number v-model="sysConfig.token_price_input_per_million" :min="0" :max="1000" :step="0.1" :precision="2" style="width:160px" />
+            <el-input-number v-model="sysConfig.token_price_input_per_million" :min="0" :max="1000" :step="0.1"
+              :precision="2" style="width:160px" />
             <span class="config-hint">元 / 百万 token，仅用于运行监控的费用估算，不影响实际计费</span>
           </div>
           <div class="config-item">
             <label class="config-label">Token 输出单价</label>
-            <el-input-number v-model="sysConfig.token_price_output_per_million" :min="0" :max="1000" :step="0.1" :precision="2" style="width:160px" />
+            <el-input-number v-model="sysConfig.token_price_output_per_million" :min="0" :max="1000" :step="0.1"
+              :precision="2" style="width:160px" />
             <span class="config-hint">元 / 百万 token，通常高于输入单价，请按服务商实际报价填写</span>
           </div>
           <el-button type="primary" style="margin-top:12px" @click="saveSysConfig">保存配置</el-button>
@@ -473,54 +455,221 @@ onMounted(() => {
   --adm-ok-bg: #f0fdf4;
   --adm-card-hover-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
 }
+
 [data-theme='dark'] .settings-page {
   --adm-ok-border: #34d399;
   --adm-ok-bg: #15271c;
   --adm-card-hover-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
 }
 
-.settings-tabs { background: var(--chat-popup-bg); border: 1px solid var(--chat-popup-border); border-radius: 10px; padding: 0 16px 16px; }
-.config-section { padding-top: 8px; }
-.config-item { display: flex; align-items: center; gap: 16px; margin-bottom: 14px; }
-.config-hint { font-size: 12px; color: var(--chat-copy-text); }
-.config-label { width: 130px; font-size: 14px; color: var(--chat-popup-text); text-align: right; flex-shrink: 0; }
+.settings-tabs {
+  background: var(--chat-popup-bg);
+  border: 1px solid var(--chat-popup-border);
+  border-radius: 10px;
+  padding: 0 16px 16px;
+}
 
-.llm-config-section { padding-top: 16px; }
-.llm-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
-.llm-header h3 { margin: 0; font-size: 16px; font-weight: 600; color: var(--chat-layout-text); }
-.llm-hint { margin: -8px 0 14px; font-size: 12px; color: var(--chat-source-muted); }
+.config-section {
+  padding-top: 8px;
+}
 
-.models-list { display: flex; flex-direction: column; gap: 10px; margin-bottom: 24px; }
-.model-row { border: 1px solid var(--chat-popup-border); border-radius: 10px; background: var(--chat-source-bg); transition: border-color 0.2s, box-shadow 0.2s; }
-.model-row:hover { box-shadow: var(--adm-card-hover-shadow); }
-.model-row.default { border-color: var(--adm-ok-border); background: var(--adm-ok-bg); }
-.model-row.editing { border-color: var(--el-color-primary); }
+.config-item {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 14px;
+}
 
-.model-row-head { display: flex; align-items: center; gap: 16px; padding: 12px 16px; cursor: pointer; }
-.model-row-main { display: flex; align-items: center; gap: 8px; min-width: 220px; }
-.model-row-name { font-size: 14px; font-weight: 600; color: var(--chat-layout-text); }
-.model-row-meta { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; font-size: 12px; color: var(--chat-source-muted); }
-.model-row-id { font-family: var(--el-font-family-mono, monospace); }
-.model-row-key { opacity: 0.8; }
-.model-row-actions { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
+.config-hint {
+  font-size: 12px;
+  color: var(--chat-copy-text);
+}
 
-.model-editor { padding: 20px; }
-.model-editor-head { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }
-.model-editor-title { font-size: 16px; font-weight: 600; color: var(--chat-layout-text); }
-.model-editor-actions { display: flex; justify-content: flex-end; gap: 12px; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--chat-popup-border); }
+.config-label {
+  width: 130px;
+  font-size: 14px;
+  color: var(--chat-popup-text);
+  text-align: right;
+  flex-shrink: 0;
+}
 
-.model-config-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px 24px; }
-.config-field { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.config-field.full-width { grid-column: 1 / -1; }
-.config-field label { font-size: 14px; font-weight: 500; color: var(--chat-source-muted); }
-.config-field-hint { font-size: 12px; line-height: 1.5; color: var(--chat-source-muted); }
+.llm-config-section {
+  padding-top: 16px;
+}
+
+.llm-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 20px;
+}
+
+.llm-header h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--chat-layout-text);
+}
+
+.llm-hint {
+  margin: -8px 0 14px;
+  font-size: 12px;
+  color: var(--chat-source-muted);
+}
+
+.models-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 24px;
+}
+
+.model-row {
+  border: 1px solid var(--chat-popup-border);
+  border-radius: 10px;
+  background: var(--chat-source-bg);
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.model-row:hover {
+  box-shadow: var(--adm-card-hover-shadow);
+}
+
+.model-row.default {
+  border-color: var(--adm-ok-border);
+  background: var(--adm-ok-bg);
+}
+
+.model-row.editing {
+  border-color: var(--el-color-primary);
+}
+
+.model-row-head {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 16px;
+  cursor: pointer;
+}
+
+.model-row-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 220px;
+}
+
+.model-row-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--chat-layout-text);
+}
+
+.model-row-meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--chat-source-muted);
+}
+
+.model-row-id {
+  font-family: var(--el-font-family-mono, monospace);
+}
+
+.model-row-key {
+  opacity: 0.8;
+}
+
+.model-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.model-editor {
+  padding: 20px;
+}
+
+.model-editor-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 18px;
+}
+
+.model-editor-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--chat-layout-text);
+}
+
+.model-editor-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--chat-popup-border);
+}
+
+.model-config-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px 24px;
+}
+
+.config-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.config-field.full-width {
+  grid-column: 1 / -1;
+}
+
+.config-field label {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--chat-source-muted);
+}
+
+.config-field-hint {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--chat-source-muted);
+}
 
 @media (max-width: 768px) {
-  .config-item { flex-direction: column; align-items: flex-start; gap: 6px; }
-  .config-label { text-align: left; }
-  .model-row-head { flex-wrap: wrap; }
-  .model-row-meta { flex-basis: 100%; }
-  .model-config-grid { grid-template-columns: 1fr; }
-  .config-field.full-width { grid-column: 1; }
+  .config-item {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+  }
+
+  .config-label {
+    text-align: left;
+  }
+
+  .model-row-head {
+    flex-wrap: wrap;
+  }
+
+  .model-row-meta {
+    flex-basis: 100%;
+  }
+
+  .model-config-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .config-field.full-width {
+    grid-column: 1;
+  }
 }
 </style>

@@ -14,11 +14,6 @@
       </div>
     </div>
 
-    <p class="page-hint">
-      本页只读数据库与进程状态，不访问消息队列——队列故障时本页仍应可打开。
-      截图费用与 Token 费用已迁至「平台运维 → 费用」页。
-    </p>
-
     <!-- 全局异常汇总：需要人立刻处理的问题集中在这里，避免在卡片里翻找 -->
     <div v-if="alerts.length" class="alert-stack">
       <div v-for="alert in alerts" :key="alert.text" class="alert-line" :class="`level-${alert.level}`">
@@ -64,14 +59,8 @@
         <!-- 状态构成条：一眼看出积压在哪一类状态 -->
         <div v-if="statusSlices.length" class="stack-wrap">
           <div class="stack">
-            <div
-              v-for="slice in statusSlices"
-              :key="slice.status"
-              class="stack-seg"
-              :class="`seg-${slice.status}`"
-              :style="{ width: stackWidth(slice.share) }"
-              :title="`${slice.label} ${slice.count}`"
-            />
+            <div v-for="slice in statusSlices" :key="slice.status" class="stack-seg" :class="`seg-${slice.status}`"
+              :style="{ width: stackWidth(slice.share) }" :title="`${slice.label} ${slice.count}`" />
           </div>
           <div class="stack-legend">
             <span v-for="slice in statusSlices" :key="slice.status" class="legend-item">
@@ -81,12 +70,7 @@
           </div>
         </div>
 
-        <el-table
-          :data="stageRows"
-          stripe
-          :row-class-name="stageRowClass"
-          class="stage-table"
-        >
+        <el-table :data="stageRows" stripe :row-class-name="stageRowClass" class="stage-table">
           <!-- 全部列统一 min-width，让 Element Plus 平均分配剩余宽度 -->
           <el-table-column prop="label" label="阶段" align="center" min-width="80" />
           <el-table-column prop="succeeded" label="成功" align="center" min-width="80" />
@@ -117,19 +101,12 @@
               查看全部
             </el-button>
           </div>
-          <div
-            v-for="task in failedTasks"
-            :key="task.task_id"
-            class="failed-item"
-          >
+          <div v-for="task in failedTasks" :key="task.task_id" class="failed-item">
             <div class="failed-main">
               <code class="failed-task">{{ task.task_id }}</code>
               <span v-if="task.stage_label" class="pill pill-neutral">{{ task.stage_label }}</span>
-              <span
-                v-if="task.attempts"
-                class="pill"
-                :class="attemptsClass(task.attempts, task.max_attempts)"
-              >尝试 {{ task.attempts }}/{{ task.max_attempts ?? 3 }}</span>
+              <span v-if="task.attempts" class="pill" :class="attemptsClass(task.attempts, task.max_attempts)">尝试 {{
+                task.attempts }}/{{ task.max_attempts ?? 3 }}</span>
               <span v-if="task.log_filename" class="failed-file" :title="task.log_filename">
                 {{ task.log_filename }}
               </span>
@@ -145,15 +122,14 @@
 
         <!-- 失败趋势：只有按时间看才能区分「偶发」和「正在恶化」 -->
         <div v-if="ingestTrend.length" class="sub-block">
-          <div class="sub-head"><span class="sub-title">失败趋势（{{ granularityLabel(health?.ingest?.trend_granularity) }}）</span></div>
+          <div class="sub-head"><span class="sub-title">失败趋势（{{ granularityLabel(health?.ingest?.trend_granularity)
+              }}）</span>
+          </div>
           <div class="trend">
-            <div
-              v-for="point in ingestTrend"
-              :key="point.bucket"
-              class="trend-col"
-              :title="`${point.bucket} 共 ${point.total} 个任务，失败 ${point.failed} 个`"
-            >
-              <div class="trend-bar" :class="{ 'bar-danger': point.failed > 0 }" :style="{ height: trendHeight(point.failed, ingestTrendMax) }" />
+            <div v-for="point in ingestTrend" :key="point.bucket" class="trend-col"
+              :title="`${point.bucket} 共 ${point.total} 个任务，失败 ${point.failed} 个`">
+              <div class="trend-bar" :class="{ 'bar-danger': point.failed > 0 }"
+                :style="{ height: trendHeight(point.failed, ingestTrendMax) }" />
               <span class="trend-label">{{ point.bucket }}</span>
             </div>
           </div>
@@ -170,7 +146,8 @@
         </template>
 
         <div class="metrics metrics-7">
-          <div class="metric"><span class="k">提问数</span><span class="v">{{ health?.retrieval?.count ?? '—' }}</span></div>
+          <div class="metric"><span class="k">提问数</span><span class="v">{{ health?.retrieval?.count ?? '—' }}</span>
+          </div>
           <div class="metric">
             <span class="k">零命中率</span>
             <span class="v" :class="zeroHitLevel">{{ formatRate(health?.retrieval?.zero_hit_rate) }}</span>
@@ -181,10 +158,14 @@
               {{ formatRate(health?.retrieval?.ineffective_rate) }}
             </span>
           </div>
-          <div class="metric"><span class="k">P50</span><span class="v">{{ health?.retrieval?.latency_ms?.p50 ?? '—' }} ms</span></div>
-          <div class="metric"><span class="k">P95</span><span class="v">{{ health?.retrieval?.latency_ms?.p95 ?? '—' }} ms</span></div>
-          <div class="metric"><span class="k">P99</span><span class="v">{{ health?.retrieval?.latency_ms?.p99 ?? '—' }} ms</span></div>
-          <div class="metric"><span class="k">最大值</span><span class="v">{{ health?.retrieval?.latency_ms?.max ?? '—' }} ms</span></div>
+          <div class="metric"><span class="k">P50</span><span class="v">{{ health?.retrieval?.latency_ms?.p50 ?? '—' }}
+              ms</span></div>
+          <div class="metric"><span class="k">P95</span><span class="v">{{ health?.retrieval?.latency_ms?.p95 ?? '—' }}
+              ms</span></div>
+          <div class="metric"><span class="k">P99</span><span class="v">{{ health?.retrieval?.latency_ms?.p99 ?? '—' }}
+              ms</span></div>
+          <div class="metric"><span class="k">最大值</span><span class="v">{{ health?.retrieval?.latency_ms?.max ?? '—' }}
+              ms</span></div>
         </div>
 
         <p v-if="health?.retrieval?.sampled" class="inline-note level-warn-text">
@@ -233,19 +214,14 @@
         </div>
 
         <div v-if="retrievalTrend.length" class="sub-block">
-          <div class="sub-head"><span class="sub-title">零命中趋势（{{ granularityLabel(health?.retrieval?.trend_granularity) }}）</span></div>
+          <div class="sub-head"><span class="sub-title">零命中趋势（{{ granularityLabel(health?.retrieval?.trend_granularity)
+              }}）</span></div>
           <div class="trend">
-            <div
-              v-for="point in retrievalTrend"
-              :key="point.bucket"
-              class="trend-col"
-              :title="`${point.bucket} 提问 ${point.count} 次，零命中 ${point.zero_hits} 次`"
-            >
-              <div
-                class="trend-bar"
+            <div v-for="point in retrievalTrend" :key="point.bucket" class="trend-col"
+              :title="`${point.bucket} 提问 ${point.count} 次，零命中 ${point.zero_hits} 次`">
+              <div class="trend-bar"
                 :class="{ 'bar-warn': (point.zero_hit_rate || 0) >= 0.2, 'bar-danger': (point.zero_hit_rate || 0) >= 0.35 }"
-                :style="{ height: trendHeight((point.zero_hit_rate || 0) * 100, 100) }"
-              />
+                :style="{ height: trendHeight((point.zero_hit_rate || 0) * 100, 100) }" />
               <span class="trend-label">{{ point.bucket }}</span>
             </div>
           </div>
@@ -263,20 +239,13 @@
       </template>
       <p class="sub-meta">共 {{ drill.total }} 条 · 第 {{ drill.page }} 页</p>
       <el-table :data="drill.items" stripe>
-        <el-table-column
-          v-for="column in drillColumns"
-          :key="column.prop"
-          :prop="column.prop"
-          :label="column.label"
-          align="center"
-        />
+        <el-table-column v-for="column in drillColumns" :key="column.prop" :prop="column.prop" :label="column.label"
+          align="center" />
       </el-table>
       <div class="drill-pager">
         <el-button :disabled="drill.page <= 1" @click="gotoDrillPage(drill.page - 1)">上一页</el-button>
-        <el-button
-          :disabled="drill.page * drill.pageSize >= drill.total"
-          @click="gotoDrillPage(drill.page + 1)"
-        >下一页</el-button>
+        <el-button :disabled="drill.page * drill.pageSize >= drill.total"
+          @click="gotoDrillPage(drill.page + 1)">下一页</el-button>
       </div>
     </el-card>
 
@@ -476,19 +445,19 @@ const drill = reactive({
 const drillColumns = computed<DrillColumn[]>(() =>
   drill.kind === 'failed'
     ? [
-        { prop: 'task_id', label: '任务' },
-        { prop: 'log_filename', label: '日志文件' },
-        { prop: 'stage_label', label: '阶段' },
-        { prop: 'attempts', label: '尝试' },
-        { prop: 'error', label: '错误' },
-      ]
+      { prop: 'task_id', label: '任务' },
+      { prop: 'log_filename', label: '日志文件' },
+      { prop: 'stage_label', label: '阶段' },
+      { prop: 'attempts', label: '尝试' },
+      { prop: 'error', label: '错误' },
+    ]
     : [
-        { prop: 'question', label: '提问' },
-        { prop: 'conclusion_label', label: '结论' },
-        { prop: 'candidate_count', label: '候选数' },
-        { prop: 'latency_ms', label: '耗时(ms)' },
-        { prop: 'created_at', label: '时间' },
-      ],
+      { prop: 'question', label: '提问' },
+      { prop: 'conclusion_label', label: '结论' },
+      { prop: 'candidate_count', label: '候选数' },
+      { prop: 'latency_ms', label: '耗时(ms)' },
+      { prop: 'created_at', label: '时间' },
+    ],
 )
 
 function failedRow(task: IngestFailedTask): Record<string, unknown> {
@@ -588,12 +557,14 @@ onMounted(load)
 .page-hint {
   margin: 0 0 12px;
 }
+
 .alert-stack {
   display: flex;
   flex-direction: column;
   gap: 6px;
   margin-bottom: 14px;
 }
+
 .alert-line {
   display: flex;
   align-items: center;
@@ -603,16 +574,19 @@ onMounted(load)
   font-size: 13px;
   border: 1px solid transparent;
 }
+
 .alert-line.level-danger {
   background: var(--adm-danger-bg);
   border-color: var(--adm-danger-border);
   color: var(--adm-danger-text);
 }
+
 .alert-line.level-warn {
   background: var(--adm-warn-bg);
   border-color: var(--adm-warn-border);
   color: var(--adm-warn-text);
 }
+
 .alert-dot {
   width: 8px;
   height: 8px;
@@ -620,6 +594,7 @@ onMounted(load)
   flex-shrink: 0;
   background: currentColor;
 }
+
 .alert-text {
   flex: 1;
   line-height: 1.5;
@@ -629,9 +604,11 @@ onMounted(load)
 .level-danger-text {
   color: var(--adm-danger-text);
 }
+
 .level-warn-text {
   color: var(--adm-warn-text);
 }
+
 .level-ok-text {
   color: var(--adm-ok-text);
 }
@@ -644,9 +621,11 @@ onMounted(load)
   gap: 16px;
   align-items: start;
 }
+
 .drill-card {
   margin-top: 16px;
 }
+
 .card-head {
   display: flex;
   justify-content: space-between;
@@ -654,6 +633,7 @@ onMounted(load)
   gap: 12px;
   flex-wrap: wrap;
 }
+
 .card-title {
   font-size: 15px;
   font-weight: 600;
@@ -667,10 +647,12 @@ onMounted(load)
   margin-bottom: 14px;
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
+
 /* 7 项按 4 列排（4 + 3），仍保持列宽均等，避免 7 等分后文字被截断 */
 .metrics-7 {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
+
 .metric {
   display: flex;
   flex-direction: column;
@@ -683,12 +665,14 @@ onMounted(load)
   text-align: center;
   min-width: 0;
 }
+
 .metric .k {
   font-size: 12px;
   line-height: 1.3;
   color: var(--el-text-color-secondary);
   word-break: break-word;
 }
+
 .metric .v {
   font-size: 16px;
   font-weight: 600;
@@ -701,6 +685,7 @@ onMounted(load)
   border-top: 1px solid var(--chat-popup-border);
   text-align: center;
 }
+
 .sub-head {
   display: flex;
   align-items: center;
@@ -709,15 +694,18 @@ onMounted(load)
   margin-bottom: 8px;
   flex-wrap: wrap;
 }
+
 .sub-title {
   font-size: 13px;
   font-weight: 600;
   color: var(--chat-layout-text);
 }
+
 .sub-meta {
   font-size: 12px;
   color: var(--chat-source-muted);
 }
+
 .inline-note {
   margin: 0 0 10px;
   font-size: 12px;
@@ -728,6 +716,7 @@ onMounted(load)
 .stack-wrap {
   margin-bottom: 12px;
 }
+
 .stack {
   display: flex;
   height: 8px;
@@ -735,26 +724,33 @@ onMounted(load)
   overflow: hidden;
   background: var(--chat-source-bg);
 }
+
 .stack-seg {
   height: 100%;
 }
+
 .seg-pending {
   background: var(--el-color-info-light-3, #c8c9cc);
 }
+
 .seg-running {
   background: var(--el-color-primary);
 }
+
 .seg-succeeded,
 .seg-ok {
   background: var(--adm-ok-text);
 }
+
 .seg-failed,
 .seg-danger {
   background: var(--adm-danger-text);
 }
+
 .seg-skipped {
   background: var(--el-color-warning-light-3, #e6a23c);
 }
+
 .stack-legend {
   display: flex;
   flex-wrap: wrap;
@@ -763,11 +759,13 @@ onMounted(load)
   font-size: 12px;
   color: var(--chat-source-muted);
 }
+
 .legend-item {
   display: inline-flex;
   align-items: center;
   gap: 4px;
 }
+
 .legend-dot {
   width: 8px;
   height: 8px;
@@ -784,21 +782,25 @@ onMounted(load)
   line-height: 18px;
   border: 1px solid transparent;
 }
+
 .pill-neutral {
   background: var(--chat-source-bg);
   color: var(--chat-source-muted);
   border-color: var(--chat-popup-border);
 }
+
 .pill-danger {
   background: var(--adm-danger-bg);
   color: var(--adm-danger-text);
   border-color: var(--adm-danger-border);
 }
+
 .pill-warn {
   background: var(--adm-warn-bg);
   color: var(--adm-warn-text);
   border-color: var(--adm-warn-border);
 }
+
 .pill-ok {
   background: var(--adm-ok-bg);
   color: var(--adm-ok-text);
@@ -811,9 +813,11 @@ onMounted(load)
   border-bottom: 1px dashed var(--chat-popup-border);
   font-size: 12px;
 }
+
 .failed-item:last-child {
   border-bottom: none;
 }
+
 .failed-main {
   display: flex;
   align-items: center;
@@ -821,10 +825,12 @@ onMounted(load)
   gap: 8px;
   flex-wrap: wrap;
 }
+
 .failed-task {
   font-family: ui-monospace, Menlo, Consolas, monospace;
   color: var(--adm-danger-text);
 }
+
 .failed-file {
   color: var(--chat-source-muted);
   max-width: 220px;
@@ -832,6 +838,7 @@ onMounted(load)
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
 .failed-error {
   margin-top: 4px;
   color: var(--el-text-color-regular);
@@ -839,6 +846,7 @@ onMounted(load)
   text-align: center;
   word-break: break-all;
 }
+
 .failed-actions {
   margin-top: 2px;
   display: flex;
@@ -849,6 +857,7 @@ onMounted(load)
 :deep(.row-danger) {
   background: var(--adm-danger-bg);
 }
+
 :deep(.row-warn) {
   background: var(--adm-warn-bg);
 }
@@ -859,6 +868,7 @@ onMounted(load)
   grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
   gap: 8px;
 }
+
 .timing-cell {
   display: flex;
   flex-direction: column;
@@ -869,9 +879,11 @@ onMounted(load)
   background: var(--chat-source-bg);
   font-size: 12px;
 }
+
 .timing-cell .k {
   color: var(--el-text-color-secondary);
 }
+
 .timing-cell .v {
   font-weight: 600;
 }
@@ -881,9 +893,11 @@ onMounted(load)
   font-size: 12px;
   border-bottom: 1px dashed var(--chat-popup-border);
 }
+
 .sample-item:last-child {
   border-bottom: none;
 }
+
 .sample-q {
   color: var(--el-text-color-regular);
   word-break: break-all;
@@ -897,6 +911,7 @@ onMounted(load)
   height: 72px;
   padding-top: 4px;
 }
+
 .trend-col {
   flex: 1;
   min-width: 0;
@@ -906,6 +921,7 @@ onMounted(load)
   align-items: center;
   height: 100%;
 }
+
 .trend-bar {
   width: 100%;
   max-width: 18px;
@@ -913,12 +929,15 @@ onMounted(load)
   background: var(--el-color-info-light-3, #c8c9cc);
   transition: height 0.2s;
 }
+
 .trend-bar.bar-warn {
   background: var(--el-color-warning, #e6a23c);
 }
+
 .trend-bar.bar-danger {
   background: var(--adm-danger-text);
 }
+
 .trend-label {
   margin-top: 4px;
   font-size: 10px;
@@ -934,15 +953,18 @@ onMounted(load)
   font-size: 13px;
   color: var(--chat-source-muted);
 }
+
 .drill-pager {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
   margin-top: 10px;
 }
+
 .stage-table {
   margin-bottom: 4px;
 }
+
 .foot {
   margin-top: 16px;
   font-size: 12px;
@@ -955,7 +977,9 @@ onMounted(load)
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
 @media (max-width: 768px) {
+
   .metrics,
   .metrics-7 {
     grid-template-columns: repeat(2, minmax(0, 1fr));

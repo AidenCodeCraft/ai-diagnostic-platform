@@ -24,7 +24,7 @@
 </template>
 
 <script setup lang="ts">
-/** 关于系统：原「系统配置 → 关于」tab 拆分而来，属于只读信息展示 */
+/** 关于系统：只读信息展示 */
 const facts = [
   { key: '产品名称', value: 'AI Diagnostic Platform' },
   { key: '当前版本', value: 'v1.0.0' },
@@ -97,10 +97,21 @@ const facts = [
   border-radius: 8px;
 }
 
-.about-key { font-size: 13px; color: var(--chat-source-muted); }
-.about-val { font-size: 13px; color: var(--chat-layout-text); font-weight: 500; text-align: right; }
+.about-key {
+  font-size: 13px;
+  color: var(--chat-source-muted);
+}
+
+.about-val {
+  font-size: 13px;
+  color: var(--chat-layout-text);
+  font-weight: 500;
+  text-align: right;
+}
 
 @media (max-width: 768px) {
-  .about-grid { grid-template-columns: 1fr; }
+  .about-grid {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

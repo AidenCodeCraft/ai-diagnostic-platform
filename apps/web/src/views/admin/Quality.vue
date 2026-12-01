@@ -8,12 +8,6 @@
       </div>
     </div>
 
-    <p class="page-hint">
-      黄金集是检索与问答质量的标尺：样本必须经审核才进入 CI 回归。
-      审核链按提交人角色决定——管理员提交直接生效，开发需管理员终审，
-      测试需开发复审 + 管理员终审，用户（售后/产品）需测试初审 + 开发复审 + 管理员终审。
-    </p>
-
     <el-tabs v-model="activeTab" @tab-change="onTabChange">
       <el-tab-pane :label="`待我审核 (${pendingTotal})`" name="pending">
         <el-table :data="pending" stripe v-loading="loading">
@@ -100,11 +94,8 @@
           <el-table-column label="操作" width="140" fixed="right">
             <template #default="{ row }">
               <el-button size="small" text @click="openDetail(row)">详情</el-button>
-              <el-button
-                v-if="row.status === 'approved'"
-                size="small" text type="danger"
-                @click="doSupersede(row)"
-              >失效</el-button>
+              <el-button v-if="row.status === 'approved'" size="small" text type="danger"
+                @click="doSupersede(row)">失效</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -143,10 +134,7 @@
 
         <h4 class="section-title">审核轨迹</h4>
         <el-timeline v-if="reviews.length">
-          <el-timeline-item
-            v-for="item in reviews" :key="item.id"
-            :timestamp="formatTime(item.created_at)"
-          >
+          <el-timeline-item v-for="item in reviews" :key="item.id" :timestamp="formatTime(item.created_at)">
             <strong>{{ actionLabel(item.action) }}</strong>
             · {{ item.actor_name || '—' }}（{{ roleLabel(item.role) }}）
             <span v-if="item.reason">：{{ item.reason }}</span>
@@ -367,18 +355,53 @@ onMounted(reloadAll)
 </script>
 
 <style scoped>
-.tab-header { display: flex; justify-content: flex-end; margin-bottom: 10px; }
+.tab-header {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 10px;
+}
+
 .tab-tip {
-  margin-bottom: 10px; padding: 8px 12px; font-size: 12px;
-  background: var(--el-fill-color-light, #f5f7fa); border-radius: 4px;
+  margin-bottom: 10px;
+  padding: 8px 12px;
+  font-size: 12px;
+  background: var(--el-fill-color-light, #f5f7fa);
+  border-radius: 4px;
 }
-.empty-hint { padding: 20px; text-align: center; font-size: 13px; color: #909399; }
+
+.empty-hint {
+  padding: 20px;
+  text-align: center;
+  font-size: 13px;
+  color: #909399;
+}
+
 .json-block {
-  margin: 0; max-height: 160px; overflow: auto; font-size: 12px;
-  white-space: pre-wrap; word-break: break-all;
+  margin: 0;
+  max-height: 160px;
+  overflow: auto;
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-all;
 }
-.section-title { margin: 18px 0 8px; font-size: 14px; font-weight: 600; }
-.trace-box { font-size: 12px; line-height: 1.7; }
-.trace-line { color: var(--el-text-color-regular, #606266); }
-.trace-list { margin: 4px 0 0; padding-left: 18px; }
+
+.section-title {
+  margin: 18px 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.trace-box {
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.trace-line {
+  color: var(--el-text-color-regular, #606266);
+}
+
+.trace-list {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
 </style>

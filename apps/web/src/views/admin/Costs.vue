@@ -14,12 +14,6 @@
       </div>
     </div>
 
-    <p class="page-hint">
-      费用为按单价估算的运营参考值，真实账单以服务商结算为准。
-      截图识别按高峰单价计算（宁高估不低估）；Token 消耗来自本服务记账（token_usage 表），
-      服务商未返回用量时按字符数估算并单独标注。
-    </p>
-
     <!-- 全局异常汇总：与运行监控共用同一套红/黄语义 -->
     <div v-if="alerts.length" class="alert-stack">
       <div v-for="alert in alerts" :key="alert.text" class="alert-line" :class="`level-${alert.level}`">
@@ -47,17 +41,30 @@
           <p v-if="estimatedAlert" class="inline-note level-warn-text">{{ estimatedAlert }}</p>
 
           <div class="metrics">
-            <div class="metric"><span class="k">总 tokens</span><span class="v">{{ formatNumber(tokenSummary?.total_tokens) }}</span></div>
-            <div class="metric"><span class="k">输入 tokens</span><span class="v">{{ formatNumber(tokenSummary?.prompt_tokens) }}</span></div>
-            <div class="metric"><span class="k">输出 tokens</span><span class="v">{{ formatNumber(tokenSummary?.completion_tokens) }}</span></div>
-            <div class="metric"><span class="k">缓存命中 tokens</span><span class="v">{{ formatNumber(tokenSummary?.cached_tokens) }}</span></div>
-            <div class="metric"><span class="k">缓存命中率</span><span class="v">{{ formatRate(tokenSummary?.cache_hit_rate) }}</span></div>
+            <div class="metric"><span class="k">总 tokens</span><span class="v">{{
+              formatNumber(tokenSummary?.total_tokens)
+                }}</span></div>
+            <div class="metric"><span class="k">输入 tokens</span><span class="v">{{
+              formatNumber(tokenSummary?.prompt_tokens)
+                }}</span></div>
+            <div class="metric"><span class="k">输出 tokens</span><span class="v">{{
+              formatNumber(tokenSummary?.completion_tokens)
+                }}</span></div>
+            <div class="metric"><span class="k">缓存命中 tokens</span><span class="v">{{
+              formatNumber(tokenSummary?.cached_tokens)
+                }}</span></div>
+            <div class="metric"><span class="k">缓存命中率</span><span class="v">{{ formatRate(tokenSummary?.cache_hit_rate)
+                }}</span>
+            </div>
             <div class="metric highlight">
               <span class="k">估算费用</span>
               <span class="v">¥{{ (tokenSummary?.estimated_cost_yuan ?? 0).toFixed(4) }}</span>
             </div>
-            <div class="metric"><span class="k">平均每次</span><span class="v">¥{{ (tokenSummary?.avg_cost_yuan ?? 0).toFixed(6) }}</span></div>
-            <div class="metric"><span class="k">账号数</span><span class="v">{{ tokenSummary?.account_total ?? tokenSummary?.accounts?.length ?? 0 }}</span></div>
+            <div class="metric"><span class="k">平均每次</span><span class="v">¥{{ (tokenSummary?.avg_cost_yuan ??
+              0).toFixed(6)
+                }}</span></div>
+            <div class="metric"><span class="k">账号数</span><span class="v">{{ tokenSummary?.account_total ??
+              tokenSummary?.accounts?.length ?? 0 }}</span></div>
           </div>
 
           <p v-if="tokenSummary?.account_truncated" class="inline-note level-warn-text">
@@ -65,14 +72,8 @@
           </p>
 
           <div class="section-title">账号维度消耗（点击展开该账号的消耗位置分布）</div>
-          <el-table
-            :data="accountRows"
-            stripe
-            row-key="rowKey"
-            :expand-row-keys="expandedAccounts"
-            :row-class-name="accountRowClass"
-            @row-click="toggleAccount"
-          >
+          <el-table :data="accountRows" stripe row-key="rowKey" :expand-row-keys="expandedAccounts"
+            :row-class-name="accountRowClass" @row-click="toggleAccount">
             <el-table-column type="expand">
               <template #default="{ row }">
                 <div class="expand-inner">
@@ -157,14 +158,12 @@
           </div>
 
           <div v-if="tokenTrend.length" class="sub-block">
-            <div class="sub-head"><span class="sub-title">消耗趋势（{{ granularityLabel(tokenSummary?.trend_granularity) }}）</span></div>
+            <div class="sub-head"><span class="sub-title">消耗趋势（{{ granularityLabel(tokenSummary?.trend_granularity)
+                }}）</span>
+            </div>
             <div class="trend">
-              <div
-                v-for="point in tokenTrend"
-                :key="point.bucket"
-                class="trend-col"
-                :title="`${point.bucket} ${formatNumber(point.tokens)} tokens，¥${(point.cost_yuan || 0).toFixed(6)}`"
-              >
+              <div v-for="point in tokenTrend" :key="point.bucket" class="trend-col"
+                :title="`${point.bucket} ${formatNumber(point.tokens)} tokens，¥${(point.cost_yuan || 0).toFixed(6)}`">
                 <div class="trend-bar bar-token" :style="{ height: trendHeight(point.tokens, tokenTrendMax) }" />
                 <span class="trend-label">{{ point.bucket }}</span>
               </div>
@@ -193,11 +192,16 @@
           </template>
 
           <div class="metrics">
-            <div class="metric"><span class="k">图片数</span><span class="v">{{ health?.image_cost?.images ?? '—' }}</span></div>
-            <div class="metric"><span class="k">OCR 页数</span><span class="v">{{ health?.image_cost?.ocr_pages ?? '—' }}</span></div>
+            <div class="metric"><span class="k">图片数</span><span class="v">{{ health?.image_cost?.images ?? '—' }}</span>
+            </div>
+            <div class="metric"><span class="k">OCR 页数</span><span class="v">{{ health?.image_cost?.ocr_pages ?? '—'
+                }}</span>
+            </div>
             <div class="metric">
               <span class="k">视觉 tokens</span>
-              <span class="v">{{ (health?.image_cost?.vision_input_tokens ?? 0) + (health?.image_cost?.vision_output_tokens ?? 0) }}</span>
+              <span class="v">{{ (health?.image_cost?.vision_input_tokens ?? 0) +
+                (health?.image_cost?.vision_output_tokens ??
+                0) }}</span>
             </div>
             <div class="metric highlight">
               <span class="k">估算费用</span>
@@ -225,7 +229,8 @@
             </span>
             <span class="split-item">
               <span class="k">缓存复用</span>
-              <b>{{ health?.image_cost?.cached_reuses ?? 0 }} 张（{{ formatRate(health?.image_cost?.cache_reuse_rate) }}）</b>
+              <b>{{ health?.image_cost?.cached_reuses ?? 0 }} 张（{{ formatRate(health?.image_cost?.cache_reuse_rate)
+                }}）</b>
             </span>
           </div>
 
@@ -265,14 +270,12 @@
           </div>
 
           <div v-if="imageDailyTrend.length" class="sub-block">
-            <div class="sub-head"><span class="sub-title">每日费用（{{ granularityLabel(health?.image_cost?.trend_granularity) }}）</span></div>
+            <div class="sub-head"><span class="sub-title">每日费用（{{
+              granularityLabel(health?.image_cost?.trend_granularity)
+                }}）</span></div>
             <div class="trend">
-              <div
-                v-for="point in imageDailyTrend"
-                :key="point.bucket"
-                class="trend-col"
-                :title="`${point.bucket} ${point.images} 张，¥${(point.cost_yuan || 0).toFixed(4)}`"
-              >
+              <div v-for="point in imageDailyTrend" :key="point.bucket" class="trend-col"
+                :title="`${point.bucket} ${point.images} 张，¥${(point.cost_yuan || 0).toFixed(4)}`">
                 <div class="trend-bar bar-cost" :style="{ height: trendHeight(point.cost_yuan, imageDailyMax) }" />
                 <span class="trend-label">{{ point.bucket }}</span>
               </div>
@@ -281,8 +284,10 @@
 
           <p class="unit-price">
             单价：OCR ¥{{ (health?.image_cost?.unit_prices?.ocr_per_page ?? 0).toFixed(4) }}/页 ·
-            视觉输入 ¥{{ ((health?.image_cost?.unit_prices?.vision_input_per_token ?? 0) * 1_000_000).toFixed(2) }}/百万 token ·
-            视觉输出 ¥{{ ((health?.image_cost?.unit_prices?.vision_output_per_token ?? 0) * 1_000_000).toFixed(2) }}/百万 token
+            视觉输入 ¥{{ ((health?.image_cost?.unit_prices?.vision_input_per_token ?? 0) * 1_000_000).toFixed(2) }}/百万 token
+            ·
+            视觉输出 ¥{{ ((health?.image_cost?.unit_prices?.vision_output_per_token ?? 0) * 1_000_000).toFixed(2) }}/百万
+            token
           </p>
         </el-card>
       </el-tab-pane>
@@ -419,6 +424,7 @@ onMounted(load)
   gap: 6px;
   margin-bottom: 14px;
 }
+
 .alert-line {
   display: flex;
   align-items: center;
@@ -428,16 +434,19 @@ onMounted(load)
   font-size: 13px;
   border: 1px solid transparent;
 }
+
 .alert-line.level-danger {
   background: var(--adm-danger-bg);
   border-color: var(--adm-danger-border);
   color: var(--adm-danger-text);
 }
+
 .alert-line.level-warn {
   background: var(--adm-warn-bg);
   border-color: var(--adm-warn-border);
   color: var(--adm-warn-text);
 }
+
 .alert-dot {
   width: 8px;
   height: 8px;
@@ -445,6 +454,7 @@ onMounted(load)
   flex-shrink: 0;
   background: currentColor;
 }
+
 .alert-text {
   flex: 1;
   line-height: 1.5;
@@ -453,6 +463,7 @@ onMounted(load)
 .level-danger-text {
   color: var(--adm-danger-text);
 }
+
 .level-warn-text {
   color: var(--adm-warn-text);
 }
@@ -463,6 +474,7 @@ onMounted(load)
   border-radius: 10px;
   padding: 0 16px 16px;
 }
+
 .costs-tabs :deep(.el-tabs__header) {
   margin-bottom: 16px;
 }
@@ -474,16 +486,19 @@ onMounted(load)
   gap: 12px;
   flex-wrap: wrap;
 }
+
 .card-title {
   font-size: 15px;
   font-weight: 600;
   color: var(--chat-layout-text);
 }
+
 .card-head-right {
   display: flex;
   align-items: center;
   gap: 8px;
 }
+
 .card-sub {
   font-size: 12px;
   font-weight: 400;
@@ -497,6 +512,7 @@ onMounted(load)
   gap: 12px;
   margin-bottom: 14px;
 }
+
 .metric {
   display: flex;
   flex-direction: column;
@@ -507,15 +523,18 @@ onMounted(load)
   background: var(--chat-source-bg);
   text-align: center;
 }
+
 .metric .k {
   font-size: 12px;
   color: var(--el-text-color-secondary);
 }
+
 .metric .v {
   font-size: 17px;
   font-weight: 600;
   color: var(--chat-layout-text);
 }
+
 .metric.highlight .v {
   color: var(--adm-danger-text);
 }
@@ -526,11 +545,13 @@ onMounted(load)
   font-weight: 600;
   color: var(--chat-layout-text);
 }
+
 .sub-block {
   margin-top: 16px;
   padding-top: 14px;
   border-top: 1px solid var(--chat-popup-border);
 }
+
 .sub-head {
   display: flex;
   align-items: center;
@@ -538,11 +559,13 @@ onMounted(load)
   margin-bottom: 10px;
   flex-wrap: wrap;
 }
+
 .sub-title {
   font-size: 13px;
   font-weight: 600;
   color: var(--chat-layout-text);
 }
+
 .inline-note {
   margin: 0 0 12px;
   font-size: 12px;
@@ -559,6 +582,7 @@ onMounted(load)
   background: var(--chat-source-bg);
   font-size: 12px;
 }
+
 .split-item {
   display: inline-flex;
   align-items: baseline;
@@ -566,6 +590,7 @@ onMounted(load)
   flex: 1;
   min-width: 180px;
 }
+
 .split-item .k {
   color: var(--el-text-color-secondary);
 }
@@ -585,6 +610,7 @@ onMounted(load)
   height: 80px;
   padding-top: 4px;
 }
+
 .trend-col {
   flex: 1;
   min-width: 0;
@@ -594,6 +620,7 @@ onMounted(load)
   align-items: center;
   height: 100%;
 }
+
 .trend-bar {
   width: 100%;
   max-width: 18px;
@@ -601,12 +628,15 @@ onMounted(load)
   background: var(--el-color-info-light-3, #c8c9cc);
   transition: height 0.2s;
 }
+
 .trend-bar.bar-cost {
   background: var(--el-color-primary-light-3, #79bbff);
 }
+
 .trend-bar.bar-token {
   background: var(--el-color-primary-light-5, #a0cfff);
 }
+
 .trend-label {
   margin-top: 4px;
   font-size: 10px;
@@ -618,19 +648,23 @@ onMounted(load)
 .expand-inner {
   padding: 4px 16px 8px 32px;
 }
+
 .empty-hint {
   padding: 18px 0;
   text-align: center;
   font-size: 13px;
   color: var(--chat-source-muted);
 }
+
 :deep(.is-clickable) {
   cursor: pointer;
 }
+
 :deep(.is-expanded-account) {
   cursor: pointer;
   background: var(--chat-source-bg);
 }
+
 .foot {
   margin-top: 16px;
   font-size: 12px;
