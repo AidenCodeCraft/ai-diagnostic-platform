@@ -209,20 +209,20 @@ function formatUtcShort(ts: string | null | undefined): string {
  * - 操作列只留给三点按钮（80px）；
  * - 剩余空间全部给用户名与模型列，表格不会右侧留白。 */
 /* 列宽分配（总和严格等于可用宽度，避免右侧留白）：
- * - 固定窄列：ID 80、状态 110、附件 80、操作 80（够放三点按钮）；
+ * - 固定窄列：ID 72、状态 104、附件 72、操作 64（仅容纳 28px 三点按钮 + 内边距）；
  * - 时间列固定 180，保证 YYYY-MM-DD HH:mm:ss 完整显示；
  * - 标题列限制在 220~300 且不超过总宽 26%，超出用省略号截断；
  * - 剩余空间按 34/66 分给用户名与 LLM 模型列，模型名优先拿更多宽度；
- * - 可用宽度不足 1080 时按 1080 计算，表格横向滚动而不是把列压到截断。 */
-const COL_MIN_TOTAL = 1080
+ * - 可用宽度不足 1040 时按 1040 计算，表格横向滚动而不是把列压到截断。 */
+const COL_MIN_TOTAL = 1040
 const tableWrapRef = ref<HTMLElement | null>(null)
 const tableWidth = ref(0)
 const colWidths = computed(() => {
   const total = Math.max(tableWidth.value || 1200, COL_MIN_TOTAL)
-  const id = 80
-  const status = 110
-  const attach = 80
-  const action = 80
+  const id = 72
+  const status = 104
+  const attach = 72
+  const action = 64
   const time = 180
   const title = Math.min(Math.max(Math.round(total * 0.26), 220), 300)
   const rest = total - (id + status + attach + action + time + title)
