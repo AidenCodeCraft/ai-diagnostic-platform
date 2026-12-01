@@ -28,28 +28,28 @@
       <div class="toolbar-total">共 {{ total }} 个对话</div>
     </div>
 
-    <div class="conv-table-wrap">
+    <div ref="tableWrapRef" class="conv-table-wrap">
       <el-table :data="items" stripe v-loading="loading" style="width: 100%">
-        <el-table-column prop="id" label="ID" width="88" />
-        <el-table-column prop="username" label="用户名" width="132" show-overflow-tooltip />
-        <el-table-column prop="title" label="对话标题" min-width="240" show-overflow-tooltip />
-        <el-table-column prop="model" label="LLM模型" width="132" show-overflow-tooltip />
-        <el-table-column label="对话状态" width="132">
+        <el-table-column prop="id" label="ID" :width="colWidths.id" />
+        <el-table-column prop="username" label="用户名" :width="colWidths.username" show-overflow-tooltip />
+        <el-table-column prop="title" label="对话标题" :width="colWidths.title" show-overflow-tooltip />
+        <el-table-column prop="model" label="LLM模型" :width="colWidths.model" show-overflow-tooltip />
+        <el-table-column label="对话状态" :width="colWidths.status">
           <template #default="{ row }">
             <el-tag size="small" :type="row.is_deleted ? 'info' : 'success'">
               {{ row.status_label }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="最近对话时间" width="132">
+        <el-table-column label="最近对话时间" :width="colWidths.time">
           <template #default="{ row }">
             <span class="time-cell">{{ formatUtcShort(row.last_active_at) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="附件" width="132">
+        <el-table-column label="附件" :width="colWidths.attach">
           <template #default="{ row }">{{ row.has_attachment ? '是' : '否' }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="132" fixed="right">
+        <el-table-column label="操作" :width="colWidths.action" fixed="right" align="center">
           <template #default="{ row }">
             <el-dropdown trigger="click" @command="(cmd: string) => handleRowAction(cmd, row)">
               <button class="row-more-btn">
@@ -59,7 +59,6 @@
                 <el-dropdown-menu>
                   <el-dropdown-item command="view">🔍 查看</el-dropdown-item>
                   <el-dropdown-item
-                    v-if="hardDeleteAllowed"
                     command="delete"
                     divided
                     style="color:var(--chat-popup-danger-hover-text)"
@@ -194,14 +193,61 @@ function onResizeEnd(_evt: MouseEvent, size: number) {
 const imageBlobs = ref<Record<number, string>>({})
 const previewImage = ref<{ url: string; filename: string } | null>(null)
 
-/** 表格里的 UTC 时间，只到分钟，不带时区后缀。 */
+/** 表格里的 UTC 时间，带秒，不带时区后缀。 */
 function formatUtcShort(ts: string | null | undefined): string {
   if (!ts) return '—'
   const normalized = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(ts) ? ts : `${ts}Z`
   const d = new Date(normalized)
   if (Number.isNaN(d.getTime())) return ts
   const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`
+}
+
+/* 列宽按容器宽度分配并铺满整个表格：
+ * - 标题列收窄到总宽 26%（200~300px），超出省略号截断；
+ * - LLM 模型列与最近对话时间列给足宽度，保证模型名与 YYYY-MM-DD HH:mm:ss 完整显示；
+ * - 操作列只留给三点按钮（80px）；
+ * - 剩余空间全部给用户名与模型列，表格不会右侧留白。 */
+const tableWrapRef = ref<HTMLElement | null>(null)
+const tableWidth = ref(0)
+const colWidths = computed(() => {
+  const total = Math.max(tableWidth.value || 1200, 900)
+  const id = 80
+  const status = 110
+  const attach = 80
+  const action = 80
+  const time = 180
+  /* 标题列不超过总宽 26%，并限制在 200~300px，超出用省略号 */
+  let title = Math.min(Math.max(Math.round(total * 0.26), 200), 300)
+  /* 用户名与模型分享剩余空间；空间紧张时先压标题，再压用户名，保证模型名可读 */
+  const USER_MIN = 130
+  const MODEL_MIN = 190
+  let rest = total - (id + status + attach + action + time + title)
+  if (rest < USER_MIN + MODEL_MIN) {
+    title = Math.max(160, title - (USER_MIN + MODEL_MIN - rest))
+    rest = total - (id + status + attach + action + time + title)
+  }
+  let username = Math.max(USER_MIN, Math.round(rest * 0.4))
+  let model = rest - username
+  if (model < MODEL_MIN) {
+    model = MODEL_MIN
+    username = Math.max(USER_MIN, rest - model)
+  }
+  return { id, username, title, model, status, time, attach, action }
+})
+
+let tableResizeObserver: ResizeObserver | null = null
+
+function watchTableWidth() {
+  const el = tableWrapRef.value
+  if (!el) return
+  tableWidth.value = el.clientWidth
+  if (typeof ResizeObserver === 'undefined') return
+  tableResizeObserver = new ResizeObserver((entries) => {
+    const width = entries[0]?.contentRect?.width
+    if (width) tableWidth.value = Math.round(width)
+  })
+  tableResizeObserver.observe(el)
 }
 
 async function loadHardDeleteFlag() {
@@ -352,12 +398,15 @@ function onKeydown(ev: KeyboardEvent) {
 onMounted(() => {
   loadHardDeleteFlag()
   fetchList(1)
+  watchTableWidth()
   window.addEventListener('keydown', onKeydown)
 })
 
 onUnmounted(() => {
   window.removeEventListener('keydown', onKeydown)
   if (searchTimer) window.clearTimeout(searchTimer)
+  tableResizeObserver?.disconnect()
+  tableResizeObserver = null
   revokeImages()
 })
 </script>
