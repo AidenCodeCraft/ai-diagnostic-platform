@@ -53,6 +53,8 @@ export interface IngestStats {
   failed_truncated?: boolean
   failed_max_attempts?: number
   running_oldest_seconds: number | null
+  /** 全部成功任务的平均耗时（秒），失败/运行中不计入 */
+  avg_duration_seconds?: number | null
   healthy: boolean
   trend?: Array<{ bucket: string; total: number; failed: number }>
   trend_granularity?: string

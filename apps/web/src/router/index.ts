@@ -38,6 +38,7 @@ const router = createRouter({
         { path: 'audit', name: 'AdminAudit', component: () => import('@/views/admin/Audit.vue'), meta: { title: '内容审核' } },
         { path: 'quality', name: 'AdminQuality', component: () => import('@/views/admin/Quality.vue'), meta: { title: '黄金集回归' } },
         { path: 'pipeline', name: 'AdminPipeline', component: () => import('@/views/admin/Pipeline.vue'), meta: { title: '运行监控' } },
+        { path: 'costs', name: 'AdminCosts', component: () => import('@/views/admin/Costs.vue'), meta: { title: '费用' } },
         { path: 'audit-logs', name: 'AdminOperationLogs', component: () => import('@/views/admin/OperationLogs.vue'), meta: { title: '操作审计' } },
         { path: 'settings', name: 'AdminSettings', component: () => import('@/views/admin/Settings.vue'), meta: { title: '系统配置' } },
         { path: 'about', name: 'AdminAbout', component: () => import('@/views/admin/About.vue'), meta: { title: '关于系统' } },

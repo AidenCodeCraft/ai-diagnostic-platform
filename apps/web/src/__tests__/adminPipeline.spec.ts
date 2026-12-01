@@ -73,18 +73,24 @@ const stubs = {
 }
 
 describe('运行监控页', () => {
-  it('渲染预处理链、检索质量与成本', async () => {
+  it('渲染预处理链与检索质量', async () => {
     const wrapper = mount(Pipeline, { global: { stubs } })
     await flushPromises()
 
     const text = wrapper.text()
     expect(text).toContain('预处理链')
     expect(text).toContain('检索质量')
-    expect(text).toContain('截图识别成本')
     expect(text).toContain('20.0%')          // 零命中率
-    expect(text).toContain('1600')           // 视觉 tokens 合计（输入 1300 + 输出 300）
-    expect(text).toContain('¥0.0079')        // 估算费用
     expect(text).toContain('1:template:0')   // 失败任务
+  })
+
+  it('费用统计已迁出运行监控', async () => {
+    const wrapper = mount(Pipeline, { global: { stubs } })
+    await flushPromises()
+
+    const text = wrapper.text()
+    expect(text).not.toContain('截图识别成本')
+    expect(text).not.toContain('Token 消耗统计')
   })
 
   it('embedding 是哈希兜底时给出明确告警', async () => {
