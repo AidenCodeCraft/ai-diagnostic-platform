@@ -79,10 +79,6 @@
       @change="fetchList(page)"
     />
 
-    <p v-if="!hardDeleteAllowed" class="page-hint">
-      当前系统参数「允许删除对话」未开启，仅支持将对话标记为已弃用；如需物理删除请在「系统配置 → 系统参数」中开启。
-    </p>
-
     <el-drawer
       v-model="detailVisible"
       size="100%"
