@@ -116,13 +116,27 @@ def test_summary_groups_by_account_and_scene(db_session):
     assert [(s["scene"], s["tokens"]) for s in alice_row["scenes"]] == [("chat", 300), ("title", 100)]
     assert alice_row["scenes"][0]["label"] == "对话问答（流式）"
 
-    # 全局 scene 分布也按消耗倒序
-    assert summary["scenes"][0] == {
-        "scene": "chat",
-        "label": "对话问答（流式）",
-        "tokens": 350,
-        "calls": 2,
-    }
+    # 全局 scene 分布也按消耗倒序（额外带输入/输出拆分、费用与占比）
+    top_scene = summary["scenes"][0]
+    assert top_scene["scene"] == "chat"
+    assert top_scene["label"] == "对话问答（流式）"
+    assert top_scene["tokens"] == 350
+    assert top_scene["calls"] == 2
+    assert top_scene["prompt_tokens"] == 175
+    assert top_scene["completion_tokens"] == 175
+    assert top_scene["cost_yuan"] > 0
+    assert top_scene["share"] == pytest.approx(350 / 470, abs=1e-4)
+
+    # 费用/缓存/截断相关的汇总字段必须齐全（前端「运行监控」直接消费）
+    assert summary["cached_tokens"] == 0
+    assert summary["estimated_cost_yuan"] > 0
+    assert summary["account_total"] == 3
+    assert summary["account_truncated"] is False
+    assert summary["scene_truncated"] is False
+    assert summary["providers"][0]["provider"] == "deepseek-chat"
+    assert summary["providers"][0]["provider_label"] == "DeepSeek"
+    assert summary["trend"], "趋势序列不能为空（前端折线依赖它）"
+    assert summary["trend_granularity"] == "hour"
 
 
 def test_summary_window_zero_means_all_time(db_session):
@@ -152,6 +166,9 @@ def test_token_usage_endpoint_returns_summary(client, admin_headers):
     assert body["window_hours"] == 0
     assert body["total_tokens"] == 0
     assert body["accounts"] == []
+    assert body["cached_tokens"] == 0
+    assert body["account_truncated"] is False
+    assert isinstance(body["trend"], list)
     assert "generated_at" in body
 
 

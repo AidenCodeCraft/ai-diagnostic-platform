@@ -182,3 +182,198 @@ def test_snapshot_includes_image_cost(client, admin_headers):
     body = client.get("/api/v1/logs/pipeline/health", headers=admin_headers).json()
     assert "image_cost" in body
     assert "estimated_cost_yuan" in body["image_cost"]
+
+
+# ----------------------------------------------------------------------
+# 运行监控补全的显示点位（m02470）
+# ----------------------------------------------------------------------
+
+
+def test_ingest_stats_status_breakdown_is_ordered(db_session):
+    _task(db_session, "1:parse:0", "parse", "succeeded")
+    _task(db_session, "1:parse:1", "parse", "failed", error="boom")
+    _task(db_session, "1:template:0", "template", "running")
+
+    stats = PipelineMetrics(db_session).ingest_stats()
+
+    breakdown = {item["status"]: item for item in stats["status_breakdown"]}
+    assert set(breakdown) == {"succeeded", "failed", "running"}
+    assert breakdown["failed"]["label"] == "失败"
+    assert breakdown["running"]["label"] == "运行中"
+    assert breakdown["succeeded"]["count"] == 1
+    # 占比之和约等于 1（share 保留 4 位小数，允许舍入误差）
+    assert abs(sum(item["share"] for item in stats["status_breakdown"]) - 1.0) < 1e-3
+
+
+def test_ingest_stats_stage_details_have_labels_and_failure_rate(db_session):
+    _task(db_session, "1:parse:0", "parse", "succeeded")
+    _task(db_session, "1:parse:1", "parse", "failed", error="boom")
+
+    stats = PipelineMetrics(db_session).ingest_stats()
+
+    parse_row = next(item for item in stats["stage_details"] if item["stage"] == "parse")
+    assert parse_row["label"] == "解析"          # 阶段中文名，不再是生英文
+    assert parse_row["total"] == 2
+    assert parse_row["failed"] == 1
+    assert parse_row["failure_rate"] == 0.5
+    # 耗时字段必须存在（前端要显示平均/P95）
+    assert "avg_duration_seconds" in parse_row
+    assert "p95_duration_seconds" in parse_row
+
+
+def test_ingest_stats_failed_task_carries_attempts_and_filename(db_session):
+    from app.models import Log
+
+    db_session.add(Log(filename="device.log", file_path="/tmp/device.log", status="uploaded"))
+    db_session.commit()
+
+    failed = _task(db_session, "1:template:0", "template", "failed", error="boom")
+    failed.steps = '{"attempts": 2}'
+    db_session.commit()
+
+    stats = PipelineMetrics(db_session).ingest_stats()
+
+    row = stats["failed"][0]
+    assert row["task_id"] == "1:template:0"
+    assert row["log_filename"] == "device.log"   # 联查 logs.filename
+    assert row["stage_label"] == "模板匹配"
+    assert row["attempts"] == 2
+    assert row["max_attempts"] == 3
+    assert stats["failed_total"] == 1
+    assert stats["failed_truncated"] is False
+
+
+def test_ingest_stats_marks_failed_list_truncated(db_session):
+    from app.services.diagnostics.pipeline_metrics import FAILED_LIST_LIMIT
+
+    for index in range(FAILED_LIST_LIMIT + 3):
+        _task(db_session, f"1:parse:{index}", "parse", "failed", error="boom")
+
+    stats = PipelineMetrics(db_session).ingest_stats()
+
+    assert stats["failed_total"] == FAILED_LIST_LIMIT + 3
+    assert len(stats["failed"]) == FAILED_LIST_LIMIT
+    assert stats["failed_truncated"] is True     # 必须显式告诉前端被截断了
+
+
+def test_failed_tasks_pagination(db_session):
+    for index in range(5):
+        _task(db_session, f"1:parse:{index}", "parse", "failed", error="boom")
+
+    metrics = PipelineMetrics(db_session)
+    first = metrics.failed_tasks(window_hours=24, page=1, page_size=2)
+    second = metrics.failed_tasks(window_hours=24, page=3, page_size=2)
+
+    assert first["total"] == 5
+    assert len(first["items"]) == 2
+    assert first["page"] == 1
+    assert len(second["items"]) == 1
+
+
+def test_retrieval_stats_p99_trend_and_ineffective_rate(db_session):
+    _trace(db_session, "q1", 100, [{"section": "现象"}], "answered")
+    _trace(db_session, "q2", 900, [], "no_kb_entry")
+    _trace(db_session, "q3", 400, [], "ask_slot")
+
+    stats = PipelineMetrics(db_session).retrieval_stats(window_hours=24)
+
+    assert stats["latency_ms"]["p99"] is not None
+    assert stats["latency_ms"]["max"] == 900
+    # refused/ask_slot/no_kb_entry/time_mismatch 都算「没真正回答」
+    assert stats["ineffective_rate"] == round(2 / 3, 4)
+    assert stats["zero_hit_count"] == 2
+    assert stats["sampled"] is False             # 未达采样上限
+    assert stats["sample_limit"] == 2000
+
+    labels = {item["conclusion"]: item for item in stats["conclusion_breakdown"]}
+    assert labels["no_kb_entry"]["label"] == "知识库无条目"
+    assert labels["no_kb_entry"]["ineffective"] is True
+    assert labels["answered"]["ineffective"] is False
+
+    assert stats["trend"], "趋势序列不能为空"
+    assert stats["trend_granularity"] == "hour"
+
+
+def test_question_samples_filters_zero_hit(db_session):
+    _trace(db_session, "命中的问题", 100, [{"section": "现象"}], "answered")
+    _trace(db_session, "没命中的问题", 200, [], "no_kb_entry")
+
+    metrics = PipelineMetrics(db_session)
+    zero = metrics.question_samples(window_hours=24, filter_kind="zero_hit")
+    answered = metrics.question_samples(window_hours=24, filter_kind="answered")
+
+    assert zero["total"] == 1
+    assert zero["items"][0]["question"] == "没命中的问题"
+    assert zero["items"][0]["zero_hit"] is True
+    assert zero["items"][0]["conclusion_label"] == "知识库无条目"
+    assert answered["total"] == 1
+    assert answered["items"][0]["zero_hit"] is False
+
+
+def test_image_cost_stats_path_details_cache_and_success_rate(db_session):
+    from app.models import ChatImageUpload
+
+    db_session.add_all([
+        ChatImageUpload(
+            filename="a.png", status="succeeded", recognize_path="ocr",
+            usage={"ocr_pages": 2},
+        ),
+        ChatImageUpload(
+            filename="b.png", status="succeeded", recognize_path="ocr+vision",
+            usage={"ocr_pages": 1, "vision_usage": {"prompt_tokens": 1300, "completion_tokens": 300}},
+        ),
+        ChatImageUpload(
+            filename="c.png", status="succeeded", recognize_path="ocr",
+            usage={"reused_from": 1},           # 命中缓存的复用
+        ),
+        ChatImageUpload(filename="d.png", status="failed", recognize_path="ocr"),
+    ])
+    db_session.commit()
+
+    stats = PipelineMetrics(db_session).image_cost_stats(window_hours=24)
+
+    assert stats["success_rate"] == 0.75
+    assert stats["failed_images"] == 1
+    assert stats["cached_reuses"] == 1
+    assert stats["cache_reuse_rate"] == 0.25
+    assert stats["avg_tokens_per_image"] == round(1600 / 4, 1)
+
+    paths = {item["path"]: item for item in stats["path_details"]}
+    assert paths["ocr"]["label"] == "OCR 文本提取"
+    assert paths["ocr+vision"]["label"] == "OCR + 图像理解"
+    assert paths["ocr+vision"]["tokens"] == 1600
+    assert paths["ocr+vision"]["avg_tokens"] == 1600.0
+    assert paths["ocr"]["cost_share"] is not None
+    # 费用占比之和为 1
+    assert abs(sum(item["cost_share"] for item in stats["path_details"]) - 1.0) < 1e-6
+
+    assert stats["daily_trend"], "每日费用趋势不能为空"
+    assert stats["unit_prices"]["ocr_per_page"] == 0.0015
+
+
+def test_pipeline_failed_tasks_endpoint(client, admin_headers):
+    resp = client.get(
+        "/api/v1/logs/pipeline/failed-tasks",
+        params={"window_hours": 24, "page": 1, "page_size": 10},
+        headers=admin_headers,
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert set(body) >= {"items", "total", "page", "page_size"}
+
+
+def test_pipeline_questions_endpoint(client, admin_headers):
+    resp = client.get(
+        "/api/v1/logs/pipeline/questions",
+        params={"window_hours": 24, "filter_kind": "zero_hit"},
+        headers=admin_headers,
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["filter"] == "zero_hit"
+    assert "items" in body
+
+
+def test_pipeline_endpoints_reject_anonymous(anon_client):
+    for path in ("/api/v1/logs/pipeline/failed-tasks", "/api/v1/logs/pipeline/questions"):
+        assert anon_client.get(path).status_code == 401

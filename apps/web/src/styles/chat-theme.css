@@ -371,11 +371,34 @@ html[data-theme='dark'] {
   --adm-page-bg: #f3f4f6;
   /* 移动端侧栏遮罩 */
   --adm-overlay-bg: rgba(0, 0, 0, 0.3);
+
+  /* 异常状态三色：红=需立即处理、黄=需关注、绿=正常。
+     运行监控等页面的告警条、表格行高亮、pill 标签统一引用这一组，
+     保证不同卡片里同一个语义永远是同一个颜色。 */
+  --adm-danger-text: #dc2626;
+  --adm-danger-bg: #fef2f2;
+  --adm-danger-border: #fecaca;
+  --adm-warn-text: #b45309;
+  --adm-warn-bg: #fffbeb;
+  --adm-warn-border: #fde68a;
+  --adm-ok-text: #047857;
+  --adm-ok-bg: #f0fdf4;
+  --adm-ok-border: #bbf7d0;
 }
 
 [data-theme='dark'] {
   --adm-page-bg: #171719;
   --adm-overlay-bg: rgba(0, 0, 0, 0.55);
+
+  --adm-danger-text: #f87171;
+  --adm-danger-bg: #2a1a1c;
+  --adm-danger-border: #5f2a2a;
+  --adm-warn-text: #fbbf24;
+  --adm-warn-bg: #2a2318;
+  --adm-warn-border: #5c4a1f;
+  --adm-ok-text: #34d399;
+  --adm-ok-bg: #15271c;
+  --adm-ok-border: #2b5a3d;
 }
 
 /* 后台弹窗：显式 class，避免依赖 Element Plus 变量被其他页面覆盖 */
