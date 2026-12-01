@@ -83,6 +83,10 @@ _QUESTION_WORDS: Set[str] = {
     "呢", "吗", "吧", "啊", "呀", "哦", "嗯", "哈",
     "是什么", "是怎么", "是怎样的", "是怎么样的", "是什么样的",
     "什么样", "怎样的",
+    # 2 字滑窗会把「怎么样子的」切成「样子」，它不是概念词而是疑问尾词。
+    # 不在这里挡掉，「超速逻辑是怎么样子的」会额外搜一次「样子」，
+    # 把《苏标》这类只带「样」字的无关文档召回成第一候选。
+    "样子", "怎样", "咋样", "咋",
 }
 
 # 结构虚词（连接词、介词、代词等）
@@ -116,6 +120,14 @@ _QUERY_ACTION_PATTERN = re.compile(
     r"^(?:(?:我想|想|查询|搜索|查找|查|搜))+|"
     r"(?:查询|搜索|查找|查|搜)(?:什么)?$"
 )
+
+# 标题覆盖率加成的最小触发阈值。
+# 覆盖率 = 「文档标题 + 章节标题」的中文字被问题中文字覆盖的比例；标题里
+# 常带「规则」「说明」「Mango」这类问题里不会出现的字，实测高分章节也只有
+# 0.36~0.44。阈值取 0.45 时加成恒为 1.0（等于没写），假 1.0 会原样流到
+# 消歧逻辑；0.25 能让对题章节真正吃到加成，同时把覆盖率 0 的词面巧合
+# （如「样子」命中的《苏标》）压在后面。
+COVERAGE_BOOST_THRESHOLD = 0.25
 
 # =========================================================================
 # 数据结构
@@ -407,6 +419,14 @@ class QueryPreprocessor:
         # 5. 过滤停用词和碎片
         all_stop = _QUESTION_WORDS | _STRUCTURE_WORDS | _NOISE_TOKENS
         intents = [w for w in intents if w not in all_stop and w not in entities]
+        # 2 字滑窗产物去子串：段「超速逻辑」会同时产出 超速/速逻/逻辑 三个 2 字词，
+        # 它们各自独立搜索一次，每个都带回自己那条检索的假 1.0 第一名，
+        # 把「线路」「苏标」这类只含个别字的文档顶进候选并触发反问。
+        # 更长的词已经覆盖了同样的字面，短的一个不再单独搜。
+        intents = [
+            w for w in intents
+            if len(w) > 2 or not any(w in other and w != other for other in intents)
+        ]
         # full_segments 额外过滤：去掉被其他更长 segment 包含的短片段
         full_segments = [s for s in full_segments if s not in all_stop and s not in entities]
         normalized_segments: List[str] = []
@@ -646,19 +666,21 @@ class QueryPreprocessor:
                     matched_layer = "兜底搜索"
                     matched_term = term
 
-        # 排序：检索分 × 字面重合加成
-        # 纯按检索分排序会让"被大量宽泛词命中的文档"压过真正对题的文档
-        # （RRF 分数只反映命中了多少个搜索词，不反映是否切题）。
-        # 逐词搜索时每条结果都按各自搜索的峰值归一化到 1.0，跨词合并后
-        # 完全不可比：下游「分数接近就问用户」会被这批假 1.0 全部触发。
-        # 用章节标题覆盖率重新缩放：问「程序版本」时，标题为「日志搜索
-        # 版本号」的章节应高于只被「关键字」命中的无关章节。
+        # 排序：跨词可比的检索分 × 字面重合加成
+        # 纯按 relevance_score 排序会让"被大量宽泛词命中的文档"压过真正对题的
+        # 文档，因为逐词搜索时每条结果都按各自搜索的峰值归一化到 1.0，跨词
+        # 合并后完全不可比：下游「分数接近就问用户」会被这批假 1.0 全部触发。
+        # 用 fusion_score（原始 RRF 分，跨词可比）做主排序依据；同一批结果里
+        # 若混有拿不到原始分的条目（BM25 兜底），按各自分组归一后再比较。
         scored: List[tuple] = []
-        for item in all_items:
-            rel = float(item.get("relevance_score", 0) or 0)
+        raw_scores = [self._rank_score(it) for it in all_items]
+        raw_peak = max(raw_scores, default=0.0)
+        for item, base in zip(all_items, raw_scores):
+            if item.get("fusion_score") is not None and raw_peak > 0:
+                base = base / raw_peak
             coverage = self._heading_coverage(query, item)
-            boost = 1.0 + min(1.5, max(0.0, coverage - 0.45) * 3.0)
-            scored.append((item, rel * boost))
+            boost = 1.0 + min(1.5, max(0.0, coverage - COVERAGE_BOOST_THRESHOLD) * 3.0)
+            scored.append((item, base * boost))
         scored.sort(key=lambda pair: pair[1], reverse=True)
         all_items = [item for item, _ in scored]
         peak = max((score for _, score in scored), default=0.0) or 1.0

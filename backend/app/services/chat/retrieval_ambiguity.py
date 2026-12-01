@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any, Dict, List, Sequence
 
@@ -12,6 +13,17 @@ from typing import Any, Dict, List, Sequence
 DEFAULT_RATIO = 0.85
 # 低于该得分视为弱相关，不参与澄清
 DEFAULT_MIN_SCORE = 0.15
+# 候选标题的中文字被问题覆盖到该比例，视为用户已在问题里点名了该章节。
+# 只做整串子串比对（旧逻辑）够不着日常提问：用户问「超速逻辑是怎么样子的」，
+# 章节标题是「超速规则 · Mango 超速/限速逻辑说明 > 4. 备注」，整串都不在问题里，
+# 但「超速」「限速逻辑」这些标题片段确实被问题命中——此时再反问就是多余的。
+NAMED_COVERAGE = 0.35
+# 标题片段（按 > / · 空白切开后的最小单元）与问题的中文重合阈值
+NAMED_SEGMENT_MIN_CHARS = 4
+NAMED_SEGMENT_COVERAGE = 0.6
+
+_CN_ONLY = re.compile(r"[^\u4e00-\u9fff]")
+_HEADING_SEPARATOR = re.compile(r"[>＞/／·・|｜—\-–\s]+")
 
 
 @dataclass
@@ -25,6 +37,60 @@ class AmbiguousCandidate:
     def option_label(self) -> str:
         label = f"{self.title} · {self.section}" if self.section else self.title
         return f"{label}（草稿）" if self.status == "draft" else label
+
+
+def _heading_coverage(candidate: "AmbiguousCandidate", query_cn: str) -> float:
+    """候选标题（文档标题 + 章节）的中文字被问题覆盖的比例。"""
+    if not query_cn:
+        return 0.0
+    heading_cn = _CN_ONLY.sub("", f"{candidate.title}{candidate.section}")
+    chars = set(heading_cn)
+    if not chars:
+        return 0.0
+    return sum(1 for ch in chars if ch in query_cn) / len(chars)
+
+
+def _heading_segments(candidate: "AmbiguousCandidate") -> List[str]:
+    """把标题/章节按层级与分隔符切成纯中文片段。"""
+    heading = f"{candidate.title} > {candidate.section}"
+    segments: List[str] = []
+    for part in _HEADING_SEPARATOR.split(heading):
+        cn = _CN_ONLY.sub("", part)
+        if len(cn) >= 2 and cn not in segments:
+            segments.append(cn)
+    return segments
+
+
+def _is_named_by_query(candidate: "AmbiguousCandidate", query: str) -> bool:
+    """用户问题里是否已经点名了这个候选。
+
+    三级判据（任一成立即算点名）：
+      1. 章节或标题整串出现在问题里（用户直接复述了标题）；
+      2. 标题的某个片段整串出现在问题里（如问题含「超速」，标题含「超速」）；
+      3. 标题某个足够长的片段被问题的中文字高比例覆盖（如「限速逻辑说明」）；
+      4. 整个标题的中文字被问题覆盖到 NAMED_COVERAGE。
+    """
+    q = (query or "").strip().lower()
+    if not q:
+        return False
+    if candidate.section and candidate.section.lower() in q:
+        return True
+    if candidate.title and candidate.title.lower() in q:
+        return True
+
+    query_cn = _CN_ONLY.sub("", q)
+    if not query_cn:
+        return False
+
+    for segment in _heading_segments(candidate):
+        if segment in query_cn:
+            return True
+        if len(segment) >= NAMED_SEGMENT_MIN_CHARS:
+            covered = sum(1 for ch in set(segment) if ch in query_cn)
+            if covered / len(set(segment)) >= NAMED_SEGMENT_COVERAGE:
+                return True
+
+    return _heading_coverage(candidate, query_cn) >= NAMED_COVERAGE
 
 
 def find_ambiguous_candidates(
@@ -90,11 +156,11 @@ def find_ambiguous_candidates(
     if top.score <= 0 or second.score / top.score < ratio:
         return []
 
-    q = (query or "").strip().lower()
-    if q:
-        if top.section and top.section.lower() in q:
-            return []
-        if top.title and top.title.lower() in q:
-            return []
+    # 用户已在问题里点名 top → 直接按它回答，不要再问。
+    # 判定含「标题字面覆盖率」，因为用户不会照着章节标题逐字复述：
+    # 「超速逻辑是怎么样子的」已经完整覆盖了「超速/限速逻辑」，
+    # 只是凑不出「Mango 超速/限速逻辑说明 > 4. 备注」这一整串。
+    if _is_named_by_query(top, query):
+        return []
 
     return per_doc[:max_options]

@@ -58,3 +58,25 @@ class TestRetrievalAmbiguity:
             _candidate(2, "B", "y", 0.09),
         ]
         assert find_ambiguous_candidates(candidates, QUERY) == []
+
+    def test_heading_fragment_named_by_query(self):
+        """用户问「超速逻辑」时，标题含「超速/限速逻辑」即算点名，不应再反问。
+
+        「超速规则 · Mango 超速/限速逻辑说明 > 4. 备注」整串不在问题里，
+        旧判据（整串子串比对）够不着，会误把三家文档一起反问。
+        """
+        candidates = [
+            _candidate(8, "超速规则", "Mango 超速/限速逻辑说明 > 4. 备注", 1.0),
+            _candidate(36, "线路", "10. 速度超过限速但未报开始超速 > 关键字", 0.98),
+            _candidate(33, "苏标", "1. 录像开始封装为MP4格式 > 关键字解释", 0.97),
+        ]
+        assert find_ambiguous_candidates(candidates, "超速逻辑是怎么样子的？") == []
+
+    def test_unnamed_query_still_asks(self):
+        """问题没有点名任何标题时，仍应反问（防止把澄清能力改死）。"""
+        candidates = [
+            _candidate(8, "苏标", "5. 若设备有告警语音，平台无告警附件 > 现象", 1.0),
+            _candidate(36, "线路", "11. 已经报了超速报警，应该连续间隔时间报，但是没有报 > 现象", 0.98),
+        ]
+        result = find_ambiguous_candidates(candidates, "报错了怎么办")
+        assert len(result) == 2
