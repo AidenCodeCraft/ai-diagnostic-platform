@@ -148,6 +148,15 @@
             <el-input-number v-model="sysConfig.max_online_users" :min="10" :max="5000" style="width:160px" />
             <span class="config-hint">全系统并发提问上限，超出的提问将提示稍后重试</span>
           </div>
+          <el-divider style="margin:12px 0" />
+          <div class="config-item">
+            <label class="config-label">允许删除对话</label>
+            <el-switch v-model="sysConfig.allow_session_hard_delete" />
+            <span class="config-hint">
+              默认不开启：用户在对话界面「删除」只把对话标记为已弃用，管理后台「日志」页仍可查看；
+              开启后管理后台可物理删除对话，不可恢复
+            </span>
+          </div>
           <el-button type="primary" style="margin-top:12px" @click="saveSysConfig">保存配置</el-button>
         </div>
       </el-tab-pane>
@@ -277,6 +286,7 @@ const sysConfig = ref({
   parallel_chat_enabled: true,
   max_parallel_chats: 3,
   max_online_users: 200,
+  allow_session_hard_delete: false,
 })
 
 function providerLabel(provider: string): string {
@@ -426,6 +436,7 @@ async function loadSysConfig() {
         parallel_chat_enabled: data.parallel_chat_enabled ?? true,
         max_parallel_chats: data.max_parallel_chats ?? 3,
         max_online_users: data.max_online_users ?? 200,
+        allow_session_hard_delete: data.allow_session_hard_delete ?? false,
       }
     }
   } catch (err) {

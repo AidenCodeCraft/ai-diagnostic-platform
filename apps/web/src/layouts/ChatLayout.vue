@@ -342,7 +342,7 @@ async function changePwd() {
 
 async function clearData() {
   try {
-    await ElMessageBox.confirm('确定清除所有对话数据？不可恢复。', '确认', { type: 'warning' })
+    await ElMessageBox.confirm('确定清除所有对话？对话将从列表中移除（管理员仍可在后台日志中查看）。', '确认', { type: 'warning' })
     await Promise.all(recentChats.value.map(c => chatApi.deleteSession(c.id).catch(e => console.warn('[clearData] delete session failed:', c.id, e))))
     recentChats.value = []
     messagesByChat.clear()
@@ -610,7 +610,7 @@ async function exportChat() {
 
 async function deleteChat() {
   try {
-    await ElMessageBox.confirm('删除后，该对话将不可恢复', '确认删除', {
+    await ElMessageBox.confirm('删除后该对话将从列表中移除（管理员仍可在后台日志中查看）', '确认删除', {
       confirmButtonText: '删除该对话', cancelButtonText: '取消', type: 'warning',
     })
     await chatApi.deleteSession(chatMenu.chatId)

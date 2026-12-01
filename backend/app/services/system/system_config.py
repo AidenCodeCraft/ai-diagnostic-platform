@@ -24,6 +24,8 @@ DEFAULTS: Dict[str, Any] = {
     "max_parallel_chats": 3,
     # 最大同时在线人数（并发提问上限，0 = 不限制）
     "max_online_users": 200,
+    # 是否允许管理后台「日志」页物理删除对话（默认不支持删除，仅置为已弃用）
+    "allow_session_hard_delete": False,
 }
 
 # 兼容旧版 camelCase 键名
@@ -34,13 +36,14 @@ KEY_ALIASES = {
     "parallelChatEnabled": "parallel_chat_enabled",
     "maxParallelChats": "max_parallel_chats",
     "maxOnlineUsers": "max_online_users",
+    "allowSessionHardDelete": "allow_session_hard_delete",
 }
 
 _INT_KEYS = {
     "max_upload_mb", "timeout_seconds", "log_retention_days",
     "max_parallel_chats", "max_online_users",
 }
-_BOOL_KEYS = {"parallel_chat_enabled"}
+_BOOL_KEYS = {"parallel_chat_enabled", "allow_session_hard_delete"}
 
 
 def normalize(raw: Dict[str, Any]) -> Dict[str, Any]:

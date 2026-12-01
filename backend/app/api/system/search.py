@@ -123,6 +123,7 @@ def unified_search(
             .filter(
                 ChatSession.title.ilike(pattern),
                 ChatSession.user_id == user_id,
+                ChatSession.is_deleted.is_(False),
             )
             .limit(limit)
             .all()

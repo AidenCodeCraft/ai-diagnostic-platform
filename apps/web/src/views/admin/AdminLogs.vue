@@ -1,268 +1,471 @@
 <template>
-  <div class="admin-page admin-logs">
+  <div class="admin-page admin-conversations">
     <div class="page-head">
-      <h2 class="page-title">日志与任务</h2>
+      <h2 class="page-title">日志</h2>
       <div class="head-actions">
-        <el-button size="small" :loading="loading" @click="fetchLogs">刷新</el-button>
-        <el-button type="primary" size="small" :disabled="!selectedIds.length" :loading="batching" @click="runBatch">
-          批量分析（{{ selectedIds.length }}）
-        </el-button>
+        <el-select v-model="statusFilter" size="small" style="width:120px" @change="fetchList(1)">
+          <el-option label="全部状态" value="" />
+          <el-option label="进行中" value="active" />
+          <el-option label="已弃用" value="deleted" />
+        </el-select>
+        <el-input
+          v-model="keyword"
+          size="small"
+          placeholder="搜索标题或用户名"
+          clearable
+          style="width:220px"
+          @keyup.enter="fetchList(1)"
+          @clear="fetchList(1)"
+        />
+        <el-button size="small" type="primary" :loading="loading" @click="fetchList(1)">查询</el-button>
+        <el-button size="small" :loading="loading" @click="fetchList(page)">刷新</el-button>
       </div>
     </div>
 
     <el-card>
-      <el-table :data="logs" stripe v-loading="loading" @selection-change="onSelectionChange">
-        <el-table-column type="selection" width="45" />
-        <el-table-column prop="id" label="ID" width="70" />
-        <el-table-column prop="filename" label="文件名" min-width="180" show-overflow-tooltip />
-        <el-table-column label="大小" width="100">
-          <template #default="{ row }">{{ formatSize(row.size) }}</template>
-        </el-table-column>
-        <el-table-column prop="device" label="设备" width="100" />
-        <el-table-column prop="status" label="状态" width="110">
-          <template #default="{ row }"><el-tag size="small">{{ row.status }}</el-tag></template>
-        </el-table-column>
-        <el-table-column label="上传时间" width="215">
-          <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
-        </el-table-column>
-        <el-table-column label="操作" width="140">
+      <el-table :data="items" stripe v-loading="loading">
+        <el-table-column prop="username" label="用户名" width="140" show-overflow-tooltip />
+        <el-table-column prop="title" label="对话标题" min-width="220" show-overflow-tooltip />
+        <el-table-column prop="model" label="LLM模型" width="170" show-overflow-tooltip />
+        <el-table-column label="对话状态" width="110">
           <template #default="{ row }">
-            <el-button size="small" @click="openEvents(row)">查看事件</el-button>
+            <el-tag size="small" :type="row.is_deleted ? 'info' : 'success'">
+              {{ row.status_label }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="最后对话时间(UTC)" width="200">
+          <template #default="{ row }">
+            <span class="time-cell">{{ formatUtcDateTime(row.last_active_at) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="附件" width="80">
+          <template #default="{ row }">{{ row.has_attachment ? '是' : '否' }}</template>
+        </el-table-column>
+        <el-table-column label="操作" width="150" fixed="right">
+          <template #default="{ row }">
+            <el-button size="small" @click="openDetail(row)">查看</el-button>
+            <el-button
+              size="small"
+              type="danger"
+              :disabled="!hardDeleteAllowed"
+              @click="removeConversation(row)"
+            >
+              删除
+            </el-button>
           </template>
         </el-table-column>
       </el-table>
-      <div v-if="!loading && logs.length === 0" class="empty-hint">暂无日志</div>
-    </el-card>
-
-    <el-card v-if="tasks.length" style="margin-top:16px">
-      <template #header><span>批量分析任务（{{ tasks.length }}）</span></template>
-      <el-table :data="tasks" stripe>
-        <el-table-column prop="analysisId" label="分析ID" width="90" />
-        <el-table-column prop="logId" label="日志ID" width="90" />
-        <el-table-column label="状态" width="110">
-          <template #default="{ row }">
-            <el-tag size="small" :type="statusType(row.status)">{{ statusLabel(row.status) }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column prop="error" label="错误" show-overflow-tooltip />
-        <el-table-column label="操作" width="190">
-          <template #default="{ row }">
-            <el-button size="small" :disabled="row.status !== 'completed'" @click="viewResult(row)">查看结果</el-button>
-            <el-button size="small" type="warning" :disabled="!['failed', 'completed'].includes(row.status)" @click="retryTask(row)">重试</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-    </el-card>
-
-    <el-dialog v-model="showEvents" class="admin-dialog" title="日志解析事件" width="900px">
-      <div class="event-filter">
-        <el-input v-model="eventKeyword" placeholder="关键字过滤" size="small" style="width:220px" clearable />
-        <el-checkbox v-model="eventOnlyError">仅错误</el-checkbox>
-        <el-button size="small" type="primary" :loading="eventsLoading" @click="loadEvents(1)">查询</el-button>
-        <span class="event-total">共 {{ eventsTotal }} 条</span>
+      <div v-if="!loading && items.length === 0" class="empty-hint">暂无对话记录</div>
+      <div class="pager">
+        <el-pagination
+          background
+          layout="total, prev, pager, next"
+          :total="total"
+          :page-size="pageSize"
+          :current-page="page"
+          @current-change="onPageChange"
+        />
       </div>
-      <el-table :data="events" stripe size="small" max-height="420" v-loading="eventsLoading">
-        <el-table-column prop="line_no" label="行号" width="80" />
-        <el-table-column prop="level" label="级别" width="90" />
-        <el-table-column prop="module" label="模块" width="110" />
-        <el-table-column prop="classification" label="分类" width="130" />
-        <el-table-column prop="message" label="内容" show-overflow-tooltip />
-      </el-table>
-      <el-pagination
-        v-if="eventsTotal > eventPageSize"
-        background layout="prev,pager,next"
-        :total="eventsTotal" :page-size="eventPageSize"
-        v-model:current-page="eventPage"
-        @change="loadEvents"
-        style="margin-top:12px"
-      />
-    </el-dialog>
+      <p v-if="!hardDeleteAllowed" class="page-hint">
+        当前系统参数「允许删除对话」未开启，仅支持将对话标记为已弃用；如需物理删除请在「系统配置 → 系统参数」中开启。
+      </p>
+    </el-card>
 
-    <el-dialog v-model="showResult" class="admin-dialog" title="诊断结果" width="760px">
-      <pre class="result-pre">{{ resultText }}</pre>
-    </el-dialog>
+    <el-drawer
+      v-model="detailVisible"
+      size="72%"
+      :title="detailTitle"
+      class="conversation-drawer"
+      @closed="closeDetail"
+    >
+      <div v-loading="detailLoading" class="conversation-body">
+        <div v-if="detail" class="conversation-meta">
+          <span>用户：{{ detail.session.username }}</span>
+          <span>模型：{{ detail.session.model || '—' }}</span>
+          <span>状态：{{ detail.session.status_label }}</span>
+          <span>最后对话：{{ formatUtcDateTime(detail.session.last_active_at) }}</span>
+        </div>
+
+        <div
+          v-for="msg in detail?.messages || []"
+          :key="msg.id"
+          class="bubble-row"
+          :class="bubbleSide(msg)"
+        >
+          <div class="bubble-avatar">{{ msg.role === 'user' ? 'U' : 'AI' }}</div>
+          <div class="bubble-main">
+            <div class="bubble-meta">
+              <span>{{ msg.role === 'user' ? '用户' : '模型' }}</span>
+              <span class="bubble-time">{{ formatUtcDateTime(msg.created_at) }}</span>
+              <el-button link size="small" @click="copyMessage(msg)">复制</el-button>
+            </div>
+
+            <div class="bubble-card">
+              <div
+                v-if="msg.role === 'assistant'"
+                class="bubble-content markdown-body"
+                v-html="renderMarkdown(msg.content || '')"
+              />
+              <div v-else class="bubble-content plain">{{ stripAttachment(msg.content) }}</div>
+
+              <div v-if="msg.status === 'failed'" class="bubble-failed">
+                {{ msg.error_message || '该回答生成失败' }}
+              </div>
+
+              <div v-if="msg.image_ids && msg.image_ids.length" class="bubble-images">
+                <button
+                  v-for="imgId in msg.image_ids"
+                  :key="imgId"
+                  type="button"
+                  class="thumb-btn"
+                  @click="openImage(imgId)"
+                >
+                  <img :src="imageUrl(imgId)" :alt="'截图 ' + imgId" />
+                </button>
+              </div>
+
+              <div v-if="msg.attachment" class="bubble-attachments">
+                <button type="button" class="attach-chip" @click="downloadAttachment(msg)">
+                  <span class="attach-name">{{ msg.attachment.filename }}</span>
+                  <span class="attach-size">{{ formatBytes(msg.attachment.size) }}</span>
+                  <span class="attach-action">下载</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div v-if="detail && !detail.messages.length" class="empty-hint">该对话没有消息</div>
+      </div>
+    </el-drawer>
+
+    <teleport to="body">
+      <div v-if="previewImage" class="img-lightbox" @click.self="previewImage = null">
+        <div class="img-lightbox-inner">
+          <img :src="previewImage.url" :alt="previewImage.filename" />
+          <div class="img-lightbox-actions">
+            <a :href="previewImage.url" :download="previewImage.filename" class="lb-btn">下载</a>
+            <button type="button" class="lb-btn" @click="previewImage = null">关闭</button>
+          </div>
+        </div>
+      </div>
+    </teleport>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from 'vue'
-import { ElMessage } from 'element-plus'
-import { logApi, analysisApi, type LogItem, type LogEventItem } from '@/api/logs'
+import { onMounted, onUnmounted, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import {
-  analysisStatusLabel,
-  analysisStatusType,
-  formatBytes,
-  formatDateTime,
-} from '@/utils/format'
+  adminConversationApi,
+  type AdminConversationDetail,
+  type AdminConversationItem,
+  type AdminConversationMessage,
+} from '@/api/adminConversations'
+import { formatBytes, formatUtcDateTime } from '@/utils/format'
+import { renderMarkdown } from '@/utils/markdown'
 
-const logs = ref<LogItem[]>([])
+const items = ref<AdminConversationItem[]>([])
+const total = ref(0)
+const page = ref(1)
+const pageSize = ref(20)
 const loading = ref(false)
-const batching = ref(false)
-const selectedIds = ref<number[]>([])
+const keyword = ref('')
+const statusFilter = ref<'' | 'active' | 'deleted'>('')
+const hardDeleteAllowed = ref(false)
 
-interface BatchTask {
-  analysisId: number
-  logId: number
-  status: string
-  error: string
+const detailVisible = ref(false)
+const detailLoading = ref(false)
+const detail = ref<AdminConversationDetail | null>(null)
+const detailTitle = ref('对话详情')
+
+const imageBlobs = ref<Record<number, string>>({})
+const previewImage = ref<{ url: string; filename: string } | null>(null)
+
+const ATTACHMENT_RE = /\n?\[上传文件:.*?\]/g
+
+function stripAttachment(content: string): string {
+  return (content || '').replace(ATTACHMENT_RE, '').trim()
 }
-const tasks = ref<BatchTask[]>([])
-let pollTimer: number | undefined
 
-const showEvents = ref(false)
-const eventsLoading = ref(false)
-const events = ref<LogEventItem[]>([])
-const eventsTotal = ref(0)
-const eventPage = ref(1)
-const eventPageSize = 50
-const eventKeyword = ref('')
-const eventOnlyError = ref(true)
-const currentLogId = ref(0)
+function bubbleSide(msg: AdminConversationMessage) {
+  return msg.role === 'user' ? 'is-user' : 'is-assistant'
+}
 
-const showResult = ref(false)
-const resultText = ref('')
-
-const formatTime = formatDateTime
-const formatSize = formatBytes
-const statusLabel = analysisStatusLabel
-const statusType = analysisStatusType
-
-async function fetchLogs() {
+async function fetchList(targetPage = page.value) {
   loading.value = true
   try {
-    const { data } = await logApi.list()
-    logs.value = Array.isArray(data) ? data : []
+    const { data } = await adminConversationApi.list({
+      page: targetPage,
+      page_size: pageSize.value,
+      keyword: keyword.value.trim() || undefined,
+      status: (statusFilter.value || undefined) as 'active' | 'deleted' | undefined,
+    })
+    items.value = data?.items || []
+    total.value = data?.total || 0
+    page.value = data?.page || targetPage
+    hardDeleteAllowed.value = items.value.some((it) => it.id === -1) ? hardDeleteAllowed.value : hardDeleteAllowed.value
   } catch (e: any) {
-    logs.value = []
-    ElMessage.error('获取日志列表失败: ' + (e.response?.data?.detail || e.message))
+    items.value = []
+    total.value = 0
+    ElMessage.error('获取对话列表失败：' + (e.response?.data?.detail || e.message))
   } finally {
     loading.value = false
   }
 }
 
-function onSelectionChange(rows: LogItem[]) {
-  selectedIds.value = rows.map((row) => row.id)
+function onPageChange(next: number) {
+  fetchList(next)
 }
 
-function stopPolling() {
-  if (pollTimer) {
-    window.clearInterval(pollTimer)
-    pollTimer = undefined
+async function openDetail(row: AdminConversationItem) {
+  detailVisible.value = true
+  detailLoading.value = true
+  detail.value = null
+  detailTitle.value = row.title || '对话详情'
+  revokeImages()
+  try {
+    const { data } = await adminConversationApi.detail(row.id)
+    detail.value = data
+    hardDeleteAllowed.value = !!data.hard_delete_allowed
+    await loadImages(data)
+  } catch (e: any) {
+    ElMessage.error('获取对话详情失败：' + (e.response?.data?.detail || e.message))
+    detailVisible.value = false
+  } finally {
+    detailLoading.value = false
   }
 }
 
-async function pollTasks() {
-  const pending = tasks.value.filter((task) => ['pending', 'running'].includes(task.status))
-  if (!pending.length) {
-    stopPolling()
+async function loadImages(data: AdminConversationDetail) {
+  for (const img of data.images || []) {
+    try {
+      const blob = await adminConversationApi.fetchFileBlob(img.url)
+      imageBlobs.value[img.id] = URL.createObjectURL(blob)
+    } catch {
+      /* 单张图片读取失败不阻断对话展示 */
+    }
+  }
+}
+
+function imageUrl(imageId: number): string {
+  return imageBlobs.value[imageId] || ''
+}
+
+function revokeImages() {
+  Object.values(imageBlobs.value).forEach((url) => URL.revokeObjectURL(url))
+  imageBlobs.value = {}
+}
+
+function closeDetail() {
+  revokeImages()
+  detail.value = null
+  previewImage.value = null
+}
+
+function openImage(imageId: number) {
+  const url = imageBlobs.value[imageId]
+  if (!url) return
+  const image = detail.value?.images.find((it) => it.id === imageId)
+  previewImage.value = { url, filename: image?.filename || 'screenshot-' + imageId + '.png' }
+}
+
+async function downloadAttachment(msg: AdminConversationMessage) {
+  if (!msg.attachment || !detail.value) return
+  const path = '/api/v1/admin/conversations/' + detail.value.session.id +
+    '/attachments/' + msg.attachment.log_id + '/file'
+  try {
+    const blob = await adminConversationApi.fetchFileBlob(path)
+    triggerDownload(blob, msg.attachment.filename)
+  } catch (e: any) {
+    ElMessage.error('附件下载失败：' + (e.response?.data?.detail || e.message))
+  }
+}
+
+function triggerDownload(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  document.body.appendChild(a)
+  a.click()
+  document.body.removeChild(a)
+  setTimeout(() => URL.revokeObjectURL(url), 2000)
+}
+
+async function copyMessage(msg: AdminConversationMessage) {
+  const text = msg.role === 'assistant' ? msg.content : stripAttachment(msg.content)
+  try {
+    await navigator.clipboard.writeText(text || '')
+    ElMessage.success('已复制')
+  } catch {
+    ElMessage.error('复制失败，请手动选择文本')
+  }
+}
+
+async function removeConversation(row: AdminConversationItem) {
+  if (!hardDeleteAllowed.value) {
+    ElMessage.warning('系统参数未开启「允许删除对话」')
     return
   }
-  await Promise.all(pending.map(async (task) => {
-    try {
-      const { data } = await analysisApi.get(task.analysisId)
-      task.status = data?.status || task.status
-      if (data?.error_message) task.error = data.error_message
-    } catch { /* 单条轮询失败忽略，下轮重试 */ }
-  }))
-}
-
-function startPolling() {
-  stopPolling()
-  pollTimer = window.setInterval(pollTasks, 2000)
-  void pollTasks()
-}
-
-async function runBatch() {
-  if (!selectedIds.value.length) return
-  batching.value = true
   try {
-    const { data } = await analysisApi.runBatch(selectedIds.value)
-    const items = data?.items || []
-    tasks.value = items.map((item: any) => ({
-      analysisId: item.id,
-      logId: item.log_id,
-      status: item.status || 'pending',
-      error: item.error || '',
-    }))
-    ElMessage.success(`已创建 ${tasks.value.length} 个分析任务`)
-    startPolling()
+    await ElMessageBox.confirm(
+      '确定删除对话「' + row.title + '」？该操作会物理删除对话及其全部消息，不可恢复。',
+      '确认删除',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+  try {
+    await adminConversationApi.remove(row.id)
+    if (detail.value?.session.id === row.id) {
+      detailVisible.value = false
+    }
+    ElMessage.success('已删除')
+    await fetchList(page.value)
   } catch (e: any) {
-    ElMessage.error('批量分析失败: ' + (e.response?.data?.detail || e.message))
-  } finally {
-    batching.value = false
+    ElMessage.error('删除失败：' + (e.response?.data?.detail || e.message))
   }
 }
 
-async function viewResult(task: BatchTask) {
-  try {
-    const { data } = await analysisApi.getResult(task.analysisId)
-    resultText.value = data?.diagnosis_markdown || data?.summary || '暂无结果'
-    showResult.value = true
-  } catch (e: any) {
-    ElMessage.error('获取结果失败: ' + (e.response?.data?.detail || e.message))
-  }
+function onKeydown(ev: KeyboardEvent) {
+  if (ev.key === 'Escape' && previewImage.value) previewImage.value = null
 }
 
-async function retryTask(task: BatchTask) {
-  try {
-    await analysisApi.retry(task.analysisId)
-    task.status = 'pending'
-    task.error = ''
-    startPolling()
-    ElMessage.success('已重新提交分析')
-  } catch (e: any) {
-    ElMessage.error('重试失败: ' + (e.response?.data?.detail || e.message))
-  }
-}
+onMounted(() => {
+  fetchList(1)
+  window.addEventListener('keydown', onKeydown)
+})
 
-async function openEvents(row: LogItem) {
-  currentLogId.value = row.id
-  showEvents.value = true
-  await loadEvents(1)
-}
-
-async function loadEvents(page = 1) {
-  if (!currentLogId.value) return
-  eventsLoading.value = true
-  try {
-    try {
-      await logApi.parse(currentLogId.value)
-    } catch { /* 已解析或解析失败时仍尝试查询已持久化事件 */ }
-    const { data } = await logApi.queryEvents(currentLogId.value, {
-      page,
-      page_size: eventPageSize,
-      is_error: eventOnlyError.value || undefined,
-      keyword: eventKeyword.value || undefined,
-    })
-    events.value = data?.items || []
-    eventsTotal.value = data?.total || 0
-    eventPage.value = page
-  } catch (e: any) {
-    events.value = []
-    eventsTotal.value = 0
-    ElMessage.error('查询事件失败: ' + (e.response?.data?.detail || e.message))
-  } finally {
-    eventsLoading.value = false
-  }
-}
-
-onMounted(fetchLogs)
-onUnmounted(stopPolling)
+onUnmounted(() => {
+  window.removeEventListener('keydown', onKeydown)
+  revokeImages()
+})
 </script>
 
 <style scoped>
-.empty-hint { padding: 24px; text-align: center; color: var(--chat-copy-text); font-size: 13px; }
-.event-filter { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
-.event-total { color: var(--chat-source-muted); font-size: 13px; }
-.result-pre { white-space: pre-wrap; word-break: break-word; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; line-height: 1.7; margin: 0; }
+.time-cell { font-variant-numeric: tabular-nums; }
+.empty-hint { padding: 24px; text-align: center; color: var(--chat-source-muted); font-size: 13px; }
+.pager { display: flex; justify-content: flex-end; margin-top: 12px; }
+
+.conversation-body { min-height: 240px; }
+.conversation-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding: 10px 12px;
+  margin-bottom: 16px;
+  border-radius: 8px;
+  background: var(--chat-msg-pre-bg, #f5f7fa);
+  font-size: 12px;
+  color: var(--chat-source-muted);
+}
+
+.bubble-row { display: flex; gap: 10px; margin-bottom: 20px; }
+.bubble-row.is-user { flex-direction: row-reverse; }
+.bubble-avatar {
+  flex: 0 0 30px;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--chat-msg-pre-bg, #eef2f7);
+  color: var(--chat-layout-text);
+}
+.bubble-row.is-user .bubble-avatar { background: #2f6feb; color: #fff; }
+.bubble-main { flex: 1; min-width: 0; max-width: 82%; }
+.bubble-row.is-user .bubble-main { display: flex; flex-direction: column; align-items: flex-end; }
+.bubble-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: var(--chat-source-muted);
+}
+.bubble-time { font-variant-numeric: tabular-nums; }
+.bubble-card {
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: var(--chat-msg-bg, #fff);
+  border: 1px solid var(--chat-border-color, #e5e7eb);
+  overflow: hidden;
+}
+.bubble-row.is-user .bubble-card { background: #eef4ff; border-color: #cddcff; }
+.bubble-content { font-size: 13px; line-height: 1.75; color: var(--chat-msg-text, #1f2329); word-break: break-word; }
+.bubble-content.plain { white-space: pre-wrap; }
+.bubble-failed { margin-top: 8px; font-size: 12px; color: #b42318; }
+
+.bubble-images { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.thumb-btn {
+  padding: 0;
+  border: 1px solid var(--chat-border-color, #e5e7eb);
+  border-radius: 8px;
+  overflow: hidden;
+  cursor: zoom-in;
+  background: none;
+}
+.thumb-btn img { display: block; width: 148px; height: 100px; object-fit: cover; }
+
+.bubble-attachments { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 8px; }
+.attach-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--chat-border-color, #e5e7eb);
+  background: var(--chat-msg-pre-bg, #f5f7fa);
+  font-size: 12px;
+  cursor: pointer;
+  color: inherit;
+}
+.attach-chip:hover { border-color: #2f6feb; color: #2f6feb; }
+.attach-size { color: var(--chat-source-muted); }
+.attach-action { color: #2f6feb; }
 </style>
 
 <style>
-/* 深色主题：事件/结果弹窗 teleport 到 body，scoped 规则不保证命中，此处兜底覆盖 */
-[data-theme='dark'] .result-pre {
-  color: var(--chat-msg-text);
-  background: var(--chat-msg-pre-bg);
-  border-radius: 6px;
-  padding: 8px 10px;
+.img-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 4000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.72);
 }
+.img-lightbox-inner {
+  max-width: 92vw;
+  max-height: 92vh;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: center;
+}
+.img-lightbox-inner img {
+  max-width: 92vw;
+  max-height: 82vh;
+  object-fit: contain;
+  border-radius: 6px;
+  background: #fff;
+}
+.img-lightbox-actions { display: flex; gap: 12px; }
+.lb-btn {
+  padding: 6px 16px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font-size: 13px;
+  cursor: pointer;
+  text-decoration: none;
+}
+.lb-btn:hover { background: rgba(255, 255, 255, 0.24); }
 </style>

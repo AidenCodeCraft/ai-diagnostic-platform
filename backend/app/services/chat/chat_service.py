@@ -45,9 +45,18 @@ class ChatService:
         self.db.refresh(session)
         return session
 
-    def get_session(self, session_id: int, user_id: Optional[int] = None) -> ChatSession:
-        """读取会话；提供 user_id 时校验归属（非本人的会话按不存在处理）。"""
+    def get_session(
+        self, session_id: int, user_id: Optional[int] = None,
+        include_deleted: bool = False,
+    ) -> ChatSession:
+        """读取会话；提供 user_id 时校验归属（非本人的会话按不存在处理）。
+
+        软删除（弃用）的会话默认按不存在处理，只有管理端需要查看时才显式
+        include_deleted=True。
+        """
         query = self.db.query(ChatSession).filter(ChatSession.id == session_id)
+        if not include_deleted:
+            query = query.filter(ChatSession.is_deleted.is_(False))
         if user_id is not None:
             query = query.filter(ChatSession.user_id == user_id)
         s = query.first()
@@ -55,10 +64,15 @@ class ChatService:
             raise ValueError("session not found")
         return s
 
-    def list_sessions(self, user_id: Optional[int] = None, page: int = 1, page_size: int = 20) -> Dict[str, Any]:
+    def list_sessions(
+        self, user_id: Optional[int] = None, page: int = 1, page_size: int = 20,
+        include_deleted: bool = False,
+    ) -> Dict[str, Any]:
         query = self.db.query(ChatSession)
         if user_id:
             query = query.filter(ChatSession.user_id == user_id)
+        if not include_deleted:
+            query = query.filter(ChatSession.is_deleted.is_(False))
         total = query.count()
         items = query.order_by(
             ChatSession.is_pinned.desc(), ChatSession.updated_at.desc(),
@@ -81,7 +95,19 @@ class ChatService:
         return s
 
     def delete_session(self, session_id: int, user_id: Optional[int] = None) -> None:
+        """用户在对话界面「删除会话」：只做软删除（置为弃用），不物理删除。
+
+        保留消息、附件与检索记录，供管理后台「日志」页回溯。
+        物理删除只允许管理后台在系统参数允许时调用 hard_delete_session。
+        """
         s = self.get_session(session_id, user_id)
+        s.is_deleted = True
+        s.deleted_at = datetime.now(timezone.utc)
+        self.db.commit()
+
+    def hard_delete_session(self, session_id: int) -> None:
+        """物理删除会话及其从属数据（管理后台，受系统参数控制）。"""
+        s = self.get_session(session_id, include_deleted=True)
         # 历史部署的外键没有 ON DELETE 规则：先清理引用，否则删除会话会 500。
         self.db.query(RetrievalTrace).filter(
             RetrievalTrace.session_id == session_id,

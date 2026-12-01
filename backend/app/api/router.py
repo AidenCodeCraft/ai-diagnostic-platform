@@ -13,6 +13,7 @@ from app.api.admin import router as admin_router
 from app.api.admin.users import router as users_router
 from app.api.admin.knowledge_review import router as knowledge_review_router
 from app.api.admin.token_usage import router as token_usage_router
+from app.api.admin.conversations import router as admin_conversations_router
 
 # ── Chat ─────────────────────────────────────────────────────
 from app.api.chat.chat_sessions import router as chat_sessions_router
@@ -56,6 +57,7 @@ api_router.include_router(admin_router)
 api_router.include_router(users_router)
 api_router.include_router(knowledge_review_router, dependencies=[Depends(require_admin)])
 api_router.include_router(token_usage_router, dependencies=[Depends(require_admin)])
+api_router.include_router(admin_conversations_router)
 
 # Chat
 api_router.include_router(chat_sessions_router)

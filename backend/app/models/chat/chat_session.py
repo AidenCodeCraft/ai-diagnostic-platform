@@ -16,6 +16,10 @@ class ChatSession(Base):
     model = Column(String(50), nullable=True)
     is_pinned = Column(Boolean, default=False, nullable=False)  # 侧栏置顶
     context = Column(JSON, nullable=True)  # { last_analysis: {...}, analysis_mode: 'chat'|'diagnose' }
+    # 软删除标记：用户在对话界面「删除」只置位该字段（管理后台显示为「已弃用」），
+    # 物理删除只能由管理后台在系统参数允许时执行。
+    is_deleted = Column(Boolean, default=False, nullable=False, index=True)
+    deleted_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     updated_at = Column(
         DateTime,

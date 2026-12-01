@@ -53,6 +53,8 @@ def _apply_compat_migrations() -> None:
     patches = [
         ("chat_sessions", "project_id", "INTEGER REFERENCES projects(id)"),
         ("chat_sessions", "is_pinned", "BOOLEAN DEFAULT FALSE NOT NULL"),
+        ("chat_sessions", "is_deleted", "BOOLEAN DEFAULT FALSE NOT NULL"),
+        ("chat_sessions", "deleted_at", "TIMESTAMP WITH TIME ZONE"),
         ("chat_messages", "versions", "JSON"),
         ("chat_messages", "active_version", "INTEGER"),
         ("chat_messages", "image_ids", "JSON"),

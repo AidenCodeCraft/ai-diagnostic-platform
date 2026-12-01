@@ -35,6 +35,8 @@ export interface SystemConfig {
   max_parallel_chats: number
   /** 最大同时在线人数（全系统并发提问上限，0 = 不限制） */
   max_online_users: number
+  /** 是否允许管理后台「日志」页物理删除对话（默认 false，仅置为已弃用） */
+  allow_session_hard_delete: boolean
 }
 
 /** 用户列表响应（匹配后端 UserListResponse） */

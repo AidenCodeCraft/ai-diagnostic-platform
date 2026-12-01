@@ -110,7 +110,7 @@ const groups: MenuGroup[] = [
     key: 'runtime',
     title: '诊断运行',
     items: [
-      { title: '日志与任务', to: '/admin/logs', icon: 'logs', badge: 'logs' },
+      { title: '日志', to: '/admin/logs', icon: 'logs', badge: 'logs' },
       { title: '运行监控', to: '/admin/pipeline', icon: 'pipeline' },
     ],
   },
