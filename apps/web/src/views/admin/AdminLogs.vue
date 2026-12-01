@@ -208,31 +208,26 @@ function formatUtcShort(ts: string | null | undefined): string {
  * - LLM 模型列与最近对话时间列给足宽度，保证模型名与 YYYY-MM-DD HH:mm:ss 完整显示；
  * - 操作列只留给三点按钮（80px）；
  * - 剩余空间全部给用户名与模型列，表格不会右侧留白。 */
+/* 列宽分配（总和严格等于可用宽度，避免右侧留白）：
+ * - 固定窄列：ID 80、状态 110、附件 80、操作 80（够放三点按钮）；
+ * - 时间列固定 180，保证 YYYY-MM-DD HH:mm:ss 完整显示；
+ * - 标题列限制在 220~300 且不超过总宽 26%，超出用省略号截断；
+ * - 剩余空间按 34/66 分给用户名与 LLM 模型列，模型名优先拿更多宽度；
+ * - 可用宽度不足 1080 时按 1080 计算，表格横向滚动而不是把列压到截断。 */
+const COL_MIN_TOTAL = 1080
 const tableWrapRef = ref<HTMLElement | null>(null)
 const tableWidth = ref(0)
 const colWidths = computed(() => {
-  const total = Math.max(tableWidth.value || 1200, 900)
+  const total = Math.max(tableWidth.value || 1200, COL_MIN_TOTAL)
   const id = 80
   const status = 110
   const attach = 80
   const action = 80
   const time = 180
-  /* 标题列不超过总宽 26%，并限制在 200~300px，超出用省略号 */
-  let title = Math.min(Math.max(Math.round(total * 0.26), 200), 300)
-  /* 用户名与模型分享剩余空间；空间紧张时先压标题，再压用户名，保证模型名可读 */
-  const USER_MIN = 130
-  const MODEL_MIN = 190
-  let rest = total - (id + status + attach + action + time + title)
-  if (rest < USER_MIN + MODEL_MIN) {
-    title = Math.max(160, title - (USER_MIN + MODEL_MIN - rest))
-    rest = total - (id + status + attach + action + time + title)
-  }
-  let username = Math.max(USER_MIN, Math.round(rest * 0.4))
-  let model = rest - username
-  if (model < MODEL_MIN) {
-    model = MODEL_MIN
-    username = Math.max(USER_MIN, rest - model)
-  }
+  const title = Math.min(Math.max(Math.round(total * 0.26), 220), 300)
+  const rest = total - (id + status + attach + action + time + title)
+  const username = Math.max(120, Math.round(rest * 0.34))
+  const model = rest - username
   return { id, username, title, model, status, time, attach, action }
 })
 
