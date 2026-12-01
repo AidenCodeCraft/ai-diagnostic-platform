@@ -174,6 +174,7 @@ class PipelineMetrics:
         by_status: Dict[str, int] = {}
         by_stage: Dict[str, Dict[str, int]] = {}
         durations: Dict[str, List[float]] = {}
+        all_durations: List[float] = []
         failed_tasks: List[AgentTask] = []
         now = datetime.now(timezone.utc)
         oldest_running: Optional[float] = None
@@ -194,7 +195,9 @@ class PipelineMetrics:
                     oldest_running = age if oldest_running is None else max(oldest_running, age)
 
             if task.status == STATUS_SUCCEEDED and created is not None and updated is not None:
-                durations.setdefault(stage, []).append(max(0.0, (updated - created).total_seconds()))
+                elapsed = max(0.0, (updated - created).total_seconds())
+                durations.setdefault(stage, []).append(elapsed)
+                all_durations.append(elapsed)
 
             if task.status == STATUS_FAILED:
                 failed_tasks.append(task)
@@ -292,6 +295,7 @@ class PipelineMetrics:
             "failed_truncated": len(failed_tasks) > FAILED_LIST_LIMIT,
             "failed_max_attempts": MAX_ATTEMPTS,
             "running_oldest_seconds": round(oldest_running, 1) if oldest_running else None,
+            "avg_duration_seconds": round(sum(all_durations) / len(all_durations), 1) if all_durations else None,
             "healthy": not failed_tasks,
             "trend": [trend_map[label] for label in bucket_labels if label in trend_map],
             "trend_granularity": granularity,

@@ -3,21 +3,20 @@
     <div class="page-head">
       <h2 class="page-title">运行监控</h2>
       <div class="head-actions">
-        <el-select v-model="windowHours" size="small" style="width: 120px" @change="load">
+        <el-select v-model="windowHours" style="width: 240px" @change="load">
           <el-option :value="24" label="近 24 小时" />
           <el-option :value="72" label="近 3 天" />
           <el-option :value="168" label="近 7 天" />
           <el-option :value="720" label="近 30 天" />
           <el-option :value="0" label="全部" />
         </el-select>
-        <el-button size="small" @click="load">刷新</el-button>
+        <el-button type="primary" @click="load">刷新</el-button>
       </div>
     </div>
 
     <p class="page-hint">
       本页只读数据库与进程状态，不访问消息队列——队列故障时本页仍应可打开。
-      「估算费用」按高峰单价计算（宁高估不低估），真实账单以服务商为准。
-      Token 统计来自本服务记账（`token_usage` 表），服务商未返回用量时按字符数估算并单独标注。
+      截图费用与 Token 费用已迁至「平台运维 → 费用」页。
     </p>
 
     <!-- 全局异常汇总：需要人立刻处理的问题集中在这里，避免在卡片里翻找 -->
@@ -25,25 +24,26 @@
       <div v-for="alert in alerts" :key="alert.text" class="alert-line" :class="`level-${alert.level}`">
         <span class="alert-dot" />
         <span class="alert-text">{{ alert.text }}</span>
-        <el-button v-if="alert.action" link size="small" @click="alert.action.run()">
+        <el-button v-if="alert.action" link @click="alert.action.run()">
           {{ alert.action.label }}
         </el-button>
       </div>
     </div>
 
+    <!-- 双栏：预处理链 / 检索质量各占一半宽度 -->
     <div class="cards">
       <!-- ============================ 预处理链 ============================ -->
       <el-card shadow="never" class="card">
         <template #header>
           <div class="card-head">
-            <span>预处理链</span>
-            <el-tag size="small" :type="health?.ingest?.healthy ? 'success' : 'danger'">
+            <span class="card-title">预处理链</span>
+            <el-tag :type="health?.ingest?.healthy ? 'success' : 'danger'">
               {{ health?.ingest?.healthy ? '正常' : '有失败任务' }}
             </el-tag>
           </div>
         </template>
 
-        <div class="metrics">
+        <div class="metrics metrics-4">
           <div class="metric"><span class="k">任务总数</span><span class="v">{{ health?.ingest?.total ?? '—' }}</span></div>
           <div class="metric">
             <span class="k">运行最久</span>
@@ -54,6 +54,10 @@
           <div class="metric">
             <span class="k">失败任务</span>
             <span class="v" :class="failedCountLevel">{{ health?.ingest?.failed_total ?? failedTasks.length }}</span>
+          </div>
+          <div class="metric">
+            <span class="k">平均运行时间</span>
+            <span class="v">{{ formatSeconds(health?.ingest?.avg_duration_seconds) }}</span>
           </div>
         </div>
 
@@ -79,24 +83,24 @@
 
         <el-table
           :data="stageRows"
-          size="small"
           stripe
           :row-class-name="stageRowClass"
           class="stage-table"
         >
-          <el-table-column prop="label" label="阶段" width="100" />
-          <el-table-column prop="succeeded" label="成功" width="70" />
-          <el-table-column prop="failed" label="失败" width="70" />
-          <el-table-column prop="running" label="运行中" width="80" />
-          <el-table-column label="失败率" width="90">
+          <!-- 全部列统一 min-width，让 Element Plus 平均分配剩余宽度 -->
+          <el-table-column prop="label" label="阶段" align="center" min-width="80" />
+          <el-table-column prop="succeeded" label="成功" align="center" min-width="80" />
+          <el-table-column prop="failed" label="失败" align="center" min-width="80" />
+          <el-table-column prop="running" label="运行中" align="center" min-width="80" />
+          <el-table-column label="失败率" align="center" min-width="80">
             <template #default="{ row }">
               <span :class="rateLevel(row.failure_rate, 0.2)">{{ formatRate(row.failure_rate) }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="平均耗时" width="100">
+          <el-table-column label="平均耗时" align="center" min-width="80">
             <template #default="{ row }">{{ formatSeconds(row.avg_duration_seconds) }}</template>
           </el-table-column>
-          <el-table-column label="P95 耗时" width="100">
+          <el-table-column label="P95 耗时" align="center" min-width="80">
             <template #default="{ row }">{{ formatSeconds(row.p95_duration_seconds) }}</template>
           </el-table-column>
         </el-table>
@@ -109,7 +113,7 @@
             <span class="sub-meta">
               共 {{ failedTotal }} 条<template v-if="failedTruncated">，仅展示最近 {{ failedTasks.length }} 条</template>
             </span>
-            <el-button v-if="failedTruncated" link size="small" @click="openFailedDrill">
+            <el-button v-if="failedTruncated" link @click="openFailedDrill">
               查看全部
             </el-button>
           </div>
@@ -132,7 +136,7 @@
             </div>
             <div class="failed-error">{{ task.error || '无错误信息' }}</div>
             <div v-if="task.log_id" class="failed-actions">
-              <el-button link size="small" @click="retryIngest(task.log_id)">
+              <el-button link @click="retryIngest(task.log_id)">
                 重试此日志
               </el-button>
             </div>
@@ -160,12 +164,12 @@
       <el-card shadow="never" class="card">
         <template #header>
           <div class="card-head">
-            <span>检索质量</span>
-            <el-tag v-if="health?.retrieval?.sampled" size="small" type="info">已采样</el-tag>
+            <span class="card-title">检索质量</span>
+            <el-tag v-if="health?.retrieval?.sampled" type="info">已采样</el-tag>
           </div>
         </template>
 
-        <div class="metrics">
+        <div class="metrics metrics-7">
           <div class="metric"><span class="k">提问数</span><span class="v">{{ health?.retrieval?.count ?? '—' }}</span></div>
           <div class="metric">
             <span class="k">零命中率</span>
@@ -188,13 +192,14 @@
           不是该时间窗的完整总量。
         </p>
 
-        <el-table :data="conclusionRows" size="small" stripe :row-class-name="conclusionRowClass">
-          <el-table-column prop="label" label="结论分支" />
-          <el-table-column prop="count" label="次数" width="80" />
-          <el-table-column label="占比" width="90">
+        <el-table :data="conclusionRows" stripe :row-class-name="conclusionRowClass">
+          <!-- 结论表同样均分：label 列不设固定宽度 -->
+          <el-table-column prop="label" label="结论分支" align="center" min-width="100" />
+          <el-table-column prop="count" label="次数" align="center" min-width="80" />
+          <el-table-column label="占比" align="center" min-width="80">
             <template #default="{ row }">{{ formatRate(row.share) }}</template>
           </el-table-column>
-          <el-table-column label="状态" width="90">
+          <el-table-column label="状态" align="center" min-width="80">
             <template #default="{ row }">
               <span v-if="row.ineffective" class="pill pill-danger">未有效</span>
               <span v-else class="pill pill-ok">有效</span>
@@ -218,7 +223,7 @@
         <div v-if="zeroHitSamples.length" class="sub-block">
           <div class="sub-head">
             <span class="sub-title level-warn-text">零命中提问</span>
-            <el-button link size="small" @click="openQuestionDrill('zero_hit', '零命中提问')">
+            <el-button link @click="openQuestionDrill('zero_hit', '零命中提问')">
               查看全部
             </el-button>
           </div>
@@ -246,294 +251,33 @@
           </div>
         </div>
       </el-card>
-
-      <!-- ============================ 截图识别成本 ============================ -->
-      <el-card shadow="never" class="card">
-        <template #header>
-          <div class="card-head">
-            <span>截图识别成本</span>
-            <el-tag v-if="imageFailed" size="small" type="danger">有失败图片</el-tag>
-          </div>
-        </template>
-
-        <div class="metrics">
-          <div class="metric"><span class="k">图片数</span><span class="v">{{ health?.image_cost?.images ?? '—' }}</span></div>
-          <div class="metric"><span class="k">OCR 页数</span><span class="v">{{ health?.image_cost?.ocr_pages ?? '—' }}</span></div>
-          <div class="metric">
-            <span class="k">视觉 tokens</span>
-            <span class="v">{{ (health?.image_cost?.vision_input_tokens ?? 0) + (health?.image_cost?.vision_output_tokens ?? 0) }}</span>
-          </div>
-          <div class="metric highlight">
-            <span class="k">估算费用</span>
-            <span class="v">¥{{ (health?.image_cost?.estimated_cost_yuan ?? 0).toFixed(4) }}</span>
-          </div>
-          <div class="metric">
-            <span class="k">成功率</span>
-            <span class="v" :class="imageSuccessLevel">{{ formatRate(health?.image_cost?.success_rate) }}</span>
-          </div>
-          <div class="metric">
-            <span class="k">平均每张</span>
-            <span class="v">¥{{ (health?.image_cost?.avg_cost_yuan ?? 0).toFixed(6) }}</span>
-          </div>
-        </div>
-
-        <!-- 输入/输出单价 1:4，必须拆开看，否则成本结构被合计抹平 -->
-        <div class="split-row">
-          <span class="split-item">
-            <span class="k">输入 tokens</span>
-            <b>{{ formatNumber(health?.image_cost?.vision_input_tokens) }}</b>
-          </span>
-          <span class="split-item">
-            <span class="k">输出 tokens</span>
-            <b>{{ formatNumber(health?.image_cost?.vision_output_tokens) }}</b>
-          </span>
-          <span class="split-item">
-            <span class="k">缓存复用</span>
-            <b>{{ health?.image_cost?.cached_reuses ?? 0 }} 张（{{ formatRate(health?.image_cost?.cache_reuse_rate) }}）</b>
-          </span>
-        </div>
-
-        <p v-if="imageFailed" class="inline-note level-danger-text">
-          {{ health?.image_cost?.failed_images }} 张图片识别失败，这些不会产生有效内容但仍可能已计费，请核对。
-        </p>
-
-        <el-table :data="pathRows" size="small" stripe>
-          <el-table-column prop="label" label="识别路径" />
-          <el-table-column prop="count" label="数量" width="70" />
-          <el-table-column label="平均 token" width="100">
-            <template #default="{ row }">{{ formatNumber(row.avg_tokens) }}</template>
-          </el-table-column>
-          <el-table-column label="费用" width="90">
-            <template #default="{ row }">¥{{ (row.cost_yuan ?? 0).toFixed(4) }}</template>
-          </el-table-column>
-          <el-table-column label="费用占比" width="90">
-            <template #default="{ row }">{{ formatRate(row.cost_share) }}</template>
-          </el-table-column>
-          <el-table-column prop="path" label="原始值" width="110" />
-        </el-table>
-        <div v-if="!pathRows.length" class="empty-hint">此时间窗内没有截图识别记录。</div>
-
-        <div v-if="imageAccounts.length" class="sub-block">
-          <div class="sub-head"><span class="sub-title">账号维度成本</span></div>
-          <el-table :data="imageAccounts" size="small">
-            <el-table-column prop="username" label="账号" />
-            <el-table-column prop="images" label="图片数" width="90" />
-            <el-table-column label="tokens" width="110">
-              <template #default="{ row }">{{ formatNumber(row.tokens) }}</template>
-            </el-table-column>
-            <el-table-column label="费用" width="100">
-              <template #default="{ row }">¥{{ (row.cost_yuan ?? 0).toFixed(4) }}</template>
-            </el-table-column>
-          </el-table>
-        </div>
-
-        <div v-if="imageDailyTrend.length" class="sub-block">
-          <div class="sub-head"><span class="sub-title">每日费用（{{ granularityLabel(health?.image_cost?.trend_granularity) }}）</span></div>
-          <div class="trend">
-            <div
-              v-for="point in imageDailyTrend"
-              :key="point.bucket"
-              class="trend-col"
-              :title="`${point.bucket} ${point.images} 张，¥${(point.cost_yuan || 0).toFixed(4)}`"
-            >
-              <div class="trend-bar bar-cost" :style="{ height: trendHeight(point.cost_yuan, imageDailyMax) }" />
-              <span class="trend-label">{{ point.bucket }}</span>
-            </div>
-          </div>
-        </div>
-
-        <p class="unit-price">
-          单价：OCR ¥{{ (health?.image_cost?.unit_prices?.ocr_per_page ?? 0).toFixed(4) }}/页 ·
-          视觉输入 ¥{{ ((health?.image_cost?.unit_prices?.vision_input_per_token ?? 0) * 1_000_000).toFixed(2) }}/百万 token ·
-          视觉输出 ¥{{ ((health?.image_cost?.unit_prices?.vision_output_per_token ?? 0) * 1_000_000).toFixed(2) }}/百万 token
-        </p>
-      </el-card>
     </div>
 
     <!-- 下钻面板：失败任务完整列表 / 提问样本 -->
     <el-card v-if="drill.open" shadow="never" class="drill-card">
       <template #header>
         <div class="card-head">
-          <span>{{ drill.title }}</span>
-          <el-button link size="small" @click="closeDrill">关闭</el-button>
+          <span class="card-title">{{ drill.title }}</span>
+          <el-button link @click="closeDrill">关闭</el-button>
         </div>
       </template>
       <p class="sub-meta">共 {{ drill.total }} 条 · 第 {{ drill.page }} 页</p>
-      <el-table :data="drill.items" size="small" stripe>
+      <el-table :data="drill.items" stripe>
         <el-table-column
           v-for="column in drillColumns"
           :key="column.prop"
           :prop="column.prop"
           :label="column.label"
-          :width="column.width"
+          align="center"
         />
       </el-table>
       <div class="drill-pager">
-        <el-button size="small" :disabled="drill.page <= 1" @click="gotoDrillPage(drill.page - 1)">上一页</el-button>
+        <el-button :disabled="drill.page <= 1" @click="gotoDrillPage(drill.page - 1)">上一页</el-button>
         <el-button
-          size="small"
           :disabled="drill.page * drill.pageSize >= drill.total"
           @click="gotoDrillPage(drill.page + 1)"
         >下一页</el-button>
       </div>
-    </el-card>
-
-    <!-- ============================ Token 消耗统计 ============================ -->
-    <el-card shadow="never" class="token-card">
-      <template #header>
-        <div class="card-head">
-          <span>Token 消耗统计</span>
-          <span class="card-sub">
-            {{ tokenWindowLabel }} · {{ tokenSummary?.calls ?? 0 }} 次调用
-            <template v-if="tokenSummary?.estimated_calls">
-              （其中 {{ tokenSummary.estimated_calls }} 次为估算）
-            </template>
-          </span>
-        </div>
-      </template>
-
-      <p v-if="estimatedAlert" class="inline-note level-warn-text">{{ estimatedAlert }}</p>
-
-      <div class="metrics">
-        <div class="metric"><span class="k">总 tokens</span><span class="v">{{ formatNumber(tokenSummary?.total_tokens) }}</span></div>
-        <div class="metric"><span class="k">输入 tokens</span><span class="v">{{ formatNumber(tokenSummary?.prompt_tokens) }}</span></div>
-        <div class="metric"><span class="k">输出 tokens</span><span class="v">{{ formatNumber(tokenSummary?.completion_tokens) }}</span></div>
-        <div class="metric"><span class="k">缓存命中 tokens</span><span class="v">{{ formatNumber(tokenSummary?.cached_tokens) }}</span></div>
-        <div class="metric">
-          <span class="k">缓存命中率</span>
-          <span class="v">{{ formatRate(tokenSummary?.cache_hit_rate) }}</span>
-        </div>
-        <div class="metric highlight">
-          <span class="k">估算费用</span>
-          <span class="v">¥{{ (tokenSummary?.estimated_cost_yuan ?? 0).toFixed(4) }}</span>
-        </div>
-        <div class="metric">
-          <span class="k">平均每次</span>
-          <span class="v">¥{{ (tokenSummary?.avg_cost_yuan ?? 0).toFixed(6) }}</span>
-        </div>
-        <div class="metric">
-          <span class="k">账号数</span>
-          <span class="v">{{ tokenSummary?.account_total ?? tokenSummary?.accounts?.length ?? 0 }}</span>
-        </div>
-      </div>
-
-      <p v-if="tokenSummary?.account_truncated" class="inline-note level-warn-text">
-        账号共 {{ tokenSummary?.account_total }} 个，下表只显示消耗最高的 {{ tokenSummary?.account_limit }} 个。
-      </p>
-
-      <div class="section-title">账号维度消耗（点击展开该账号的消耗位置分布）</div>
-      <el-table
-        :data="accountRows"
-        size="small"
-        stripe
-        row-key="rowKey"
-        :expand-row-keys="expandedAccounts"
-        :row-class-name="accountRowClass"
-        @row-click="toggleAccount"
-      >
-        <el-table-column type="expand">
-          <template #default="{ row }">
-            <div class="expand-inner">
-              <div v-if="!row.scenes?.length" class="empty-hint">该账号在此时间窗内没有可归类的消耗记录。</div>
-              <el-table v-else :data="row.scenes" size="small">
-                <el-table-column prop="label" label="消耗位置" />
-                <el-table-column label="tokens" width="120">
-                  <template #default="{ row: scene }">{{ formatNumber(scene.tokens) }}</template>
-                </el-table-column>
-                <el-table-column prop="calls" label="调用次数" width="100" />
-                <el-table-column label="费用" width="100">
-                  <template #default="{ row: scene }">¥{{ (scene.cost_yuan ?? 0).toFixed(6) }}</template>
-                </el-table-column>
-                <el-table-column label="占比" width="110">
-                  <template #default="{ row: scene }">{{ formatShare(scene.tokens, row.tokens) }}</template>
-                </el-table-column>
-              </el-table>
-            </div>
-          </template>
-        </el-table-column>
-        <el-table-column prop="username" label="账号" min-width="160" />
-        <el-table-column prop="tokens" label="消耗总量" width="140">
-          <template #default="{ row }">{{ formatNumber(row.tokens) }}</template>
-        </el-table-column>
-        <el-table-column prop="calls" label="调用次数" width="110" />
-        <el-table-column label="费用" width="110">
-          <template #default="{ row }">¥{{ (row.cost_yuan ?? 0).toFixed(6) }}</template>
-        </el-table-column>
-        <el-table-column label="占比" width="110">
-          <template #default="{ row }">{{ formatShare(row.tokens, tokenSummary?.total_tokens) }}</template>
-        </el-table-column>
-      </el-table>
-      <div v-if="!accountRows.length" class="empty-hint">此时间窗内暂无 token 记账数据。</div>
-
-      <div class="section-title">全平台消耗位置分布</div>
-      <el-table :data="sceneRows" size="small" stripe>
-        <el-table-column prop="label" label="消耗位置" />
-        <el-table-column prop="tokens" label="tokens" width="140">
-          <template #default="{ row }">{{ formatNumber(row.tokens) }}</template>
-        </el-table-column>
-        <el-table-column prop="calls" label="调用次数" width="110" />
-        <el-table-column label="费用" width="110">
-          <template #default="{ row }">¥{{ (row.cost_yuan ?? 0).toFixed(6) }}</template>
-        </el-table-column>
-        <el-table-column label="占比" width="110">
-          <template #default="{ row }">{{ formatShare(row.tokens, tokenSummary?.total_tokens) }}</template>
-        </el-table-column>
-      </el-table>
-      <div v-if="!sceneRows.length" class="empty-hint">此时间窗内暂无 token 记账数据。</div>
-
-      <div v-if="providerRows.length" class="sub-block">
-        <div class="sub-head"><span class="sub-title">供应商分布</span></div>
-        <el-table :data="providerRows" size="small">
-          <el-table-column prop="provider_label" label="供应商" />
-          <el-table-column prop="provider" label="原始值" width="170" />
-          <el-table-column label="tokens" width="130">
-            <template #default="{ row }">{{ formatNumber(row.tokens) }}</template>
-          </el-table-column>
-          <el-table-column prop="calls" label="调用次数" width="110" />
-          <el-table-column label="占比" width="110">
-            <template #default="{ row }">{{ formatRate(row.share) }}</template>
-          </el-table-column>
-        </el-table>
-      </div>
-
-      <div v-if="sessionRows.length" class="sub-block">
-        <div class="sub-head">
-          <span class="sub-title">消耗最高的会话 Top {{ tokenSummary?.session_limit ?? sessionRows.length }}</span>
-        </div>
-        <el-table :data="sessionRows" size="small">
-          <el-table-column label="会话 ID" width="140">
-            <template #default="{ row }">{{ row.session_id ?? '（未归属会话）' }}</template>
-          </el-table-column>
-          <el-table-column label="tokens" width="140">
-            <template #default="{ row }">{{ formatNumber(row.tokens) }}</template>
-          </el-table-column>
-          <el-table-column prop="calls" label="调用次数" width="110" />
-          <el-table-column label="费用" width="110">
-            <template #default="{ row }">¥{{ (row.cost_yuan ?? 0).toFixed(6) }}</template>
-          </el-table-column>
-        </el-table>
-      </div>
-
-      <div v-if="tokenTrend.length" class="sub-block">
-        <div class="sub-head"><span class="sub-title">消耗趋势（{{ granularityLabel(tokenSummary?.trend_granularity) }}）</span></div>
-        <div class="trend">
-          <div
-            v-for="point in tokenTrend"
-            :key="point.bucket"
-            class="trend-col"
-            :title="`${point.bucket} ${formatNumber(point.tokens)} tokens，¥${(point.cost_yuan || 0).toFixed(6)}`"
-          >
-            <div class="trend-bar bar-token" :style="{ height: trendHeight(point.tokens, tokenTrendMax) }" />
-            <span class="trend-label">{{ point.bucket }}</span>
-          </div>
-        </div>
-      </div>
-
-      <p class="unit-price">
-        估算单价：输入 ¥{{ (tokenSummary?.unit_prices?.input_per_million ?? 0).toFixed(2) }}/百万 token ·
-        输出 ¥{{ (tokenSummary?.unit_prices?.output_per_million ?? 0).toFixed(2) }}/百万 token
-        （可在「系统配置 → 系统参数」调整）
-      </p>
     </el-card>
 
     <p class="foot">快照时间：{{ formatUtcDateTime(health?.generated_at) }}</p>
@@ -549,11 +293,10 @@ import {
   type PipelineHealth,
   type PipelineQuestionSample,
 } from '@/api/pipeline'
-import { formatNumber, formatUtcDateTime } from '@/utils/format'
+import { formatUtcDateTime } from '@/utils/format'
 
 const health = ref<PipelineHealth | null>(null)
 const windowHours = ref(24)
-const expandedAccounts = ref<string[]>([])
 
 /* ------------------------------------------------------------------ */
 /* 数据行                                                              */
@@ -590,44 +333,11 @@ const timingRows = computed(() =>
 
 const zeroHitSamples = computed(() => health.value?.retrieval?.zero_hit_samples || [])
 
-const pathRows = computed(() => health.value?.image_cost?.path_details || [])
-const imageAccounts = computed(() => health.value?.image_cost?.accounts || [])
-const imageDailyTrend = computed(() => health.value?.image_cost?.daily_trend || [])
-const imageFailed = computed(() => (health.value?.image_cost?.failed_images ?? 0) > 0)
-
 const ingestTrend = computed(() => health.value?.ingest?.trend || [])
 const ingestTrendMax = computed(() =>
   Math.max(0, ...ingestTrend.value.map((point) => point.failed)),
 )
 const retrievalTrend = computed(() => health.value?.retrieval?.trend || [])
-const imageDailyMax = computed(() =>
-  Math.max(0, ...imageDailyTrend.value.map((point) => point.cost_yuan || 0)),
-)
-const tokenTrend = computed(() => health.value?.token_usage?.trend || [])
-const tokenTrendMax = computed(() =>
-  Math.max(0, ...tokenTrend.value.map((point) => point.tokens)),
-)
-
-const tokenSummary = computed(() => health.value?.token_usage)
-
-const accountRows = computed(() =>
-  (tokenSummary.value?.accounts || []).map((account) => ({
-    ...account,
-    rowKey: account.user_id == null ? 'system' : String(account.user_id),
-  })),
-)
-
-const sceneRows = computed(() => tokenSummary.value?.scenes || [])
-const providerRows = computed(() => tokenSummary.value?.providers || [])
-const sessionRows = computed(() => tokenSummary.value?.sessions || [])
-
-/** 时间窗文案：0 表示全部时间 */
-const tokenWindowLabel = computed(() => {
-  const hours = windowHours.value
-  if (!hours) return '全部时间'
-  if (hours % 24 === 0) return `近 ${hours / 24} 天`
-  return `近 ${hours} 小时`
-})
 
 function granularityLabel(value: string | undefined): string {
   return value === 'day' ? '按天' : '按小时'
@@ -659,20 +369,6 @@ const zeroHitLevel = computed(() => {
   return ''
 })
 
-const imageSuccessLevel = computed(() => {
-  const rate = health.value?.image_cost?.success_rate
-  if (rate == null) return ''
-  if (rate < 0.9) return 'level-danger-text'
-  if (rate < 0.98) return 'level-warn-text'
-  return ''
-})
-
-const estimatedAlert = computed(() => {
-  const share = tokenSummary.value?.estimated_share
-  if (share == null || share <= 0.5) return ''
-  return `本次统计中 ${tokenSummary.value?.estimated_calls} 次调用没有拿到服务商用量，按字符数估算得出（占 ${formatRate(share)}），费用仅供参考。`
-})
-
 /** 顶部异常汇总：只在真的有事时出现 */
 const alerts = computed(() => {
   const items: Array<{ level: 'danger' | 'warn'; text: string; action?: { label: string; run: () => void } }> = []
@@ -699,13 +395,6 @@ const alerts = computed(() => {
   const oldest = health.value?.ingest?.running_oldest_seconds ?? 0
   if (oldest >= 1800) {
     items.push({ level: 'warn', text: `有任务已运行 ${formatSeconds(oldest)}，疑似卡住` })
-  }
-
-  if (imageFailed.value) {
-    items.push({
-      level: 'warn',
-      text: `${health.value?.image_cost?.failed_images} 张截图识别失败`,
-    })
   }
 
   if (health.value?.retrieval?.sampled) {
@@ -764,24 +453,6 @@ function formatRate(value: number | null | undefined): string {
   return `${(value * 100).toFixed(1)}%`
 }
 
-/** 占比：分母为 0 时显示破折号，避免出现 NaN% */
-function formatShare(value: number | null | undefined, total: number | null | undefined): string {
-  if (!total) return '—'
-  return `${(((value || 0) / total) * 100).toFixed(1)}%`
-}
-
-/** 让整行可点：点击表格行即展开该账号的消耗分布 */
-function accountRowClass({ row }: { row: { rowKey: string } }): string {
-  return expandedAccounts.value.includes(row.rowKey) ? 'is-expanded-account' : 'is-clickable'
-}
-
-function toggleAccount(row: { rowKey: string }) {
-  const key = row.rowKey
-  expandedAccounts.value = expandedAccounts.value.includes(key)
-    ? expandedAccounts.value.filter((item) => item !== key)
-    : [...expandedAccounts.value, key]
-}
-
 /* ------------------------------------------------------------------ */
 /* 下钻                                                                */
 /* ------------------------------------------------------------------ */
@@ -789,7 +460,6 @@ function toggleAccount(row: { rowKey: string }) {
 interface DrillColumn {
   prop: string
   label: string
-  width?: number
 }
 
 const drill = reactive({
@@ -806,18 +476,18 @@ const drill = reactive({
 const drillColumns = computed<DrillColumn[]>(() =>
   drill.kind === 'failed'
     ? [
-        { prop: 'task_id', label: '任务', width: 150 },
-        { prop: 'log_filename', label: '日志文件', width: 180 },
-        { prop: 'stage_label', label: '阶段', width: 100 },
-        { prop: 'attempts', label: '尝试', width: 80 },
+        { prop: 'task_id', label: '任务' },
+        { prop: 'log_filename', label: '日志文件' },
+        { prop: 'stage_label', label: '阶段' },
+        { prop: 'attempts', label: '尝试' },
         { prop: 'error', label: '错误' },
       ]
     : [
         { prop: 'question', label: '提问' },
-        { prop: 'conclusion_label', label: '结论', width: 120 },
-        { prop: 'candidate_count', label: '候选数', width: 90 },
-        { prop: 'latency_ms', label: '耗时(ms)', width: 100 },
-        { prop: 'created_at', label: '时间', width: 200 },
+        { prop: 'conclusion_label', label: '结论' },
+        { prop: 'candidate_count', label: '候选数' },
+        { prop: 'latency_ms', label: '耗时(ms)' },
+        { prop: 'created_at', label: '时间' },
       ],
 )
 
@@ -902,7 +572,6 @@ async function load() {
   try {
     const { data } = await pipelineApi.health(windowHours.value)
     health.value = data
-    expandedAccounts.value = []
     if (drill.open) {
       await loadDrillPage(drill.page)
     }
@@ -968,13 +637,13 @@ onMounted(load)
 }
 
 /* ============================== 布局 ============================== */
+/* 两栏等宽：预处理链 / 检索质量各占 50% */
 .cards {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
   align-items: start;
 }
-.token-card,
 .drill-card {
   margin-top: 16px;
 }
@@ -985,50 +654,57 @@ onMounted(load)
   gap: 12px;
   flex-wrap: wrap;
 }
-.card-sub {
-  font-size: 12px;
-  font-weight: 400;
-  color: var(--chat-source-muted);
+.card-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--chat-layout-text);
 }
 
-/* 指标块：k 为标签，v 为数值 */
+/* 指标块：列宽严格均分，内容居中；两栏各自独立计算，宽度完全一致 */
 .metrics {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 18px;
-  margin-bottom: 12px;
+  display: grid;
+  gap: 10px;
+  margin-bottom: 14px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+/* 7 项按 4 列排（4 + 3），仍保持列宽均等，避免 7 等分后文字被截断 */
+.metrics-7 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 .metric {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 10px 6px;
+  border-radius: 8px;
+  background: var(--chat-source-bg);
+  text-align: center;
+  min-width: 0;
 }
 .metric .k {
   font-size: 12px;
+  line-height: 1.3;
   color: var(--el-text-color-secondary);
+  word-break: break-word;
 }
 .metric .v {
   font-size: 16px;
   font-weight: 600;
-}
-.metric.highlight .v {
-  color: var(--el-color-danger);
+  white-space: nowrap;
 }
 
-.section-title {
-  margin: 16px 0 8px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--chat-layout-text);
-}
 .sub-block {
   margin-top: 14px;
   padding-top: 12px;
   border-top: 1px solid var(--chat-popup-border);
+  text-align: center;
 }
 .sub-head {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 10px;
   margin-bottom: 8px;
   flex-wrap: wrap;
@@ -1041,7 +717,6 @@ onMounted(load)
 .sub-meta {
   font-size: 12px;
   color: var(--chat-source-muted);
-  margin-left: auto;
 }
 .inline-note {
   margin: 0 0 10px;
@@ -1142,6 +817,7 @@ onMounted(load)
 .failed-main {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
   flex-wrap: wrap;
 }
@@ -1160,10 +836,13 @@ onMounted(load)
   margin-top: 4px;
   color: var(--el-text-color-regular);
   line-height: 1.6;
+  text-align: center;
   word-break: break-all;
 }
 .failed-actions {
   margin-top: 2px;
+  display: flex;
+  justify-content: center;
 }
 
 /* 表格行级高亮：失败/未有效整行标色 */
@@ -1173,34 +852,8 @@ onMounted(load)
 :deep(.row-warn) {
   background: var(--adm-warn-bg);
 }
-:deep(.is-clickable) {
-  cursor: pointer;
-}
-:deep(.is-expanded-account) {
-  cursor: pointer;
-  background: var(--chat-source-bg);
-}
 
-/* ============================== 拆分指标 ============================== */
-.split-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 16px;
-  padding: 8px 10px;
-  margin-bottom: 10px;
-  border-radius: 8px;
-  background: var(--chat-source-bg);
-  font-size: 12px;
-}
-.split-item {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 6px;
-}
-.split-item .k {
-  color: var(--el-text-color-secondary);
-}
-
+/* ============================== 耗时构成 ============================== */
 .timing-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
@@ -1209,6 +862,7 @@ onMounted(load)
 .timing-cell {
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: 2px;
   padding: 6px 8px;
   border-radius: 6px;
@@ -1233,13 +887,6 @@ onMounted(load)
 .sample-q {
   color: var(--el-text-color-regular);
   word-break: break-all;
-}
-
-.unit-price {
-  margin: 12px 0 0;
-  font-size: 11px;
-  line-height: 1.6;
-  color: var(--chat-source-muted);
 }
 
 /* ============================== 趋势条 ============================== */
@@ -1272,12 +919,6 @@ onMounted(load)
 .trend-bar.bar-danger {
   background: var(--adm-danger-text);
 }
-.trend-bar.bar-cost {
-  background: var(--el-color-primary-light-3, #79bbff);
-}
-.trend-bar.bar-token {
-  background: var(--el-color-primary-light-5, #a0cfff);
-}
 .trend-label {
   margin-top: 4px;
   font-size: 10px;
@@ -1287,9 +928,6 @@ onMounted(load)
 }
 
 /* ============================== 其它 ============================== */
-.expand-inner {
-  padding: 4px 16px 8px 32px;
-}
 .empty-hint {
   padding: 16px 0;
   text-align: center;
@@ -1309,5 +947,18 @@ onMounted(load)
   margin-top: 16px;
   font-size: 12px;
   color: var(--el-text-color-secondary);
+}
+
+/* 窄屏回落成单列，避免两栏被压得读不清 */
+@media (max-width: 1280px) {
+  .cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 768px) {
+  .metrics,
+  .metrics-7 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 </style>
