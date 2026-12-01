@@ -1,142 +1,117 @@
 <template>
   <div class="admin-page admin-conversations">
     <div class="page-head">
-      <h2 class="page-title">日志</h2>
-      <div class="head-actions">
-        <el-select v-model="statusFilter" size="small" style="width:120px" @change="fetchList(1)">
-          <el-option label="全部状态" value="" />
-          <el-option label="进行中" value="active" />
-          <el-option label="已弃用" value="deleted" />
-        </el-select>
-        <el-input
-          v-model="keyword"
-          size="small"
-          placeholder="搜索标题或用户名"
-          clearable
-          style="width:220px"
-          @keyup.enter="fetchList(1)"
-          @clear="fetchList(1)"
-        />
-        <el-button size="small" type="primary" :loading="loading" @click="fetchList(1)">查询</el-button>
-        <el-button size="small" :loading="loading" @click="fetchList(page)">刷新</el-button>
-      </div>
+      <h2 class="page-title">对话内容</h2>
     </div>
 
-    <el-card>
+    <div class="conv-toolbar">
+      <el-select
+        v-model="statusFilter"
+        placeholder="请选择对话状态"
+        clearable
+        style="width: 200px"
+        @change="fetchList(1)"
+      >
+        <el-option label="进行中" value="active" />
+        <el-option label="已弃用" value="deleted" />
+      </el-select>
+      <el-input
+        v-model="keyword"
+        placeholder="搜索对话标题或用户名..."
+        clearable
+        style="width: 240px"
+        @keyup.enter="fetchList(1)"
+        @clear="fetchList(1)"
+      >
+        <template #prefix><el-icon><Search /></el-icon></template>
+      </el-input>
+      <div class="toolbar-total">共 {{ total }} 个对话</div>
+    </div>
+
+    <div class="conv-table-wrap">
       <el-table :data="items" stripe v-loading="loading">
-        <el-table-column prop="username" label="用户名" width="140" show-overflow-tooltip />
-        <el-table-column prop="title" label="对话标题" min-width="220" show-overflow-tooltip />
-        <el-table-column prop="model" label="LLM模型" width="170" show-overflow-tooltip />
-        <el-table-column label="对话状态" width="110">
+        <el-table-column prop="username" label="用户名" width="132" show-overflow-tooltip />
+        <el-table-column prop="title" label="对话标题" width="132" show-overflow-tooltip />
+        <el-table-column prop="model" label="LLM模型" width="132" show-overflow-tooltip />
+        <el-table-column label="对话状态" width="132">
           <template #default="{ row }">
             <el-tag size="small" :type="row.is_deleted ? 'info' : 'success'">
               {{ row.status_label }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="最后对话时间(UTC)" width="200">
+        <el-table-column label="最近对话时间" width="132">
           <template #default="{ row }">
-            <span class="time-cell">{{ formatUtcDateTime(row.last_active_at) }}</span>
+            <span class="time-cell">{{ formatUtcShort(row.last_active_at) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="附件" width="80">
+        <el-table-column label="附件" width="132">
           <template #default="{ row }">{{ row.has_attachment ? '是' : '否' }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="150" fixed="right">
+        <el-table-column label="操作" width="132" fixed="right">
           <template #default="{ row }">
-            <el-button size="small" @click="openDetail(row)">查看</el-button>
-            <el-button
-              size="small"
-              type="danger"
-              :disabled="!hardDeleteAllowed"
-              @click="removeConversation(row)"
-            >
-              删除
-            </el-button>
+            <div class="row-actions">
+              <el-button size="small" @click="openDetail(row)">查看</el-button>
+              <el-button
+                size="small"
+                type="danger"
+                :disabled="!hardDeleteAllowed"
+                @click="removeConversation(row)"
+              >
+                删除
+              </el-button>
+            </div>
           </template>
         </el-table-column>
       </el-table>
-      <div v-if="!loading && items.length === 0" class="empty-hint">暂无对话记录</div>
-      <div class="pager">
-        <el-pagination
-          background
-          layout="total, prev, pager, next"
-          :total="total"
-          :page-size="pageSize"
-          :current-page="page"
-          @current-change="onPageChange"
-        />
-      </div>
-      <p v-if="!hardDeleteAllowed" class="page-hint">
-        当前系统参数「允许删除对话」未开启，仅支持将对话标记为已弃用；如需物理删除请在「系统配置 → 系统参数」中开启。
-      </p>
-    </el-card>
+    </div>
+
+    <div v-if="!loading && items.length === 0" class="empty-hint">暂无对话记录</div>
+
+    <el-pagination
+      v-if="total > pageSize"
+      style="margin-top: 16px; justify-content: center"
+      background
+      layout="prev, pager, next"
+      :total="total"
+      :page-size="pageSize"
+      v-model:current-page="page"
+      @change="fetchList(page)"
+    />
+
+    <p v-if="!hardDeleteAllowed" class="page-hint">
+      当前系统参数「允许删除对话」未开启，仅支持将对话标记为已弃用；如需物理删除请在「系统配置 → 系统参数」中开启。
+    </p>
 
     <el-drawer
       v-model="detailVisible"
-      size="72%"
-      :title="detailTitle"
-      class="conversation-drawer"
+      size="100%"
+      class="conv-drawer"
+      :with-header="false"
       @closed="closeDetail"
     >
-      <div v-loading="detailLoading" class="conversation-body">
-        <div v-if="detail" class="conversation-meta">
-          <span>用户：{{ detail.session.username }}</span>
-          <span>模型：{{ detail.session.model || '—' }}</span>
-          <span>状态：{{ detail.session.status_label }}</span>
-          <span>最后对话：{{ formatUtcDateTime(detail.session.last_active_at) }}</span>
-        </div>
-
-        <div
-          v-for="msg in detail?.messages || []"
-          :key="msg.id"
-          class="bubble-row"
-          :class="bubbleSide(msg)"
-        >
-          <div class="bubble-avatar">{{ msg.role === 'user' ? 'U' : 'AI' }}</div>
-          <div class="bubble-main">
-            <div class="bubble-meta">
-              <span>{{ msg.role === 'user' ? '用户' : '模型' }}</span>
-              <span class="bubble-time">{{ formatUtcDateTime(msg.created_at) }}</span>
-              <el-button link size="small" @click="copyMessage(msg)">复制</el-button>
-            </div>
-
-            <div class="bubble-card">
-              <div
-                v-if="msg.role === 'assistant'"
-                class="bubble-content markdown-body"
-                v-html="renderMarkdown(msg.content || '')"
-              />
-              <div v-else class="bubble-content plain">{{ stripAttachment(msg.content) }}</div>
-
-              <div v-if="msg.status === 'failed'" class="bubble-failed">
-                {{ msg.error_message || '该回答生成失败' }}
-              </div>
-
-              <div v-if="msg.image_ids && msg.image_ids.length" class="bubble-images">
-                <button
-                  v-for="imgId in msg.image_ids"
-                  :key="imgId"
-                  type="button"
-                  class="thumb-btn"
-                  @click="openImage(imgId)"
-                >
-                  <img :src="imageUrl(imgId)" :alt="'截图 ' + imgId" />
-                </button>
-              </div>
-
-              <div v-if="msg.attachment" class="bubble-attachments">
-                <button type="button" class="attach-chip" @click="downloadAttachment(msg)">
-                  <span class="attach-name">{{ msg.attachment.filename }}</span>
-                  <span class="attach-size">{{ formatBytes(msg.attachment.size) }}</span>
-                  <span class="attach-action">下载</span>
-                </button>
-              </div>
-            </div>
+      <div class="conv-drawer-inner">
+        <div class="conv-drawer-head">
+          <div class="conv-head-main">
+            <div class="conv-head-title">{{ detailTitle || '对话详情' }}</div>
           </div>
+          <button type="button" class="conv-close" title="关闭" @click="detailVisible = false">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
         </div>
 
-        <div v-if="detail && !detail.messages.length" class="empty-hint">该对话没有消息</div>
+        <div class="conv-drawer-body">
+          <ConversationPreview
+            :messages="detail?.messages || []"
+            :image-urls="imageBlobs"
+            :loading="detailLoading"
+            @open-image="openImage"
+            @download-attachment="downloadAttachment"
+          />
+        </div>
       </div>
     </el-drawer>
 
@@ -155,16 +130,16 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { Search } from '@element-plus/icons-vue'
+import ConversationPreview from '@/components/admin/ConversationPreview.vue'
 import {
   adminConversationApi,
   type AdminConversationDetail,
   type AdminConversationItem,
   type AdminConversationMessage,
 } from '@/api/adminConversations'
-import { formatBytes, formatUtcDateTime } from '@/utils/format'
-import { renderMarkdown } from '@/utils/markdown'
 
 const items = ref<AdminConversationItem[]>([])
 const total = ref(0)
@@ -172,25 +147,25 @@ const page = ref(1)
 const pageSize = ref(20)
 const loading = ref(false)
 const keyword = ref('')
-const statusFilter = ref<'' | 'active' | 'deleted'>('')
+const statusFilter = ref<'active' | 'deleted' | ''>('')
 const hardDeleteAllowed = ref(false)
 
 const detailVisible = ref(false)
 const detailLoading = ref(false)
 const detail = ref<AdminConversationDetail | null>(null)
-const detailTitle = ref('对话详情')
+const detailTitle = ref('')
 
 const imageBlobs = ref<Record<number, string>>({})
 const previewImage = ref<{ url: string; filename: string } | null>(null)
 
-const ATTACHMENT_RE = /\n?\[上传文件:.*?\]/g
-
-function stripAttachment(content: string): string {
-  return (content || '').replace(ATTACHMENT_RE, '').trim()
-}
-
-function bubbleSide(msg: AdminConversationMessage) {
-  return msg.role === 'user' ? 'is-user' : 'is-assistant'
+/** 表格里的 UTC 时间，只到分钟，不带时区后缀。 */
+function formatUtcShort(ts: string | null | undefined): string {
+  if (!ts) return '—'
+  const normalized = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(ts) ? ts : `${ts}Z`
+  const d = new Date(normalized)
+  if (Number.isNaN(d.getTime())) return ts
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`
 }
 
 async function fetchList(targetPage = page.value) {
@@ -205,7 +180,6 @@ async function fetchList(targetPage = page.value) {
     items.value = data?.items || []
     total.value = data?.total || 0
     page.value = data?.page || targetPage
-    hardDeleteAllowed.value = items.value.some((it) => it.id === -1) ? hardDeleteAllowed.value : hardDeleteAllowed.value
   } catch (e: any) {
     items.value = []
     total.value = 0
@@ -215,15 +189,18 @@ async function fetchList(targetPage = page.value) {
   }
 }
 
-function onPageChange(next: number) {
-  fetchList(next)
-}
+/* 输入停止 1s 自动查询；回车立即查询 */
+let searchTimer: number | undefined
+watch(keyword, () => {
+  if (searchTimer) window.clearTimeout(searchTimer)
+  searchTimer = window.setTimeout(() => fetchList(1), 1000)
+})
 
 async function openDetail(row: AdminConversationItem) {
   detailVisible.value = true
   detailLoading.value = true
   detail.value = null
-  detailTitle.value = row.title || '对话详情'
+  detailTitle.value = row.title || ''
   revokeImages()
   try {
     const { data } = await adminConversationApi.detail(row.id)
@@ -249,10 +226,6 @@ async function loadImages(data: AdminConversationDetail) {
   }
 }
 
-function imageUrl(imageId: number): string {
-  return imageBlobs.value[imageId] || ''
-}
-
 function revokeImages() {
   Object.values(imageBlobs.value).forEach((url) => URL.revokeObjectURL(url))
   imageBlobs.value = {}
@@ -273,7 +246,8 @@ function openImage(imageId: number) {
 
 async function downloadAttachment(msg: AdminConversationMessage) {
   if (!msg.attachment || !detail.value) return
-  const path = '/api/v1/admin/conversations/' + detail.value.session.id +
+  const path =
+    '/api/v1/admin/conversations/' + detail.value.session.id +
     '/attachments/' + msg.attachment.log_id + '/file'
   try {
     const blob = await adminConversationApi.fetchFileBlob(path)
@@ -294,16 +268,6 @@ function triggerDownload(blob: Blob, filename: string) {
   setTimeout(() => URL.revokeObjectURL(url), 2000)
 }
 
-async function copyMessage(msg: AdminConversationMessage) {
-  const text = msg.role === 'assistant' ? msg.content : stripAttachment(msg.content)
-  try {
-    await navigator.clipboard.writeText(text || '')
-    ElMessage.success('已复制')
-  } catch {
-    ElMessage.error('复制失败，请手动选择文本')
-  }
-}
-
 async function removeConversation(row: AdminConversationItem) {
   if (!hardDeleteAllowed.value) {
     ElMessage.warning('系统参数未开启「允许删除对话」')
@@ -320,9 +284,7 @@ async function removeConversation(row: AdminConversationItem) {
   }
   try {
     await adminConversationApi.remove(row.id)
-    if (detail.value?.session.id === row.id) {
-      detailVisible.value = false
-    }
+    if (detail.value?.session.id === row.id) detailVisible.value = false
     ElMessage.success('已删除')
     await fetchList(page.value)
   } catch (e: any) {
@@ -341,97 +303,137 @@ onMounted(() => {
 
 onUnmounted(() => {
   window.removeEventListener('keydown', onKeydown)
+  if (searchTimer) window.clearTimeout(searchTimer)
   revokeImages()
 })
 </script>
 
 <style scoped>
-.time-cell { font-variant-numeric: tabular-nums; }
-.empty-hint { padding: 24px; text-align: center; color: var(--chat-source-muted); font-size: 13px; }
-.pager { display: flex; justify-content: flex-end; margin-top: 12px; }
-
-.conversation-body { min-height: 240px; }
-.conversation-meta {
+.conv-toolbar {
   display: flex;
-  flex-wrap: wrap;
-  gap: 16px;
-  padding: 10px 12px;
+  align-items: center;
+  gap: 12px;
   margin-bottom: 16px;
-  border-radius: 8px;
-  background: var(--chat-msg-pre-bg, #f5f7fa);
+}
+
+.toolbar-total {
+  margin-left: auto;
+  font-size: 13px;
+  color: var(--chat-source-muted);
+}
+
+.conv-table-wrap {
+  background: var(--chat-popup-bg);
+  border: 1px solid var(--chat-popup-border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.row-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.time-cell {
+  font-variant-numeric: tabular-nums;
+}
+
+.empty-hint {
+  padding: 24px;
+  text-align: center;
+  color: var(--chat-source-muted);
+  font-size: 13px;
+}
+
+/* 抽屉：去掉默认边框与内边距，按对话界面铺满 */
+.conv-drawer-inner {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--chat-main-bg);
+}
+
+.conv-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 24px;
+  border-bottom: 1px solid var(--chat-sidebar-border);
+  flex-shrink: 0;
+}
+
+.conv-head-main {
+  min-width: 0;
+}
+
+.conv-head-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--chat-layout-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conv-head-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
   font-size: 12px;
   color: var(--chat-source-muted);
 }
 
-.bubble-row { display: flex; gap: 10px; margin-bottom: 20px; }
-.bubble-row.is-user { flex-direction: row-reverse; }
-.bubble-avatar {
-  flex: 0 0 30px;
+.meta-dot {
+  opacity: 0.6;
+}
+
+.conv-close {
+  flex-shrink: 0;
   width: 30px;
   height: 30px;
-  border-radius: 50%;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--chat-copy-text);
+  cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 12px;
-  font-weight: 600;
-  background: var(--chat-msg-pre-bg, #eef2f7);
-  color: var(--chat-layout-text);
+  transition: background 0.15s;
 }
-.bubble-row.is-user .bubble-avatar { background: #2f6feb; color: #fff; }
-.bubble-main { flex: 1; min-width: 0; max-width: 82%; }
-.bubble-row.is-user .bubble-main { display: flex; flex-direction: column; align-items: flex-end; }
-.bubble-meta {
+
+.conv-close:hover {
+  background: var(--chat-copy-hover-bg);
+  color: var(--chat-copy-hover-text);
+}
+
+/* 与对话界面一致：消息区居中、左右留白、宽度受 --chat-content-width 约束 */
+.conv-drawer-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 42px 24px 24px;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 10px;
-  margin-bottom: 6px;
-  font-size: 12px;
-  color: var(--chat-source-muted);
 }
-.bubble-time { font-variant-numeric: tabular-nums; }
-.bubble-card {
-  border-radius: 10px;
-  padding: 10px 12px;
-  background: var(--chat-msg-bg, #fff);
-  border: 1px solid var(--chat-border-color, #e5e7eb);
-  overflow: hidden;
-}
-.bubble-row.is-user .bubble-card { background: #eef4ff; border-color: #cddcff; }
-.bubble-content { font-size: 13px; line-height: 1.75; color: var(--chat-msg-text, #1f2329); word-break: break-word; }
-.bubble-content.plain { white-space: pre-wrap; }
-.bubble-failed { margin-top: 8px; font-size: 12px; color: #b42318; }
 
-.bubble-images { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-.thumb-btn {
-  padding: 0;
-  border: 1px solid var(--chat-border-color, #e5e7eb);
-  border-radius: 8px;
-  overflow: hidden;
-  cursor: zoom-in;
-  background: none;
+.conv-drawer-body > * {
+  width: 100%;
+  max-width: var(--chat-content-width);
 }
-.thumb-btn img { display: block; width: 148px; height: 100px; object-fit: cover; }
-
-.bubble-attachments { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 8px; }
-.attach-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--chat-border-color, #e5e7eb);
-  background: var(--chat-msg-pre-bg, #f5f7fa);
-  font-size: 12px;
-  cursor: pointer;
-  color: inherit;
-}
-.attach-chip:hover { border-color: #2f6feb; color: #2f6feb; }
-.attach-size { color: var(--chat-source-muted); }
-.attach-action { color: #2f6feb; }
 </style>
 
 <style>
+/* 抽屉本身铺满、无骨架线，让内部按对话界面渲染 */
+.conv-drawer .el-drawer__body {
+  padding: 0;
+  overflow: hidden;
+}
+
 .img-lightbox {
   position: fixed;
   inset: 0;
@@ -441,6 +443,7 @@ onUnmounted(() => {
   justify-content: center;
   background: rgba(0, 0, 0, 0.72);
 }
+
 .img-lightbox-inner {
   max-width: 92vw;
   max-height: 92vh;
@@ -449,6 +452,7 @@ onUnmounted(() => {
   gap: 12px;
   align-items: center;
 }
+
 .img-lightbox-inner img {
   max-width: 92vw;
   max-height: 82vh;
@@ -456,7 +460,12 @@ onUnmounted(() => {
   border-radius: 6px;
   background: #fff;
 }
-.img-lightbox-actions { display: flex; gap: 12px; }
+
+.img-lightbox-actions {
+  display: flex;
+  gap: 12px;
+}
+
 .lb-btn {
   padding: 6px 16px;
   border-radius: 6px;
@@ -467,5 +476,8 @@ onUnmounted(() => {
   cursor: pointer;
   text-decoration: none;
 }
-.lb-btn:hover { background: rgba(255, 255, 255, 0.24); }
+
+.lb-btn:hover {
+  background: rgba(255, 255, 255, 0.24);
+}
 </style>
