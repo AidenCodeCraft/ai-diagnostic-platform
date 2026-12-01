@@ -157,6 +157,17 @@
               开启后管理后台可物理删除对话，不可恢复
             </span>
           </div>
+          <el-divider style="margin:12px 0" />
+          <div class="config-item">
+            <label class="config-label">Token 输入单价</label>
+            <el-input-number v-model="sysConfig.token_price_input_per_million" :min="0" :max="1000" :step="0.1" :precision="2" style="width:160px" />
+            <span class="config-hint">元 / 百万 token，仅用于运行监控的费用估算，不影响实际计费</span>
+          </div>
+          <div class="config-item">
+            <label class="config-label">Token 输出单价</label>
+            <el-input-number v-model="sysConfig.token_price_output_per_million" :min="0" :max="1000" :step="0.1" :precision="2" style="width:160px" />
+            <span class="config-hint">元 / 百万 token，通常高于输入单价，请按服务商实际报价填写</span>
+          </div>
           <el-button type="primary" style="margin-top:12px" @click="saveSysConfig">保存配置</el-button>
         </div>
       </el-tab-pane>
@@ -287,6 +298,8 @@ const sysConfig = ref({
   max_parallel_chats: 3,
   max_online_users: 200,
   allow_session_hard_delete: false,
+  token_price_input_per_million: 2,
+  token_price_output_per_million: 8,
 })
 
 function providerLabel(provider: string): string {
@@ -437,6 +450,8 @@ async function loadSysConfig() {
         max_parallel_chats: data.max_parallel_chats ?? 3,
         max_online_users: data.max_online_users ?? 200,
         allow_session_hard_delete: data.allow_session_hard_delete ?? false,
+        token_price_input_per_million: data.token_price_input_per_million ?? 2,
+        token_price_output_per_million: data.token_price_output_per_million ?? 8,
       }
     }
   } catch (err) {

@@ -1,16 +1,20 @@
 from typing import Any, Dict, List, Optional
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_auth
+from app.core.logging_config import get_logger
 from app.database import session as session_module
 from app.models import Log
 from app.schemas import LogResponse, LogUpdate
 from app.services import LogService
 from app.services.diagnostics.chunked_upload import ChunkedUploadService
 from app.services.diagnostics.log_service import LogUploadError
+
+logger = get_logger(__name__)
 
 
 def get_db_session():
@@ -154,6 +158,38 @@ def pipeline_health(
     return PipelineMetrics(db).snapshot(window_hours=window_hours)
 
 
+@router.get("/pipeline/failed-tasks")
+def pipeline_failed_tasks(
+    window_hours: int = Query(24, ge=0, le=8760),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    db: Session = Depends(get_db_session),
+) -> Dict[str, Any]:
+    """预处理链失败任务分页（运行监控「查看全部」下钻）。
+
+    快照里只带最近 20 条，这里给出完整列表，避免运维以为失败就这 20 个。
+    """
+    from app.services.diagnostics.pipeline_metrics import PipelineMetrics
+
+    return PipelineMetrics(db).failed_tasks(window_hours, page=page, page_size=page_size)
+
+
+@router.get("/pipeline/questions")
+def pipeline_questions(
+    window_hours: int = Query(24, ge=0, le=8760),
+    filter_kind: str = Query("all", description="all / zero_hit / 结论分支名"),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    db: Session = Depends(get_db_session),
+) -> Dict[str, Any]:
+    """提问样本下钻（结论分支 / 零命中）。"""
+    from app.services.diagnostics.pipeline_metrics import PipelineMetrics
+
+    return PipelineMetrics(db).question_samples(
+        window_hours, filter_kind=filter_kind, page=page, page_size=page_size,
+    )
+
+
 @router.get("/by-request/{request_id}", response_model=LogResponse)
 def get_log_by_request(request_id: str, db: Session = Depends(get_db_session)) -> Log:
     """按客户端上传幂等键查日志：刷新恢复时用它在“上传成功但页面已丢失”后找回 log_id。"""
@@ -161,6 +197,46 @@ def get_log_by_request(request_id: str, db: Session = Depends(get_db_session)) -
     if not log:
         raise HTTPException(status_code=404, detail="log not found for request_id")
     return log
+
+
+@router.post("/{log_id}/retry-ingest")
+def retry_ingest(log_id: int, db: Session = Depends(get_db_session)) -> Dict[str, Any]:
+    """重跑预处理链（失败任务下钻的直接动作）。
+
+    把该日志所有未成功的 stage 任务重置为可认领状态（清 attempts 之外的
+    状态位请求），再重新入队 `ingest_prepare`。幂等：已 succeeded 的 stage
+    会被 claim 规则跳过，不会重复写入。
+    """
+    from app.models import Log
+    from app.worker.task_state import STATUS_FAILED, STATUS_PENDING, STATUS_RUNNING, TaskStateStore
+    from app.worker.tasks import enqueue_pipeline
+
+    log = db.query(Log).filter(Log.id == log_id).first()
+    if log is None:
+        raise HTTPException(status_code=404, detail="log not found")
+
+    store = TaskStateStore(db)
+    reset = 0
+    for task in store.list_tasks(log_id):
+        # 只重置失败/卡住的任务；已成功的保持不动，避免重复解析
+        if task.status in (STATUS_FAILED, STATUS_RUNNING):
+            task.status = STATUS_PENDING
+            task.error_message = None
+            task.steps = "{}"  # 重跑即人工介入，允许重新给满次数
+            task.updated_at = datetime.now(timezone.utc)
+            reset += 1
+    db.commit()
+
+    try:
+        info = enqueue_pipeline(log_id)
+    except Exception as exc:  # noqa: BLE001 - broker 不可用时明确报错，不要假装成功
+        logger.warning("retry-ingest enqueue failed for log %s: %s", log_id, exc)
+        raise HTTPException(
+            status_code=503,
+            detail=f"入队失败：{exc}",
+        ) from exc
+
+    return {"ok": True, "log_id": log_id, "reset_tasks": reset, **info}
 
 
 @router.get("/{log_id}/ingest-status")
