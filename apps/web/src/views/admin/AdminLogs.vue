@@ -29,9 +29,10 @@
     </div>
 
     <div class="conv-table-wrap">
-      <el-table :data="items" stripe v-loading="loading">
+      <el-table :data="items" stripe v-loading="loading" style="width: 100%">
+        <el-table-column prop="id" label="ID" width="88" />
         <el-table-column prop="username" label="用户名" width="132" show-overflow-tooltip />
-        <el-table-column prop="title" label="对话标题" width="132" show-overflow-tooltip />
+        <el-table-column prop="title" label="对话标题" min-width="240" show-overflow-tooltip />
         <el-table-column prop="model" label="LLM模型" width="132" show-overflow-tooltip />
         <el-table-column label="对话状态" width="132">
           <template #default="{ row }">
@@ -50,17 +51,22 @@
         </el-table-column>
         <el-table-column label="操作" width="132" fixed="right">
           <template #default="{ row }">
-            <div class="row-actions">
-              <el-button size="small" @click="openDetail(row)">查看</el-button>
-              <el-button
-                size="small"
-                type="danger"
-                :disabled="!hardDeleteAllowed"
-                @click="removeConversation(row)"
-              >
-                删除
-              </el-button>
-            </div>
+            <el-dropdown trigger="click" @command="(cmd: string) => handleRowAction(cmd, row)">
+              <button class="row-more-btn">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>
+              </button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item command="view">🔍 查看</el-dropdown-item>
+                  <el-dropdown-item
+                    v-if="hardDeleteAllowed"
+                    command="delete"
+                    divided
+                    style="color:var(--chat-popup-danger-hover-text)"
+                  >🗑️ 删除</el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
           </template>
         </el-table-column>
       </el-table>
@@ -81,9 +87,12 @@
 
     <el-drawer
       v-model="detailVisible"
-      size="100%"
+      :size="drawerSize"
       class="conv-drawer"
       :with-header="false"
+      resizable
+      :close-on-click-modal="true"
+      @resize-end="onResizeEnd"
       @closed="closeDetail"
     >
       <div class="conv-drawer-inner">
@@ -126,10 +135,11 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
 import ConversationPreview from '@/components/admin/ConversationPreview.vue'
+import { adminApi } from '@/api/admin'
 import {
   adminConversationApi,
   type AdminConversationDetail,
@@ -151,6 +161,36 @@ const detailLoading = ref(false)
 const detail = ref<AdminConversationDetail | null>(null)
 const detailTitle = ref('')
 
+/* 抽屉初始占屏幕一半，横向可拖动拉伸；宽度记在 localStorage 里 */
+const DRAWER_WIDTH_KEY = 'dsh:conversationDrawerWidth'
+const DRAWER_MIN = 420
+const drawerWidth = ref(loadDrawerWidth())
+const drawerSize = computed(() => drawerWidth.value + 'px')
+
+function loadDrawerWidth(): number {
+  const fallback = Math.max(DRAWER_MIN, Math.round(window.innerWidth / 2))
+  try {
+    const saved = Number(window.localStorage.getItem(DRAWER_WIDTH_KEY))
+    if (Number.isFinite(saved) && saved >= DRAWER_MIN) {
+      return Math.min(saved, Math.round(window.innerWidth - 120))
+    }
+  } catch {
+    /* 忽略隐私模式等 localStorage 异常 */
+  }
+  return fallback
+}
+
+/** el-drawer 的 resizable 拖拽结束时回传实际宽度，落盘并同步绑定值 */
+function onResizeEnd(_evt: MouseEvent, size: number) {
+  if (!Number.isFinite(size) || size < DRAWER_MIN) return
+  drawerWidth.value = Math.round(size)
+  try {
+    window.localStorage.setItem(DRAWER_WIDTH_KEY, String(drawerWidth.value))
+  } catch {
+    /* 忽略 */
+  }
+}
+
 const imageBlobs = ref<Record<number, string>>({})
 const previewImage = ref<{ url: string; filename: string } | null>(null)
 
@@ -162,6 +202,15 @@ function formatUtcShort(ts: string | null | undefined): string {
   if (Number.isNaN(d.getTime())) return ts
   const pad = (n: number) => String(n).padStart(2, '0')
   return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`
+}
+
+async function loadHardDeleteFlag() {
+  try {
+    const { data } = await adminApi.getSystemConfig()
+    hardDeleteAllowed.value = !!(data as any)?.allow_session_hard_delete
+  } catch {
+    /* 读取失败时保持默认（不允许物理删除） */
+  }
 }
 
 async function fetchList(targetPage = page.value) {
@@ -264,6 +313,14 @@ function triggerDownload(blob: Blob, filename: string) {
   setTimeout(() => URL.revokeObjectURL(url), 2000)
 }
 
+function handleRowAction(cmd: string, row: AdminConversationItem) {
+  if (cmd === 'view') {
+    openDetail(row)
+  } else if (cmd === 'delete') {
+    removeConversation(row)
+  }
+}
+
 async function removeConversation(row: AdminConversationItem) {
   if (!hardDeleteAllowed.value) {
     ElMessage.warning('系统参数未开启「允许删除对话」')
@@ -293,6 +350,7 @@ function onKeydown(ev: KeyboardEvent) {
 }
 
 onMounted(() => {
+  loadHardDeleteFlag()
   fetchList(1)
   window.addEventListener('keydown', onKeydown)
 })
@@ -319,16 +377,31 @@ onUnmounted(() => {
 }
 
 .conv-table-wrap {
+  width: 100%;
   background: var(--chat-popup-bg);
   border: 1px solid var(--chat-popup-border);
   border-radius: 10px;
   overflow: hidden;
 }
 
-.row-actions {
+/* 「更多」操作按钮：与用户管理页一致 */
+.row-more-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--chat-copy-text);
+  cursor: pointer;
   display: flex;
   align-items: center;
-  gap: 6px;
+  justify-content: center;
+  transition: background 0.12s;
+}
+
+.row-more-btn:hover {
+  background: var(--chat-sidebar-icon-hover-bg);
+  color: var(--chat-sidebar-icon-hover);
 }
 
 .time-cell {
@@ -424,10 +497,23 @@ onUnmounted(() => {
 </style>
 
 <style>
-/* 抽屉本身铺满、无骨架线，让内部按对话界面渲染 */
+/* 抽屉本身按设定宽度展示、无骨架线，让内部按对话界面渲染 */
 .conv-drawer .el-drawer__body {
   padding: 0;
   overflow: hidden;
+  position: relative;
+}
+
+/* Element Plus 的 resizable 拖拽手柄：贴左边框，加宽便于抓取 */
+.conv-drawer .el-drawer__dragger {
+  width: 8px;
+  left: 0;
+  background: transparent;
+  transition: background 0.15s;
+}
+
+.conv-drawer .el-drawer__dragger:hover {
+  background: var(--chat-sidebar-icon-hover-bg);
 }
 
 .img-lightbox {
