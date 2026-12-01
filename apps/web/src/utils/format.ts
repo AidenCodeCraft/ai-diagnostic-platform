@@ -27,10 +27,11 @@ export function timezoneLabel(date: Date = new Date()): string {
 }
 
 /**
- * 时间戳 → `YYYY-MM-DD HH:mm:ss UTC+08:00`。
+ * 时间戳 → `YYYY-MM-DD HH:mm:ss`。
  *
- * 按浏览器所在时区显示，并显式带上该时区偏移，避免同一时间在不同时区
- * 的读者眼里产生歧义。后端写入的是 UTC，无时区后缀时按 UTC 解释。
+ * 按浏览器所在时区显示。不再附时区后缀：管理后台所有页面都面向同一群
+ * 内部用户，后缀反而拉长列宽、干扰对齐。后端写入的是 UTC，无时区后缀
+ * 时按 UTC 解释。
  */
 export function formatUtcDateTime(ts: string | null | undefined): string {
   if (!ts) return '—'
@@ -40,7 +41,7 @@ export function formatUtcDateTime(ts: string | null | undefined): string {
   const pad = (n: number) => String(n).padStart(2, '0')
   const ymd = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
   const hms = `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
-  return `${ymd} ${hms} ${timezoneLabel(date)}`
+  return `${ymd} ${hms}`
 }
 
 export function formatDateTime(ts: string | null | undefined): string {

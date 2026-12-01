@@ -106,21 +106,40 @@ def _granularity(window_hours: int) -> str:
     return "day"
 
 
+def _local(moment: datetime) -> datetime:
+    """转成服务器本地时区的同一时刻（趋势图的 24 小时刻度按本地时间排）。"""
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.astimezone()
+
+
+def _hour_axis_since() -> datetime:
+    """24 小时刻度轴的数据起点：服务器本地「今天 00:00」（转 UTC 便于比较）。
+
+    趋势轴固定为 00:00 ~ 23:59 每个整点一格，只统计今天，避免昨天的数据
+    落进今天的同一小时格里造成重复计数。
+    """
+    now_local = datetime.now().astimezone()
+    midnight = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
+    return midnight.astimezone(timezone.utc)
+
+
 def _bucket_key(moment: datetime, granularity: str) -> str:
     if granularity == "hour":
-        return moment.strftime("%m-%d %H:00")
-    return moment.strftime("%m-%d")
+        # 小时粒度统一用 24 小时制刻度（00:00 ~ 23:00），横轴固定、跨天不跳标签
+        return _local(moment).strftime("%H:00")
+    return _local(moment).strftime("%m-%d")
 
 
 def _bucket_times(window_hours: int, granularity: str) -> List[str]:
-    """按时间窗预生成桶标签（保证趋势图横轴连续，缺失桶补 0）。"""
-    now = datetime.now(timezone.utc)
+    """按时间窗预生成桶标签（保证趋势图横轴连续，缺失桶补 0）。
+
+    小时粒度固定产出 24 个刻度 `00:00 ~ 23:00`，与「当天」语义一致；
+    天粒度按时间窗长度产出 `MM-DD` 序列。
+    """
     if granularity == "hour":
-        span = 24 if window_hours <= 0 else min(window_hours, 48)
-        return [
-            _bucket_key(now - timedelta(hours=offset), granularity)
-            for offset in range(int(span) - 1, -1, -1)
-        ]
+        return [f"{hour:02d}:00" for hour in range(24)]
+    now = datetime.now(timezone.utc)
     span = 14 if window_hours <= 0 else min(max(2, int(window_hours / 24) + 1), 31)
     return [
         _bucket_key(now - timedelta(days=offset), granularity)
@@ -267,12 +286,16 @@ class PipelineMetrics:
         # ---- 失败趋势（按桶）----
         granularity = _granularity(window_hours)
         bucket_labels = _bucket_times(window_hours, granularity)
+        hour_axis_since = _hour_axis_since()
         trend_map: Dict[str, Dict[str, int]] = {
             label: {"bucket": label, "total": 0, "failed": 0} for label in bucket_labels
         }
         for task in tasks:
             moment = _as_utc(task.created_at)
             if moment is None:
+                continue
+            # 24 小时刻度轴只统计最近 24 小时，避免「全部时间」把历史任务堆到今天的同一小时上
+            if granularity == "hour" and moment < hour_axis_since:
                 continue
             label = _bucket_key(moment, granularity)
             entry = trend_map.get(label)
@@ -409,6 +432,7 @@ class PipelineMetrics:
         # ---- 耗时趋势 + 零命中趋势 ----
         granularity = _granularity(window_hours)
         bucket_labels = _bucket_times(window_hours, granularity)
+        hour_axis_since = _hour_axis_since()
         trend_map: Dict[str, Dict[str, Any]] = {
             label: {"bucket": label, "count": 0, "zero_hits": 0, "_ms": []}
             for label in bucket_labels
@@ -416,6 +440,8 @@ class PipelineMetrics:
         for row in rows:
             moment = _as_utc(row.created_at)
             if moment is None:
+                continue
+            if granularity == "hour" and moment < hour_axis_since:
                 continue
             label = _bucket_key(moment, granularity)
             entry = trend_map.get(label)
@@ -607,6 +633,7 @@ class PipelineMetrics:
         account_stats: Dict[Optional[int], Dict[str, Any]] = {}
         daily: Dict[str, Dict[str, Any]] = {}
         granularity = _granularity(window_hours)
+        hour_axis_since = _hour_axis_since()
 
         for row in rows:
             by_status[row.status] = by_status.get(row.status, 0) + 1
@@ -666,7 +693,7 @@ class PipelineMetrics:
                 account["cost_yuan"] += row_cost
 
             moment = _as_utc(row.created_at)
-            if moment is not None:
+            if moment is not None and not (granularity == "hour" and moment < hour_axis_since):
                 label = _bucket_key(moment, granularity)
                 day = daily.setdefault(label, {"bucket": label, "images": 0, "cost_yuan": 0.0})
                 day["images"] += 1

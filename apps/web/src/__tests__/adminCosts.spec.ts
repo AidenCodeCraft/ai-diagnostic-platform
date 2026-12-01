@@ -117,5 +117,14 @@ describe('费用页', () => {
     const wrapper = mount(Costs, { global: { stubs } })
     await flushPromises()
     expect(wrapper.text()).toContain('费用')
+    expect(wrapper.text()).toContain('当天')
+    expect(wrapper.text()).not.toContain('近 24 小时')
+  })
+
+  it('快照时间不带时区后缀', async () => {
+    const wrapper = mount(Costs, { global: { stubs } })
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('UTC+08:00')
+    expect(wrapper.text()).toContain('快照时间：')
   })
 })

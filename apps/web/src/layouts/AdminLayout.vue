@@ -136,8 +136,8 @@ const groups: MenuGroup[] = [
     key: 'ops',
     title: '平台运维',
     items: [
-      { title: '操作审计', to: '/admin/audit-logs', icon: 'operationLogs' },
       { title: '费用', to: '/admin/costs', icon: 'costs' },
+      { title: '操作审计', to: '/admin/audit-logs', icon: 'operationLogs' },
       { title: '系统配置', to: '/admin/settings', icon: 'settings' },
       { title: '关于系统', to: '/admin/about', icon: 'about' },
     ],

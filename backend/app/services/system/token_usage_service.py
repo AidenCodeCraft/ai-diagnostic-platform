@@ -53,19 +53,38 @@ def _granularity(window_hours: int) -> str:
     return "hour" if 0 < window_hours <= 48 else "day"
 
 
+def _local(moment: datetime) -> datetime:
+    """转成服务器本地时区的同一时刻（趋势图 24 小时刻度按本地时间排）。"""
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.astimezone()
+
+
+def _hour_axis_since() -> datetime:
+    """24 小时刻度轴的数据起点：服务器本地「今天 00:00」（转 UTC 便于比较）。
+
+    轴固定 00:00 ~ 23:59 每整点一格，只统计今天，避免昨天数据落进今天同一格。
+    """
+    now_local = datetime.now().astimezone()
+    midnight = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
+    return midnight.astimezone(timezone.utc)
+
+
 def _bucket_key(moment: datetime, granularity: str) -> str:
-    return moment.strftime("%m-%d %H:00") if granularity == "hour" else moment.strftime("%m-%d")
+    if granularity == "hour":
+        # 小时粒度固定 24 小时制刻度，跨天不跳标签
+        return _local(moment).strftime("%H:00")
+    return _local(moment).strftime("%m-%d")
 
 
 def _bucket_times(window_hours: int, granularity: str) -> List[str]:
-    """预生成连续桶标签，保证趋势图横轴不缺格。"""
-    now = datetime.now(timezone.utc)
+    """预生成连续桶标签，保证趋势图横轴不缺格。
+
+    小时粒度固定 24 个刻度 `00:00 ~ 23:00`；天粒度按时间窗产出 `MM-DD`。
+    """
     if granularity == "hour":
-        span = 24 if window_hours <= 0 else min(window_hours, 48)
-        return [
-            _bucket_key(now - timedelta(hours=offset), granularity)
-            for offset in range(int(span) - 1, -1, -1)
-        ]
+        return [f"{hour:02d}:00" for hour in range(24)]
+    now = datetime.now(timezone.utc)
     span = 14 if window_hours <= 0 else min(max(2, int(window_hours / 24) + 1), 31)
     return [
         _bucket_key(now - timedelta(days=offset), granularity)
@@ -363,10 +382,11 @@ class TokenUsageService:
             for model, tokens, calls_count in model_rows
         ]
 
-        # ---- 消耗最高的会话 ----
+        # ---- 消耗最高的会话（附带账号，便于定位是哪个账号在烧）----
         session_rows = (
             query.with_entities(
                 TokenUsage.session_id,
+                func.max(TokenUsage.user_id).label("user_id"),
                 func.coalesce(func.sum(TokenUsage.total_tokens), 0).label("tokens"),
                 func.coalesce(func.sum(TokenUsage.prompt_tokens), 0).label("prompt"),
                 func.coalesce(func.sum(TokenUsage.completion_tokens), 0).label("completion"),
@@ -377,19 +397,27 @@ class TokenUsageService:
             .limit(SESSION_LIMIT)
             .all()
         )
+        session_user_ids = {row[1] for row in session_rows if row[1] is not None}
+        session_names: Dict[int, str] = {}
+        if session_user_ids:
+            for user in self.db.query(User).filter(User.id.in_(session_user_ids)).all():
+                session_names[user.id] = user.username
         sessions = [
             {
                 "session_id": session_id,
+                "user_id": user_id,
+                "username": session_names.get(user_id) if user_id is not None else "系统任务",
                 "tokens": int(tokens or 0),
                 "calls": int(calls_count or 0),
                 "cost_yuan": round(_cost_yuan(int(prompt or 0), int(completion or 0), prices), 6),
             }
-            for session_id, tokens, prompt, completion, calls_count in session_rows
+            for session_id, user_id, tokens, prompt, completion, calls_count in session_rows
         ]
 
         # ---- 趋势（tokens + 费用）----
         granularity = _granularity(window_hours)
         bucket_labels = _bucket_times(window_hours, granularity)
+        hour_axis_since = _hour_axis_since()
         trend_map: Dict[str, Dict[str, Any]] = {
             label: {"bucket": label, "tokens": 0, "calls": 0, "cost_yuan": 0.0}
             for label in bucket_labels
@@ -397,6 +425,9 @@ class TokenUsageService:
         for row in query.all():
             moment = _as_utc(row.created_at)
             if moment is None:
+                continue
+            # 24 小时刻度轴只统计最近 24 小时，避免历史数据堆到今天的同一小时上
+            if granularity == "hour" and moment < hour_axis_since:
                 continue
             label = _bucket_key(moment, granularity)
             entry = trend_map.get(label)

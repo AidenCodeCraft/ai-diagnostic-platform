@@ -2,16 +2,18 @@
   <div class="admin-page pipeline-page">
     <div class="page-head">
       <h2 class="page-title">运行监控</h2>
-      <div class="head-actions">
-        <el-select v-model="windowHours" style="width: 240px" @change="load">
-          <el-option :value="24" label="近 24 小时" />
-          <el-option :value="72" label="近 3 天" />
-          <el-option :value="168" label="近 7 天" />
-          <el-option :value="720" label="近 30 天" />
-          <el-option :value="0" label="全部" />
-        </el-select>
-        <el-button type="primary" @click="load">刷新</el-button>
-      </div>
+    </div>
+
+    <!-- 时间范围与刷新：位于标题下方，样式与「日志与任务」工具栏对齐 -->
+    <div class="monitor-toolbar">
+      <el-select v-model="windowHours" placeholder="选择时间范围" style="width: 200px" @change="load">
+        <el-option :value="24" label="当天" />
+        <el-option :value="72" label="近 3 天" />
+        <el-option :value="168" label="近 7 天" />
+        <el-option :value="720" label="近 30 天" />
+        <el-option :value="0" label="全部" />
+      </el-select>
+      <el-button type="primary" @click="load">刷新</el-button>
     </div>
 
     <!-- 全局异常汇总：需要人立刻处理的问题集中在这里，避免在卡片里翻找 -->
@@ -59,11 +61,12 @@
         <!-- 状态构成条：一眼看出积压在哪一类状态 -->
         <div v-if="statusSlices.length" class="stack-wrap">
           <div class="stack">
-            <div v-for="slice in statusSlices" :key="slice.status" class="stack-seg" :class="`seg-${slice.status}`"
-              :style="{ width: stackWidth(slice.share) }" :title="`${slice.label} ${slice.count}`" />
+            <div v-for="slice in statusSlices" :key="slice.status" class="stack-seg"
+              :class="`seg-${slice.status}`" :style="{ width: stackWidth(slice.share) }" />
           </div>
           <div class="stack-legend">
-            <span v-for="slice in statusSlices" :key="slice.status" class="legend-item">
+            <span v-for="slice in statusSlices" :key="slice.status" class="legend-item tip"
+              :data-tip="`${slice.label} ${slice.count} 个（占 ${formatRate(slice.share)}）`">
               <i class="legend-dot" :class="`seg-${slice.status}`" />{{ slice.label }}
               <b>{{ slice.count }}</b>
             </span>
@@ -126,8 +129,8 @@
               }}）</span>
           </div>
           <div class="trend">
-            <div v-for="point in ingestTrend" :key="point.bucket" class="trend-col"
-              :title="`${point.bucket} 共 ${point.total} 个任务，失败 ${point.failed} 个`">
+            <div v-for="point in ingestTrend" :key="point.bucket" class="trend-col tip"
+              :data-tip="`${point.bucket} 共 ${point.total} 个任务，失败 ${point.failed} 个`">
               <div class="trend-bar" :class="{ 'bar-danger': point.failed > 0 }"
                 :style="{ height: trendHeight(point.failed, ingestTrendMax) }" />
               <span class="trend-label">{{ point.bucket }}</span>
@@ -217,8 +220,8 @@
           <div class="sub-head"><span class="sub-title">零命中趋势（{{ granularityLabel(health?.retrieval?.trend_granularity)
               }}）</span></div>
           <div class="trend">
-            <div v-for="point in retrievalTrend" :key="point.bucket" class="trend-col"
-              :title="`${point.bucket} 提问 ${point.count} 次，零命中 ${point.zero_hits} 次`">
+            <div v-for="point in retrievalTrend" :key="point.bucket" class="trend-col tip"
+              :data-tip="`${point.bucket} 提问 ${point.count} 次，零命中 ${point.zero_hits} 次`">
               <div class="trend-bar"
                 :class="{ 'bar-warn': (point.zero_hit_rate || 0) >= 0.2, 'bar-danger': (point.zero_hit_rate || 0) >= 0.35 }"
                 :style="{ height: trendHeight((point.zero_hit_rate || 0) * 100, 100) }" />
@@ -553,6 +556,15 @@ onMounted(load)
 </script>
 
 <style scoped>
+/* ============================== 工具栏 ============================== */
+/* 与「日志与任务 → 对话内容」工具栏完全一致：同一组 gap / margin / 控件宽度 */
+.monitor-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
 /* ============================== 全局提示 ============================== */
 .page-hint {
   margin: 0 0 12px;
@@ -920,6 +932,45 @@ onMounted(load)
   justify-content: flex-end;
   align-items: center;
   height: 100%;
+}
+
+/* 悬停提示：自绘浮层，鼠标进入即出（无浏览器原生 title 的 ~1s 延迟） */
+.tip {
+  position: relative;
+}
+
+.tip::after {
+  content: attr(data-tip);
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 6px);
+  transform: translateX(-50%);
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: nowrap;
+  color: var(--chat-popup-text);
+  background: var(--chat-popup-bg);
+  border: 1px solid var(--chat-popup-border);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 12%);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.12s ease 0s;
+  pointer-events: none;
+  z-index: 20;
+}
+
+.tip:hover::after {
+  opacity: 1;
+  visibility: visible;
+}
+
+/* 靠右的格子提示向左收，避免溢出卡片 */
+.trend-col:last-child::after {
+  left: auto;
+  right: 0;
+  transform: none;
 }
 
 .trend-bar {

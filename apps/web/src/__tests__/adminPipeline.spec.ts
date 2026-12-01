@@ -67,7 +67,7 @@ const stubs = {
   'el-tag': { template: '<span class="el-tag"><slot /></span>' },
   'el-button': { template: '<button><slot /></button>' },
   'el-select': { template: '<div><slot /></div>' },
-  'el-option': true,
+  'el-option': { props: ['label'], template: '<div>{{ label }}</div>' },
   'el-table': true,
   'el-table-column': true,
 }
@@ -97,5 +97,19 @@ describe('运行监控页', () => {
     const wrapper = mount(Pipeline, { global: { stubs } })
     await flushPromises()
     expect(wrapper.text()).toContain('哈希兜底')
+  })
+
+  it('时间范围首项为「当天」', async () => {
+    const wrapper = mount(Pipeline, { global: { stubs } })
+    await flushPromises()
+    const text = wrapper.text()
+    expect(text).toContain('当天')
+    expect(text).not.toContain('近 24 小时')
+  })
+
+  it('时间展示不带时区后缀', async () => {
+    const wrapper = mount(Pipeline, { global: { stubs } })
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('UTC+08:00')
   })
 })

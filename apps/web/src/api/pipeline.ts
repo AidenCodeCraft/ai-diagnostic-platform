@@ -208,6 +208,8 @@ export interface TokenUsageStats {
   models?: Array<{ model: string; tokens: number; calls: number }>
   sessions?: Array<{
     session_id: number | null
+    user_id?: number | null
+    username?: string
     tokens: number
     calls: number
     cost_yuan: number

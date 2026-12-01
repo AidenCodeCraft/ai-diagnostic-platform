@@ -2,16 +2,18 @@
   <div class="admin-page costs-page">
     <div class="page-head">
       <h2 class="page-title">费用</h2>
-      <div class="head-actions">
-        <el-select v-model="windowHours" style="width: 240px" @change="load">
-          <el-option :value="24" label="近 24 小时" />
-          <el-option :value="72" label="近 3 天" />
-          <el-option :value="168" label="近 7 天" />
-          <el-option :value="720" label="近 30 天" />
-          <el-option :value="0" label="全部" />
-        </el-select>
-        <el-button type="primary" @click="load">刷新</el-button>
-      </div>
+    </div>
+
+    <!-- 时间范围与刷新：位于标题下方，样式与「日志与任务」工具栏对齐 -->
+    <div class="costs-toolbar">
+      <el-select v-model="windowHours" placeholder="选择时间范围" style="width: 200px" @change="load">
+        <el-option :value="24" label="当天" />
+        <el-option :value="72" label="近 3 天" />
+        <el-option :value="168" label="近 7 天" />
+        <el-option :value="720" label="近 30 天" />
+        <el-option :value="0" label="全部" />
+      </el-select>
+      <el-button type="primary" @click="load">刷新</el-button>
     </div>
 
     <!-- 全局异常汇总：与运行监控共用同一套红/黄语义 -->
@@ -147,6 +149,9 @@
               <el-table-column label="会话 ID" align="center">
                 <template #default="{ row }">{{ row.session_id ?? '（未归属会话）' }}</template>
               </el-table-column>
+              <el-table-column label="账号" align="center">
+                <template #default="{ row }">{{ row.username || '系统任务' }}</template>
+              </el-table-column>
               <el-table-column label="tokens" align="center">
                 <template #default="{ row }">{{ formatNumber(row.tokens) }}</template>
               </el-table-column>
@@ -162,8 +167,8 @@
                 }}）</span>
             </div>
             <div class="trend">
-              <div v-for="point in tokenTrend" :key="point.bucket" class="trend-col"
-                :title="`${point.bucket} ${formatNumber(point.tokens)} tokens，¥${(point.cost_yuan || 0).toFixed(6)}`">
+              <div v-for="point in tokenTrend" :key="point.bucket" class="trend-col tip"
+                :data-tip="`${point.bucket} ${formatNumber(point.tokens)} tokens，¥${(point.cost_yuan || 0).toFixed(6)}`">
                 <div class="trend-bar bar-token" :style="{ height: trendHeight(point.tokens, tokenTrendMax) }" />
                 <span class="trend-label">{{ point.bucket }}</span>
               </div>
@@ -270,12 +275,12 @@
           </div>
 
           <div v-if="imageDailyTrend.length" class="sub-block">
-            <div class="sub-head"><span class="sub-title">每日费用（{{
+            <div class="sub-head"><span class="sub-title">截图识别成本趋势（{{
               granularityLabel(health?.image_cost?.trend_granularity)
                 }}）</span></div>
             <div class="trend">
-              <div v-for="point in imageDailyTrend" :key="point.bucket" class="trend-col"
-                :title="`${point.bucket} ${point.images} 张，¥${(point.cost_yuan || 0).toFixed(4)}`">
+              <div v-for="point in imageDailyTrend" :key="point.bucket" class="trend-col tip"
+                :data-tip="`${point.bucket} ${point.images} 张，¥${(point.cost_yuan || 0).toFixed(4)}`">
                 <div class="trend-bar bar-cost" :style="{ height: trendHeight(point.cost_yuan, imageDailyMax) }" />
                 <span class="trend-label">{{ point.bucket }}</span>
               </div>
@@ -330,10 +335,11 @@ const imageDailyMax = computed(() =>
 )
 const imageFailed = computed(() => (health.value?.image_cost?.failed_images ?? 0) > 0)
 
-/** 时间窗文案：0 表示全部时间 */
+/** 时间窗文案：24 小时即「当天」，0 表示全部时间 */
 const windowLabel = computed(() => {
   const hours = windowHours.value
   if (!hours) return '全部时间'
+  if (hours === 24) return '当天'
   if (hours % 24 === 0) return `近 ${hours / 24} 天`
   return `近 ${hours} 小时`
 })
@@ -418,6 +424,14 @@ onMounted(load)
 </script>
 
 <style scoped>
+/* 工具栏：与「日志与任务 → 对话内容」工具栏保持同一组间距与控件宽度 */
+.costs-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
 .alert-stack {
   display: flex;
   flex-direction: column;
@@ -619,6 +633,45 @@ onMounted(load)
   justify-content: flex-end;
   align-items: center;
   height: 100%;
+}
+
+/* 悬停提示：自绘浮层，鼠标进入即出（不依赖浏览器原生 title 的 ~1s 延迟） */
+.tip {
+  position: relative;
+}
+
+.tip::after {
+  content: attr(data-tip);
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 6px);
+  transform: translateX(-50%);
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: nowrap;
+  color: var(--chat-popup-text);
+  background: var(--chat-popup-bg);
+  border: 1px solid var(--chat-popup-border);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 12%);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.12s ease 0s;
+  pointer-events: none;
+  z-index: 20;
+}
+
+.tip:hover::after {
+  opacity: 1;
+  visibility: visible;
+}
+
+/* 最右一格提示向左收，避免溢出卡片 */
+.trend-col:last-child::after {
+  left: auto;
+  right: 0;
+  transform: none;
 }
 
 .trend-bar {
