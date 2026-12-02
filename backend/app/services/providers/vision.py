@@ -210,7 +210,3 @@ def load_vision_prompt(name: str = "vision_image_understanding_v1.txt") -> str:
         return path.read_text(encoding="utf-8")
     except OSError as exc:
         raise VisionProviderError(f"读取视觉提示词失败: {path} ({exc})") from exc
-
-
-def get_vision_provider() -> DeepSeekVisionProvider:
-    return DeepSeekVisionProvider()

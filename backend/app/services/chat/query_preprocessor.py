@@ -904,21 +904,3 @@ def get_preprocessor() -> QueryPreprocessor:
     if _preprocessor is None:
         _preprocessor = QueryPreprocessor()
     return _preprocessor
-
-
-def preprocess_and_search(
-    query: str,
-    search_fn: callable,
-    **kwargs,
-) -> SearchResult:
-    """便捷函数：一步完成预处理和搜索。
-
-    Args:
-        query: 用户原始输入
-        search_fn: 搜索函数 (term, page_size) -> dict
-        **kwargs: 传递给 QueryPreprocessor.process() 的其他参数
-
-    Returns:
-        SearchResult
-    """
-    return get_preprocessor().process(query, search_fn, **kwargs)

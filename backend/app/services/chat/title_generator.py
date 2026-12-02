@@ -48,62 +48,6 @@ def generate_title_prompt(messages: List[Dict[str, str]], max_messages: int = 3)
 标题："""
 
 
-async def generate_chat_title(
-    messages: List[Dict[str, str]],
-    provider_name: str = "deepseek",
-) -> str:
-    """使用 LLM 生成对话标题。
-    
-    Args:
-        messages: 对话消息列表
-        provider_name: LLM provider 名称
-    
-    Returns:
-        生成的标题（如果失败，返回基于首条消息的简单标题）
-    """
-    from app.services.knowledge.provider_registry import ProviderRegistry
-    
-    if not messages:
-        return "新对话"
-    
-    # 至少要有一条用户消息
-    user_messages = [m for m in messages if m.get("role") == "user"]
-    if not user_messages:
-        return "新对话"
-    
-    # 如果只有一条消息，直接使用前 20 字
-    if len(messages) == 1:
-        first_content = messages[0].get("content", "")[:20].strip()
-        return first_content if first_content else "新对话"
-    
-    try:
-        # 构建 prompt
-        prompt = generate_title_prompt(messages)
-        
-        # 调用 LLM
-        provider = ProviderRegistry().get_provider(provider_name)
-        title = provider.chat([{"role": "user", "content": prompt}])
-        
-        # 清理标题
-        title = title.strip().replace('"', '').replace("'", '').replace('：', '').replace(':', '')
-        
-        # 限制长度
-        if len(title) > 30:
-            title = title[:30]
-        
-        # 如果生成失败，回退到简单截取
-        if not title or len(title) < 3:
-            first_user = user_messages[0].get("content", "")[:20].strip()
-            return first_user if first_user else "新对话"
-        
-        return title
-        
-    except Exception as e:
-        # 失败回退：使用第一条用户消息的前 20 字
-        first_user = user_messages[0].get("content", "")[:20].strip()
-        return first_user if first_user else "新对话"
-
-
 def should_generate_title(session_title: str | None, message_count: int) -> bool:
     """判断是否需要生成标题。
     

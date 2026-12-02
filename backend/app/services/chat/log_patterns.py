@@ -8,8 +8,8 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, List, Optional, Sequence
+from dataclasses import dataclass
+from typing import Any, Dict, List, Optional, Sequence
 
 # 类型优先级：越靠前越「可确定命中」，排序时优先
 TYPE_PRIORITY = {
@@ -132,10 +132,6 @@ def extract_patterns(
     patterns = list(bucket.values())
     patterns.sort(key=lambda p: (p.priority, -len(p.pattern)))
     return patterns[:limit]
-
-
-def patterns_to_dicts(patterns: Iterable[LogPattern]) -> List[Dict[str, Any]]:
-    return [pattern.to_dict() for pattern in patterns]
 
 
 def describe_zero_hits(patterns: Sequence[LogPattern], *, window_label: str = "") -> str:

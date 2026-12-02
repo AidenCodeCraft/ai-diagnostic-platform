@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Any, Dict, Generator, List, Optional, Tuple
+from typing import Any, Dict, List, Tuple
 
 
 # =========================================================================
@@ -38,17 +38,6 @@ class SearchResult:
     sparse_score: float = 0.0
     rerank_score: float = 0.0
     rank_position: int = 0
-
-
-@dataclass
-class RetrievalOutput:
-    """完整检索输出"""
-    query: str
-    results: List[SearchResult] = field(default_factory=list)
-    total_candidates: int = 0
-    total_retrieved: int = 0
-    latency_ms: float = 0.0
-    pipeline_stages: Dict[str, float] = field(default_factory=dict)
 
 
 # =========================================================================
@@ -110,17 +99,3 @@ class IReranker(ABC):
 
     def health_check(self) -> bool:
         return True
-
-
-class IGenerator(ABC):
-    """LLM 生成器接口"""
-
-    @abstractmethod
-    def generate(self, system_prompt: str, user_prompt: str) -> str:
-        ...
-
-    @abstractmethod
-    def generate_stream(
-        self, system_prompt: str, user_prompt: str,
-    ) -> Generator[str, None, None]:
-        ...

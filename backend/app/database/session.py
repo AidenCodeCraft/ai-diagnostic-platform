@@ -104,10 +104,6 @@ def get_db():
         db.close()
 
 
-def get_session_factory():
-    return SessionLocal
-
-
 def create_session():
     init_db()
     logger.debug("Creating new DB session")

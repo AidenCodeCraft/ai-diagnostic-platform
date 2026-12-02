@@ -16,8 +16,7 @@ import io
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from pathlib import Path
-from typing import Any, Dict, IO, List, Optional, Tuple, Union
+from typing import Any, Dict, IO, List, Optional, Tuple
 
 from app.services.chat.slot_gate import LOG_TIMESTAMP_PATTERN
 
@@ -222,12 +221,6 @@ def scan_stream(stream: IO[bytes], *, encoding: Optional[str] = None) -> Timelin
 
     manifest.size_bytes = offset
     return manifest
-
-
-def scan_path(path: Union[str, Path], *, encoding: Optional[str] = None) -> TimelineManifest:
-    """扫描本地文件（上传落盘 / materialize 之后的路径）。"""
-    with open(path, "rb") as handle:
-        return scan_stream(handle, encoding=encoding)
 
 
 def scan_bytes(data: bytes, *, encoding: Optional[str] = None) -> TimelineManifest:
