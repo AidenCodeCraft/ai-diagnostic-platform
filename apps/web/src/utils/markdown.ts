@@ -4,6 +4,7 @@
  */
 
 import { marked } from 'marked'
+import hljs from 'highlight.js/lib/common'
 
 // 配置 marked 选项
 marked.setOptions({
@@ -12,21 +13,59 @@ marked.setOptions({
   pedantic: false,
 })
 
+const HLJS_LANGUAGE_ALIASES: Record<string, string> = {
+  js: 'javascript',
+  ts: 'typescript',
+  py: 'python',
+  sh: 'bash',
+  shell: 'bash',
+  yml: 'yaml',
+  text: '',
+  plaintext: '',
+  txt: '',
+}
+
+/**
+ * 代码块高亮。
+ *
+ * 优先按围栏语言高亮；未标语言时用 hljs 自动识别（auto）。识别失败或
+ * 语言不在 common 子集内时退化为纯文本转义，绝不让高亮异常影响渲染。
+ * 返回值已是可直接插入的 HTML。
+ */
+function highlightCode(text: string, lang?: string): { html: string; language: string } {
+  const raw = (lang || '').trim().toLowerCase()
+  const alias = raw in HLJS_LANGUAGE_ALIASES ? HLJS_LANGUAGE_ALIASES[raw] : raw
+  const language = alias || raw || 'text'
+  const candidates = [alias, raw].filter(Boolean)
+  for (const name of candidates) {
+    if (hljs.getLanguage(name)) {
+      try {
+        return {
+          html: hljs.highlight(text, { language: name, ignoreIllegals: true }).value,
+          language,
+        }
+      } catch {
+        break
+      }
+    }
+  }
+  if (!raw) {
+    try {
+      return { html: hljs.highlightAuto(text).value, language: 'text' }
+    } catch {
+      /* 落到纯文本 */
+    }
+  }
+  return { html: escapeHtml(text), language }
+}
+
 // 自定义渲染器
 const renderer = new marked.Renderer()
 
-// 增强代码块渲染 - 添加语言标签和复制按钮
+// 增强代码块渲染 - 语法高亮 + 语言标签 + 复制按钮
 renderer.code = function ({ text, lang }: { text: string; lang?: string }) {
-  const language = lang || 'text'
-  const langLabel = language.toUpperCase()
-
-  // 转义 HTML 字符
-  const escaped = text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;')
+  const { html, language } = highlightCode(text, lang)
+  const langLabel = (lang || language || 'text').toUpperCase()
 
   return `
     <div class="code-block-wrapper">
@@ -39,7 +78,7 @@ renderer.code = function ({ text, lang }: { text: string; lang?: string }) {
           </svg>
         </button>
       </div>
-      <pre><code class="language-${language}">${escaped}</code></pre>
+      <pre><code class="hljs language-${language}">${html}</code></pre>
     </div>
   `
 }

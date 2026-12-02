@@ -54,6 +54,15 @@ logger = get_logger(__name__)
 SOURCE_FEEDBACK = "feedback"
 SOURCE_DISTILL = "distill"
 
+# 审核状态 ↔ 自进化剧本状态。审核页统一用 pending/approved/rejected
+# 表达，剧本侧落在 draft/active/archived，两者互查时依赖下面两张表。
+_REVIEW_TO_PROFILE_STATUS = {
+    STATUS_PENDING: "draft",
+    STATUS_APPROVED: "active",
+    STATUS_REJECTED: "archived",
+}
+_PROFILE_TO_REVIEW_STATUS = {v: k for k, v in _REVIEW_TO_PROFILE_STATUS.items()}
+
 
 class ReviewNotFound(ValueError):
     """审核项不存在（API 层映射为 404）。"""
@@ -259,12 +268,18 @@ class FeedbackService:
         type_code: Optional[str] = None,
         keyword: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """合并两类待审内容，按创建时间倒序分页。"""
+        """合并两类内容，按创建时间倒序分页。
+
+        `status` 是审核页的展示状态（pending / approved / rejected），
+        对反馈记录是表字段直比，对自进化候选映射为剧本状态
+        （pending→draft、approved→active、rejected→archived）。
+        不传 `status` 时返回全部状态：已驳回的行不会因为默认过滤而消失。
+        """
         rows: List[Dict[str, Any]] = []
         if source in (None, "", SOURCE_FEEDBACK):
             rows.extend(self._feedback_rows(status, type_code, keyword))
         if source in (None, "", SOURCE_DISTILL):
-            rows.extend(self._distill_rows(keyword))
+            rows.extend(self._distill_rows(keyword, status))
 
         # 合并后统一排序：时间倒序，时间缺失的排最后
         rows.sort(key=lambda r: r.get("created_at") or "", reverse=True)
@@ -333,8 +348,20 @@ class FeedbackService:
             })
         return items
 
-    def _distill_rows(self, keyword: Optional[str]) -> List[Dict[str, Any]]:
-        rows = KnowledgeProfileService(self.db).list_drafts_with_docs()
+    def _distill_rows(
+        self, keyword: Optional[str], status: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        """自进化候选映射到审核队列。
+
+        剧本状态与审核状态一一映射：draft→pending、active→approved、
+        archived→rejected。`status` 过滤在查询层完成，未命中映射的
+        取值（如非法值）按「无匹配」处理。
+        """
+        wanted_profile_status = _REVIEW_TO_PROFILE_STATUS.get(str(status or "").strip())
+        if status and wanted_profile_status is None:
+            return []
+        statuses = [wanted_profile_status] if wanted_profile_status else ["draft", "archived"]
+        rows = KnowledgeProfileService(self.db).list_drafts_with_docs(statuses=statuses)
         items: List[Dict[str, Any]] = []
         for row in rows:
             if keyword:
@@ -345,6 +372,9 @@ class FeedbackService:
                 if keyword.lower() not in haystack.lower():
                     continue
             created = row.get("created_at")
+            review_status = _PROFILE_TO_REVIEW_STATUS.get(
+                str(row.get("status") or "draft"), STATUS_PENDING,
+            )
             items.append({
                 "id": f"kp-{row.get('id')}",
                 "raw_id": row.get("id"),
@@ -360,9 +390,9 @@ class FeedbackService:
                 "content": row.get("root_cause") or row.get("solution"),
                 "question": row.get("symptom"),
                 "answer_excerpt": _truncate(row.get("content"), _ANSWER_MAX),
-                "status": STATUS_PENDING,
-                "status_label": self._status_label(STATUS_PENDING),
-                "reject_reason": None,
+                "status": review_status,
+                "status_label": self._status_label(review_status),
+                "reject_reason": row.get("reject_reason"),
                 "knowledge_parent_id": None,
                 "knowledge_path_label": None,
                 "title": row.get("title") or "（无标题）",
@@ -397,6 +427,9 @@ class FeedbackService:
             KnowledgeDocument.id == profile.doc_id
         ).first()
         payload = KnowledgeProfileService.to_dict(profile)
+        review_status = _PROFILE_TO_REVIEW_STATUS.get(
+            str(profile.status or "draft"), STATUS_PENDING,
+        )
         payload.update({
             "id": f"kp-{profile.id}",
             "raw_id": profile.id,
@@ -405,8 +438,12 @@ class FeedbackService:
             "title": doc.title if doc else None,
             "content": doc.content if doc else None,
             "doc_type": doc.doc_type if doc else None,
-            "status": STATUS_PENDING,
-            "status_label": self._status_label(STATUS_PENDING),
+            "status": review_status,
+            "status_label": self._status_label(review_status),
+            "reject_reason": profile.reject_reason,
+            "rejected_at": (
+                profile.rejected_at.isoformat() if profile.rejected_at else None
+            ),
         })
         return payload
 
@@ -678,7 +715,7 @@ class FeedbackService:
         source, raw_id = self._parse_item_id(item_id)
         if source == SOURCE_DISTILL:
             self._get_profile(raw_id)
-            KnowledgeProfileService(self.db).reject(raw_id)
+            KnowledgeProfileService(self.db).reject(raw_id, reason=reason)
             return {"ok": True, "id": item_id}
         record = self._get_feedback(raw_id)
         record.status = STATUS_REJECTED

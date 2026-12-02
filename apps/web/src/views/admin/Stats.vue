@@ -2,14 +2,17 @@
   <div class="admin-page stats-page">
     <div class="page-head">
       <h2 class="page-title">质量统计</h2>
-      <div class="head-actions">
-        <el-radio-group v-model="days" size="small" @change="fetchStats">
-          <el-radio-button :value="7">近 7 天</el-radio-button>
-          <el-radio-button :value="30">近 30 天</el-radio-button>
-          <el-radio-button :value="90">近 90 天</el-radio-button>
-        </el-radio-group>
-        <el-button size="small" :loading="loading" @click="fetchStats">刷新</el-button>
-      </div>
+    </div>
+
+    <!-- 时间范围与刷新：位于标题下方，样式与「运行监控」工具栏一致 -->
+    <div class="monitor-toolbar">
+      <el-select v-model="days" placeholder="选择时间范围" style="width: 200px" @change="fetchStats">
+        <el-option :value="7" label="近 7 天" />
+        <el-option :value="30" label="近 30 天" />
+        <el-option :value="90" label="近 90 天" />
+      </el-select>
+      <el-button type="primary" :loading="loading" @click="fetchStats">刷新</el-button>
+      <span v-if="updatedAt" class="toolbar-updated">更新于 {{ updatedAt }}</span>
     </div>
 
     <!-- 汇总 -->
@@ -61,29 +64,77 @@
       <div class="chart-head">
         <span class="chart-title">有帮助 / 无帮助趋势</span>
         <div class="legend">
-          <span class="legend-item"><i class="dot helpful"></i>有帮助</span>
-          <span class="legend-item"><i class="dot not-helpful"></i>无帮助</span>
+          <span class="legend-item">
+            <i class="legend-line helpful"></i>有帮助
+            <b class="legend-total">{{ totalHelpful }}</b>
+          </span>
+          <span class="legend-item">
+            <i class="legend-line not-helpful"></i>无帮助
+            <b class="legend-total">{{ totalNotHelpful }}</b>
+          </span>
         </div>
       </div>
       <div v-if="trendRows.length === 0" class="empty-hint">当前区间暂无数据</div>
-      <template v-else>
-        <svg class="trend-svg" :viewBox="`0 0 ${svgWidth} ${svgHeight}`" preserveAspectRatio="none">
-          <!-- 横向网格线 -->
+      <div v-else ref="chartWrap" class="trend-wrap">
+        <svg :viewBox="`0 0 ${svgWidth} ${svgHeight}`" :width="svgWidth" :height="svgHeight"
+          class="trend-svg" @mousemove="onChartMove" @mouseleave="onChartLeave">
+          <defs>
+            <linearGradient id="fillHelpful" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" class="grad-helpful-top" />
+              <stop offset="100%" class="grad-helpful-bottom" />
+            </linearGradient>
+            <linearGradient id="fillNotHelpful" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" class="grad-not-helpful-top" />
+              <stop offset="100%" class="grad-not-helpful-bottom" />
+            </linearGradient>
+          </defs>
+
+          <!-- 横向网格线：只保留极简实线，去掉虚线噪点 -->
           <line v-for="(g, i) in gridLines" :key="'g' + i" :x1="padLeft" :x2="svgWidth - padRight"
-            :y1="g.y" :y2="g.y" class="grid-line" />
-          <text v-for="(g, i) in gridLines" :key="'t' + i" :x="padLeft - 8" :y="g.y + 4"
+            :y1="g.y" :y2="g.y" class="grid-line" :class="{ baseline: i === gridLines.length - 1 }" />
+          <text v-for="(g, i) in gridLines" :key="'t' + i" :x="padLeft - 10" :y="g.y + 4"
             class="axis-text" text-anchor="end">{{ g.value }}</text>
-          <!-- 有帮助折线 -->
-          <polyline :points="helpfulPoints" class="line helpful" />
-          <circle v-for="(p, i) in helpfulDots" :key="'h' + i" :cx="p.x" :cy="p.y" r="2.5" class="dot-helpful" />
-          <!-- 无帮助折线 -->
-          <polyline :points="notHelpfulPoints" class="line not-helpful" />
-          <circle v-for="(p, i) in notHelpfulDots" :key="'n' + i" :cx="p.x" :cy="p.y" r="2.5" class="dot-not-helpful" />
+
+          <!-- 面积 + 折线 -->
+          <path :d="helpfulArea" class="area helpful" />
+          <path :d="notHelpfulArea" class="area not-helpful" />
+          <path :d="helpfulLine" class="line helpful" />
+          <path :d="notHelpfulLine" class="line not-helpful" />
+
+          <!-- 悬浮辅助线 -->
+          <line v-if="hover" :x1="hover.x" :x2="hover.x" :y1="padTop" :y2="svgHeight - padBottom"
+            class="hover-line" />
+
+          <!-- 数据点：仅在高亮时显示，避免密集散点 -->
+          <template v-if="hover">
+            <circle :cx="hover.x" :cy="hover.helpfulY" r="4.5" class="dot-helpful" />
+            <circle :cx="hover.x" :cy="hover.notHelpfulY" r="4.5" class="dot-not-helpful" />
+          </template>
+          <template v-else>
+            <circle v-if="trendRows.length === 1" :cx="xOf(0)" :cy="yOf(trendRows[0].helpful)"
+              r="3" class="dot-helpful" />
+            <circle v-if="trendRows.length === 1" :cx="xOf(0)" :cy="yOf(trendRows[0].not_helpful)"
+              r="3" class="dot-not-helpful" />
+          </template>
+
           <!-- x 轴日期标签（稀疏显示） -->
-          <text v-for="(label, i) in xLabels" :key="'x' + i" :x="label.x" :y="svgHeight - 6"
+          <text v-for="(label, i) in xLabels" :key="'x' + i" :x="label.x" :y="svgHeight - 8"
             class="axis-text" text-anchor="middle">{{ label.text }}</text>
         </svg>
-      </template>
+
+        <!-- 悬浮提示 -->
+        <div v-if="hover" class="chart-tooltip" :style="tooltipStyle">
+          <div class="tooltip-date">{{ hover.date }}</div>
+          <div class="tooltip-row">
+            <i class="legend-dot helpful"></i>有帮助
+            <b>{{ hover.helpful }}</b>
+          </div>
+          <div class="tooltip-row">
+            <i class="legend-dot not-helpful"></i>无帮助
+            <b>{{ hover.notHelpful }}</b>
+          </div>
+        </div>
+      </div>
     </div>
 
     <!-- 最近反馈 -->
@@ -117,16 +168,21 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { getFeedbackStats, type FeedbackStats } from '@/api/feedback'
 
 const days = ref(30)
 const loading = ref(false)
 const stats = ref<FeedbackStats | null>(null)
+const updatedAt = ref('')
 
 const timeFormatter = new Intl.DateTimeFormat('zh-CN', {
   year: 'numeric', month: '2-digit', day: '2-digit',
   hour: '2-digit', minute: '2-digit', hour12: false,
+})
+
+const clockFormatter = new Intl.DateTimeFormat('zh-CN', {
+  hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
 })
 
 function formatTime(ts: string | null) {
@@ -143,6 +199,7 @@ async function fetchStats() {
   loading.value = true
   try {
     stats.value = await getFeedbackStats(days.value)
+    updatedAt.value = clockFormatter.format(new Date())
   } catch (e: any) {
     stats.value = null
     console.error('[Stats] fetchStats failed:', e?.response?.data?.detail || e?.message || e)
@@ -166,15 +223,29 @@ const typeBars = computed(() => {
     }))
 })
 
-// ── 折线图几何计算（纯 SVG，不引图表依赖） ──
-const svgWidth = 720
-const svgHeight = 220
-const padLeft = 44
-const padRight = 16
-const padTop = 14
-const padBottom = 26
-
 const trendRows = computed(() => stats.value?.trend ?? [])
+
+const totalHelpful = computed(() => trendRows.value.reduce((sum, r) => sum + r.helpful, 0))
+const totalNotHelpful = computed(() => trendRows.value.reduce((sum, r) => sum + r.not_helpful, 0))
+
+// ── 折线图几何计算（纯 SVG，不引图表依赖） ──
+const svgHeight = 240
+const padLeft = 44
+const padRight = 20
+const padTop = 16
+const padBottom = 30
+
+/** 画布宽度跟随容器，保证 1:1 像素坐标（文字不会被拉伸） */
+const chartWrap = ref<HTMLElement | null>(null)
+const svgWidth = ref(720)
+let observer: ResizeObserver | null = null
+
+function measure() {
+  const el = chartWrap.value
+  if (!el) return
+  const width = Math.max(320, Math.round(el.clientWidth))
+  if (Math.abs(width - svgWidth.value) > 1) svgWidth.value = width
+}
 
 const maxValue = computed(() => {
   const values = trendRows.value.flatMap(r => [r.helpful, r.not_helpful])
@@ -193,7 +264,7 @@ const gridLines = computed(() => {
 
 function xOf(index: number): number {
   const count = trendRows.value.length
-  const usable = svgWidth - padLeft - padRight
+  const usable = svgWidth.value - padLeft - padRight
   if (count <= 1) return padLeft + usable / 2
   return padLeft + (usable / (count - 1)) * index
 }
@@ -203,20 +274,34 @@ function yOf(value: number): number {
   return padTop + usable * (1 - value / maxValue.value)
 }
 
-function buildPoints(key: 'helpful' | 'not_helpful') {
-  return trendRows.value
-    .map((row, i) => `${xOf(i)},${yOf(row[key])}`)
+function buildLine(key: 'helpful' | 'not_helpful') {
+  const rows = trendRows.value
+  if (rows.length === 0) return ''
+  if (rows.length === 1) {
+    const y = yOf(rows[0][key])
+    return `M ${padLeft} ${y} L ${svgWidth.value - padRight} ${y}`
+  }
+  return rows
+    .map((row, i) => `${i === 0 ? 'M' : 'L'} ${xOf(i)} ${yOf(row[key])}`)
     .join(' ')
 }
 
-function buildDots(key: 'helpful' | 'not_helpful') {
-  return trendRows.value.map((row, i) => ({ x: xOf(i), y: yOf(row[key]) }))
+function buildArea(key: 'helpful' | 'not_helpful') {
+  const rows = trendRows.value
+  if (rows.length === 0) return ''
+  const baseline = svgHeight - padBottom
+  const first = xOf(0)
+  const last = xOf(rows.length - 1)
+  const body = rows
+    .map((row, i) => `${i === 0 ? 'M' : 'L'} ${xOf(i)} ${yOf(row[key])}`)
+    .join(' ')
+  return `${body} L ${rows.length === 1 ? svgWidth.value - padRight : last} ${baseline} L ${first} ${baseline} Z`
 }
 
-const helpfulPoints = computed(() => buildPoints('helpful'))
-const notHelpfulPoints = computed(() => buildPoints('not_helpful'))
-const helpfulDots = computed(() => buildDots('helpful'))
-const notHelpfulDots = computed(() => buildDots('not_helpful'))
+const helpfulLine = computed(() => buildLine('helpful'))
+const notHelpfulLine = computed(() => buildLine('not_helpful'))
+const helpfulArea = computed(() => buildArea('helpful'))
+const notHelpfulArea = computed(() => buildArea('not_helpful'))
 
 /** x 轴标签：最多 6 个，避免密集重叠 */
 const xLabels = computed(() => {
@@ -229,12 +314,79 @@ const xLabels = computed(() => {
     .map(({ i, row }) => ({ x: xOf(i), text: row.date.slice(5) }))
 })
 
-onMounted(fetchStats)
+// ── 悬浮交互 ──
+const hoverIndex = ref<number | null>(null)
+
+const hover = computed(() => {
+  const idx = hoverIndex.value
+  const rows = trendRows.value
+  if (idx === null || idx < 0 || idx >= rows.length) return null
+  const row = rows[idx]
+  return {
+    index: idx,
+    date: row.date,
+    helpful: row.helpful,
+    notHelpful: row.not_helpful,
+    x: xOf(idx),
+    helpfulY: yOf(row.helpful),
+    notHelpfulY: yOf(row.not_helpful),
+  }
+})
+
+const tooltipStyle = computed(() => {
+  const h = hover.value
+  if (!h) return {}
+  const left = Math.min(Math.max(h.x, padLeft), svgWidth.value - padRight)
+  const topY = Math.min(h.helpfulY, h.notHelpfulY)
+  return {
+    left: `${left}px`,
+    top: `${Math.max(8, topY - 12)}px`,
+  }
+})
+
+function onChartMove(event: MouseEvent) {
+  const el = chartWrap.value
+  const rows = trendRows.value
+  if (!el || rows.length === 0) return
+  const rect = el.getBoundingClientRect()
+  if (rect.width === 0) return
+  // 鼠标坐标换回 svg 用户坐标
+  const x = ((event.clientX - rect.left) / rect.width) * svgWidth.value
+  const usable = svgWidth.value - padLeft - padRight
+  if (rows.length <= 1) {
+    hoverIndex.value = 0
+    return
+  }
+  const ratio = (Math.min(Math.max(x, padLeft), padLeft + usable) - padLeft) / usable
+  const idx = Math.round(ratio * (rows.length - 1))
+  hoverIndex.value = Math.min(rows.length - 1, Math.max(0, idx))
+}
+
+function onChartLeave() {
+  hoverIndex.value = null
+}
+
+onMounted(() => {
+  measure()
+  if (typeof ResizeObserver !== 'undefined' && chartWrap.value) {
+    observer = new ResizeObserver(measure)
+    observer.observe(chartWrap.value)
+  }
+  fetchStats()
+})
+
+onBeforeUnmount(() => {
+  observer?.disconnect()
+  observer = null
+})
 </script>
 
 <style scoped>
 .page-head { display: flex; align-items: center; justify-content: space-between; }
-.head-actions { display: flex; align-items: center; gap: 12px; }
+
+/* 与「运行监控」的 monitor-toolbar 完全一致：标题下方、12px 间距、primary 按钮 */
+.monitor-toolbar { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+.toolbar-updated { font-size: 12px; color: var(--chat-source-muted); }
 
 .stat-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px; margin-bottom: 18px; }
 .stat-card {
@@ -256,26 +408,61 @@ onMounted(fetchStats)
 .type-bars { display: flex; flex-direction: column; gap: 10px; }
 .type-bar-row { display: flex; align-items: center; gap: 12px; }
 .type-bar-label { width: 110px; font-size: 13px; color: var(--chat-popup-text); flex-shrink: 0; }
-.type-bar-label.top { color: var(--chat-source-link); font-weight: 600; }
+.type-bar-label.top { color: var(--chart-not-helpful); font-weight: 600; }
 .type-bar-track { flex: 1; height: 10px; background: var(--chat-source-bg); border-radius: 999px; overflow: hidden; }
-.type-bar-fill { height: 100%; background: var(--chat-source-muted); border-radius: 999px; transition: width 0.3s; }
-.type-bar-fill.top { background: var(--chat-source-link); }
+.type-bar-fill { height: 100%; background: var(--chart-not-helpful-soft); border-radius: 999px; transition: width 0.3s; }
+.type-bar-fill.top { background: var(--chart-not-helpful); }
 .type-bar-count { width: 40px; text-align: right; font-size: 13px; color: var(--chat-popup-text); }
 
-.legend { display: flex; align-items: center; gap: 14px; font-size: 12px; color: var(--chat-source-muted); }
+.legend { display: flex; align-items: center; gap: 16px; font-size: 12px; color: var(--chat-source-muted); }
 .legend-item { display: inline-flex; align-items: center; gap: 6px; }
-.dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
-.dot.helpful { background: var(--chat-source-link); }
-.dot.not-helpful { background: #f59e0b; }
+.legend-total { font-size: 12px; font-weight: 600; color: var(--chat-popup-text); }
+.legend-line { width: 14px; height: 3px; border-radius: 2px; display: inline-block; }
+.legend-line.helpful { background: var(--chart-helpful); }
+.legend-line.not-helpful { background: var(--chart-not-helpful); }
+.legend-dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+.legend-dot.helpful { background: var(--chart-helpful); }
+.legend-dot.not-helpful { background: var(--chart-not-helpful); }
 
-.trend-svg { width: 100%; height: 220px; display: block; }
-.grid-line { stroke: var(--chat-popup-border); stroke-width: 1; stroke-dasharray: 3 4; }
-.axis-text { font-size: 10px; fill: var(--chat-source-muted); }
-.line { fill: none; stroke-width: 2; }
-.line.helpful { stroke: var(--chat-source-link); }
-.line.not-helpful { stroke: #f59e0b; }
-.dot-helpful { fill: var(--chat-source-link); }
-.dot-not-helpful { fill: #f59e0b; }
+.trend-wrap { position: relative; width: 100%; }
+.trend-svg { display: block; width: 100%; height: 240px; overflow: visible; }
+
+.grid-line { stroke: var(--chart-grid); stroke-width: 1; }
+.grid-line.baseline { stroke: var(--chat-popup-border); }
+.axis-text { font-size: 11px; fill: var(--chart-axis-text); }
+.hover-line { stroke: var(--chart-axis-text); stroke-width: 1; stroke-dasharray: 4 3; opacity: 0.6; }
+
+.line { fill: none; stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round; }
+.line.helpful { stroke: var(--chart-helpful); }
+.line.not-helpful { stroke: var(--chart-not-helpful); }
+.area { stroke: none; }
+.area.helpful { fill: url(#fillHelpful); }
+.area.not-helpful { fill: url(#fillNotHelpful); }
+.grad-helpful-top { stop-color: var(--chart-helpful); stop-opacity: 0.22; }
+.grad-helpful-bottom { stop-color: var(--chart-helpful); stop-opacity: 0; }
+.grad-not-helpful-top { stop-color: var(--chart-not-helpful); stop-opacity: 0.22; }
+.grad-not-helpful-bottom { stop-color: var(--chart-not-helpful); stop-opacity: 0; }
+
+.dot-helpful { fill: var(--chart-helpful); stroke: var(--chat-popup-bg); stroke-width: 2; }
+.dot-not-helpful { fill: var(--chart-not-helpful); stroke: var(--chat-popup-bg); stroke-width: 2; }
+
+.chart-tooltip {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  min-width: 132px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--chart-tooltip-bg);
+  border: 1px solid var(--chat-popup-border);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12);
+  font-size: 12px;
+  color: var(--chat-popup-text);
+  pointer-events: none;
+  z-index: 2;
+}
+.tooltip-date { font-size: 11px; color: var(--chat-source-muted); margin-bottom: 4px; }
+.tooltip-row { display: flex; align-items: center; gap: 6px; line-height: 1.8; }
+.tooltip-row b { margin-left: auto; font-weight: 600; color: var(--chat-layout-text); }
 
 .table-wrap { background: var(--chat-popup-bg); border-radius: 8px; overflow: hidden; }
 .empty-hint { text-align: center; padding: 32px 0; color: var(--chat-copy-text); font-size: 13px; }

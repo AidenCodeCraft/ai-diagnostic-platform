@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.database import session as session_module
@@ -55,10 +55,21 @@ def approve(profile_id: int, db: Session = Depends(get_db_session)) -> Dict[str,
 
 
 @router.post("/{profile_id}/reject")
-def reject(profile_id: int, db: Session = Depends(get_db_session)) -> Dict[str, Any]:
-    """审核驳回：删除候选及其草稿知识条目。"""
+def reject(
+    profile_id: int,
+    payload: Optional[Dict[str, Any]] = Body(default=None),
+    db: Session = Depends(get_db_session),
+) -> Dict[str, Any]:
+    """审核驳回：把候选与草稿条目置为 archived（软删除留痕）。
+
+    驳回不物理删除：审核队列需要继续展示「已驳回」的记录，且归档状态
+    天然退出检索与自进化去重，同一问题后续可以再次生成新候选。
+    """
+    reason = None
+    if isinstance(payload, dict):
+        reason = payload.get("reason") or payload.get("reject_reason")
     try:
-        KnowledgeProfileService(db).reject(profile_id)
+        profile = KnowledgeProfileService(db).reject(profile_id, reason=reason)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    return {"ok": True}
+    return {"ok": True, "status": profile.status, "reject_reason": profile.reject_reason}

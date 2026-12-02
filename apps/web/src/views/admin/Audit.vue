@@ -2,7 +2,6 @@
   <div class="admin-page audit-page">
     <div class="page-head">
       <h2 class="page-title">内容审核</h2>
-      <el-button class="head-refresh" size="small" :loading="loading" @click="fetchItems">刷新</el-button>
     </div>
 
     <!-- 工具栏 -->
@@ -23,6 +22,8 @@
         @clear="reload" @keyup.enter="reload">
         <template #prefix><el-icon><Search /></el-icon></template>
       </el-input>
+      <!-- 与「用户管理」的「新建用户」按钮同款：primary + 默认尺寸 -->
+      <el-button type="primary" :loading="loading" @click="fetchItems">刷新</el-button>
       <el-button v-if="selection.length" size="small" type="primary" plain @click="openBatchApprove">
         批量通过（{{ selection.length }}）
       </el-button>
@@ -101,7 +102,8 @@
         </div>
         <div class="detail-block">
           <div class="detail-label">当时的回答</div>
-          <pre class="detail-pre">{{ current.answer_excerpt || '—' }}</pre>
+          <div v-if="current.answer_excerpt" class="md-body" v-html="renderMarkdown(current.answer_excerpt)"></div>
+          <div v-else class="detail-text">—</div>
         </div>
         <div v-if="current.content" class="detail-block">
           <div class="detail-label">用户补充说明</div>
@@ -226,6 +228,7 @@ import {
   checkApproval, approveReviewItem, rejectReviewItem, batchReviewItems,
   type ApprovalCheck, type FeedbackType, type KnowledgePathNode, type ReviewItem,
 } from '@/api/feedback'
+import { renderMarkdown } from '@/utils/markdown'
 
 const items = ref<ReviewItem[]>([])
 const total = ref(0)
@@ -504,7 +507,12 @@ async function submitReject() {
       ElMessage.success('已驳回')
     }
     rejectVisible.value = false
+    // 驳回后记录仍留在列表（软删除，状态转「已驳回」）：
+    // 若继续沿用「待审核」筛选行会立刻消失，因此这里切到「已驳回」视图。
+    filters.status = 'rejected'
+    page.value = 1
     await fetchItems()
+    ElMessage.info('已切换到「已驳回」列表，可在此查看或重新通过')
   } catch (e: any) {
     ElMessage.error(e?.response?.data?.detail || '操作失败')
   } finally {
@@ -517,7 +525,6 @@ onMounted(fetchItems)
 
 <style scoped>
 .page-head { display: flex; align-items: center; justify-content: space-between; }
-.head-refresh { margin-left: auto; }
 
 .audit-toolbar { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
 .toolbar-total { margin-left: auto; font-size: 13px; color: var(--chat-source-muted); }
@@ -547,6 +554,92 @@ onMounted(fetchItems)
   border: 1px solid var(--chat-source-border); border-radius: 8px;
   padding: 12px; font-size: 12px; line-height: 1.6; white-space: pre-wrap; margin: 0;
 }
+
+/* 「当时的回答」按 Markdown 渲染 —— 样式与对话界面回答一致，避免同一段内容
+   在审核页和会话页呈现两套排版 */
+.md-body {
+  max-height: 46vh;
+  overflow: auto;
+  background: var(--chat-source-bg);
+  border: 1px solid var(--chat-source-border);
+  border-radius: 8px;
+  padding: 14px 16px;
+  font-size: 13px;
+  line-height: 1.75;
+  color: var(--chat-msg-text);
+  word-break: break-word;
+}
+.md-body :deep(h1), .md-body :deep(h2) { font-size: 17px; font-weight: 600; margin: 16px 0 8px; line-height: 1.4; }
+.md-body :deep(h1:first-child), .md-body :deep(h2:first-child) { margin-top: 0; }
+.md-body :deep(h3) { font-size: 15px; font-weight: 600; margin: 14px 0 6px; }
+.md-body :deep(h4), .md-body :deep(h5), .md-body :deep(h6) { font-size: 14px; font-weight: 600; margin: 12px 0 6px; }
+.md-body :deep(p) { margin: 6px 0; }
+.md-body :deep(ul), .md-body :deep(ol) { margin: 6px 0; padding-left: 22px; }
+.md-body :deep(li) { margin: 3px 0; }
+.md-body :deep(strong) { font-weight: 600; }
+.md-body :deep(em) { font-style: italic; }
+.md-body :deep(a) { color: var(--chat-source-link); text-decoration: none; }
+.md-body :deep(a:hover) { text-decoration: underline; }
+.md-body :deep(hr) { border: none; border-top: 1px solid var(--chat-msg-table-border); margin: 14px 0; }
+.md-body :deep(code) {
+  background: var(--chat-msg-code-bg);
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-family: Consolas, Monaco, 'Courier New', monospace;
+  font-size: 12px;
+}
+.md-body :deep(.code-block-wrapper) {
+  margin: 10px 0;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--chat-msg-pre-border);
+  background: var(--chat-msg-pre-bg);
+}
+.md-body :deep(.code-block-header) {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 6px 12px;
+  background: rgba(255, 255, 255, 0.06);
+  border-bottom: 1px solid var(--chat-msg-pre-border);
+}
+.md-body :deep(.code-block-lang) {
+  font-size: 11px; font-weight: 600; letter-spacing: 0.4px;
+  text-transform: uppercase; color: var(--chat-msg-pre-text); opacity: 0.7;
+}
+.md-body :deep(.code-block-copy) {
+  display: inline-flex; align-items: center; justify-content: center;
+  border: none; background: transparent; cursor: pointer;
+  color: var(--chat-msg-pre-text); opacity: 0.6;
+  padding: 4px; border-radius: 4px; transition: opacity 0.15s, background 0.15s;
+}
+.md-body :deep(.code-block-copy:hover) { opacity: 1; background: rgba(255, 255, 255, 0.1); }
+.md-body :deep(.code-block-copy.copied) { color: #10b981; opacity: 1; }
+.md-body :deep(.code-block-wrapper pre) {
+  margin: 0; padding: 14px 16px; overflow-x: auto;
+  background: transparent; color: var(--chat-msg-pre-text);
+}
+.md-body :deep(.code-block-wrapper pre code) {
+  background: transparent; padding: 0; border-radius: 0;
+  font-size: 12.5px; line-height: 1.6; color: inherit;
+}
+.md-body :deep(.table-wrapper) {
+  margin: 10px 0; overflow-x: auto;
+  border: 1px solid var(--chat-msg-table-border); border-radius: 6px;
+}
+.md-body :deep(table) { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.md-body :deep(thead) { background: var(--chat-msg-table-head-bg); }
+.md-body :deep(th) {
+  padding: 8px 12px; text-align: left; font-weight: 600;
+  color: var(--chat-msg-text); white-space: nowrap;
+  border-bottom: 1px solid var(--chat-msg-table-border);
+}
+.md-body :deep(td) { padding: 7px 12px; border-bottom: 1px solid var(--chat-msg-table-border); }
+.md-body :deep(tr:last-child td) { border-bottom: none; }
+.md-body :deep(blockquote) {
+  margin: 10px 0; padding: 4px 0 4px 12px;
+  border-left: 3px solid var(--chat-msg-blockquote-border);
+  color: var(--chat-msg-blockquote-text);
+}
+.md-body :deep(img.kb-image) { max-width: 100%; border-radius: 6px; margin: 8px 0; }
 
 .approve-hint { font-size: 12px; color: var(--chat-source-muted); margin-bottom: 12px; line-height: 1.7; }
 .path-picker {

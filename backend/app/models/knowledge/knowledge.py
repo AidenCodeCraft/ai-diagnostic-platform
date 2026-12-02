@@ -118,8 +118,11 @@ class KnowledgeDiagnosisProfile(Base):
     solution = Column(Text, nullable=True)
     # 可信度（自进化权重）
     confidence = Column(Float, default=0.8)
-    status = Column(String(20), default="active")  # draft / active / archived
+    status = Column(String(20), default="active")  # draft / active / archived(rejected)
     source = Column(String(20), default="manual")  # manual / ai_candidate
+    # 审核驳回留痕：status 置 archived 而不是删除行，驳回后可回溯原因
+    reject_reason = Column(Text, nullable=True)
+    rejected_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     updated_at = Column(
         DateTime,

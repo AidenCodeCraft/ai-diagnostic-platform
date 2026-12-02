@@ -407,6 +407,122 @@ html[data-theme='dark'] {
   box-shadow: 0 16px 48px rgba(0, 0, 0, 0.4);
 }
 
+/* ============================================================
+   图表色板
+   数据可视化只用这两组色：蓝=正面/有帮助，橙=负面/无帮助。
+   明暗主题各给一套，页面里不再出现硬编码色值。
+   ============================================================ */
+:root {
+  --chart-helpful: #2563eb;
+  --chart-helpful-soft: rgba(37, 99, 235, 0.12);
+  --chart-not-helpful: #f59e0b;
+  --chart-not-helpful-soft: rgba(245, 158, 11, 0.14);
+  --chart-grid: #eef0f3;
+  --chart-axis-text: #9ca3af;
+  --chart-tooltip-bg: #ffffff;
+}
+
+[data-theme='dark'] {
+  --chart-helpful: #60a5fa;
+  --chart-helpful-soft: rgba(96, 165, 250, 0.18);
+  --chart-not-helpful: #fbbf24;
+  --chart-not-helpful-soft: rgba(251, 191, 36, 0.18);
+  --chart-grid: #2f3034;
+  --chart-axis-text: #8b93a3;
+  --chart-tooltip-bg: #26272b;
+}
+
+/* ============================================================
+   代码块语法高亮（highlight.js token）
+   代码块底色在明暗两套主题下都偏深，因此这里用一套亮色 token 配色即可，
+   深色主题只做轻微提亮，避免出现「暗底暗字」。变量集中定义，方便以后换肤。
+   ============================================================ */
+:root {
+  --chat-hljs-keyword: #c792ea;
+  --chat-hljs-string: #a5e075;
+  --chat-hljs-number: #f78c6c;
+  --chat-hljs-comment: #7c8495;
+  --chat-hljs-function: #82aaff;
+  --chat-hljs-type: #ffcb6b;
+  --chat-hljs-attr: #f07178;
+  --chat-hljs-variable: #eeffff;
+}
+
+[data-theme='dark'] {
+  --chat-hljs-keyword: #c792ea;
+  --chat-hljs-string: #a5e075;
+  --chat-hljs-number: #f78c6c;
+  --chat-hljs-comment: #8b93a3;
+  --chat-hljs-function: #82aaff;
+  --chat-hljs-type: #ffcb6b;
+  --chat-hljs-attr: #f07178;
+  --chat-hljs-variable: #eeffff;
+}
+
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-literal,
+.hljs-built_in,
+.hljs-name {
+  color: var(--chat-hljs-keyword);
+}
+
+.hljs-string,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-addition,
+.hljs-meta .hljs-string {
+  color: var(--chat-hljs-string);
+}
+
+.hljs-number,
+.hljs-regexp,
+.hljs-link,
+.hljs-deletion {
+  color: var(--chat-hljs-number);
+}
+
+.hljs-comment,
+.hljs-quote,
+.hljs-meta {
+  color: var(--chat-hljs-comment);
+  font-style: italic;
+}
+
+.hljs-title,
+.hljs-title.function_,
+.hljs-section,
+.hljs-selector-id {
+  color: var(--chat-hljs-function);
+}
+
+.hljs-type,
+.hljs-class .hljs-title,
+.hljs-title.class_,
+.hljs-params,
+.hljs-title.inherited__ {
+  color: var(--chat-hljs-type);
+}
+
+.hljs-attr,
+.hljs-attribute,
+.hljs-variable,
+.hljs-template-variable,
+.hljs-selector-attr,
+.hljs-selector-class,
+.hljs-selector-pseudo {
+  color: var(--chat-hljs-attr);
+}
+
+.hljs-variable.language_,
+.hljs-doctag,
+.hljs-tag {
+  color: var(--chat-hljs-variable);
+}
+
+.hljs-emphasis { font-style: italic; }
+.hljs-strong { font-weight: 600; }
+
 [data-theme='dark'] .el-dialog.admin-dialog .el-dialog__title {
   color: var(--chat-layout-text);
 }

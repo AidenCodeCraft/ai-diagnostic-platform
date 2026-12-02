@@ -80,15 +80,29 @@ class KnowledgeProfileService:
             .all()
         )
 
-    def list_drafts_with_docs(self) -> List[Dict[str, Any]]:
-        """审核队列：草稿剧本 + 其对应知识条目信息。"""
-        rows = (
+    def list_drafts_with_docs(
+        self,
+        statuses: Optional[List[str]] = None,
+        sources: Optional[List[str]] = None,
+    ) -> List[Dict[str, Any]]:
+        """审核队列：候选剧本 + 其对应知识条目信息。
+
+        Args:
+            statuses: 要包含的剧本状态。默认只取 `draft`（待审核）。
+                审核页需要同时看到已驳回内容时传入
+                `["draft", "archived"]`；查看已通过时传 `["active"]`。
+            sources: 要包含的来源。默认不过滤；传 `["ai_candidate"]`
+                可避免把人工维护的知识条目卷进审核队列。
+        """
+        query = (
             self.db.query(KnowledgeDiagnosisProfile, KnowledgeDocument)
             .join(KnowledgeDocument, KnowledgeDiagnosisProfile.doc_id == KnowledgeDocument.id)
-            .filter(KnowledgeDiagnosisProfile.status == "draft")
-            .order_by(KnowledgeDiagnosisProfile.created_at.desc())
-            .all()
         )
+        wanted = [s for s in (statuses or ["draft"]) if s]
+        query = query.filter(KnowledgeDiagnosisProfile.status.in_(wanted))
+        if sources:
+            query = query.filter(KnowledgeDiagnosisProfile.source.in_([s for s in sources if s]))
+        rows = query.order_by(KnowledgeDiagnosisProfile.created_at.desc()).all()
         doc_ids = [int(doc.id) for _, doc in rows]
         meta_map: Dict[int, float] = {}
         if doc_ids:
@@ -187,24 +201,31 @@ class KnowledgeProfileService:
         self.db.refresh(profile)
         return profile
 
-    def reject(self, profile_id: int) -> None:
-        """驳回候选：删除剧本；自进化候选连同其草稿知识条目一并删除。"""
+    def reject(self, profile_id: int, reason: Optional[str] = None) -> KnowledgeDiagnosisProfile:
+        """驳回候选：软删除留痕，不物理删除。
+
+        剧本状态改为 `archived`、对应知识条目同步 `archived`（自然退出检索与
+        自进化去重集合），并记录驳回原因与时间，使审核队列仍能展示「已驳回」。
+        若该候选此前已被通过（剧本 `active`），同样降级为 `archived` 以撤销入库。
+        """
         profile = self.get_by_id(profile_id)
-        doc = None
-        if (profile.source or "") == "ai_candidate":
-            doc = (
-                self.db.query(KnowledgeDocument)
-                .filter(
-                    KnowledgeDocument.id == profile.doc_id,
-                    KnowledgeDocument.status == "draft",
-                )
-                .first()
-            )
-        self.db.delete(profile)
-        self.db.flush()
-        if doc is not None:
-            self.db.delete(doc)
+        now = datetime.now(timezone.utc)
+        profile.status = "archived"
+        profile.reject_reason = (str(reason).strip()[:500] if reason else None) or None
+        profile.rejected_at = now
+        profile.updated_at = now
+        doc = (
+            self.db.query(KnowledgeDocument)
+            .filter(KnowledgeDocument.id == profile.doc_id)
+            .first()
+        )
+        if doc is not None and (doc.status or "") != "archived":
+            doc.status = "archived"
+            doc.updated_at = now
         self.db.commit()
+        self.db.refresh(profile)
+        logger.info("[ProfileService] archived doc=%d profile=%s", profile.doc_id, profile.id)
+        return profile
 
     # ------------------------------------------------------------------
     # 序列化
@@ -226,5 +247,7 @@ class KnowledgeProfileService:
             "confidence": profile.confidence if profile.confidence is not None else 0.8,
             "status": profile.status or "active",
             "source": profile.source or "manual",
+            "reject_reason": profile.reject_reason,
+            "rejected_at": profile.rejected_at.isoformat() if profile.rejected_at else None,
             "created_at": profile.created_at.isoformat() if profile.created_at else None,
         }
