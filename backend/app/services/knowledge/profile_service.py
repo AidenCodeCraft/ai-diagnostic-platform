@@ -184,9 +184,15 @@ class KnowledgeProfileService:
     # ------------------------------------------------------------------
 
     def approve(self, profile_id: int) -> KnowledgeDiagnosisProfile:
-        """审核通过：激活剧本与其对应知识条目，并提升置信度。"""
+        """审核通过：激活剧本与其对应知识条目，并提升置信度。
+
+        若此前被驳回过（`archived`），再次通过会一并清除驳回痕迹，
+        让队列中的状态从「已驳回」回到「已通过」。
+        """
         profile = self.get_by_id(profile_id)
         profile.status = "active"
+        profile.reject_reason = None
+        profile.rejected_at = None
         profile.confidence = min(1.0, (profile.confidence or 0.3) + 0.2)
         profile.updated_at = datetime.now(timezone.utc)
         doc = (

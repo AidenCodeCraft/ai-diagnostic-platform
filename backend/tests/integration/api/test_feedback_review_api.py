@@ -363,6 +363,15 @@ def test_rejected_distill_candidate_can_be_approved_again(client, admin_headers)
     try:
         doc = db.query(KnowledgeDocument).filter(KnowledgeDocument.id == doc_id).first()
         assert doc.status == "active"
+        profile = (
+            db.query(KnowledgeDiagnosisProfile)
+            .filter(KnowledgeDiagnosisProfile.id == profile_id)
+            .first()
+        )
+        # 再次通过需清除驳回痕迹，状态回到「已通过」
+        assert profile.status == "active"
+        assert profile.reject_reason is None
+        assert profile.rejected_at is None
     finally:
         db.close()
 
