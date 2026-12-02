@@ -11,11 +11,13 @@ from __future__ import annotations
 
 import logging
 import re
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import func, or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db_session, require_admin
@@ -31,6 +33,22 @@ router = APIRouter(
 )
 
 _ATTACHMENT_RE = re.compile(r"\[上传文件:\s*(.+?)\]")
+
+
+def _iso_utc(value: Optional[datetime]) -> Optional[str]:
+    """把数据库里的时间统一序列化成显式 UTC（ISO8601，带 +00:00）。
+
+    库里 ``created_at`` / ``updated_at`` 是 ``timestamp without time zone``，
+    写入时用的都是 ``datetime.now(timezone.utc)``，也就是 naive UTC。
+    这里补上 ``tzinfo=UTC``，让前端无需猜时区即可换算北京时间。
+    """
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    else:
+        value = value.astimezone(timezone.utc)
+    return value.isoformat()
 
 
 def _attachment_names(content: Optional[str]) -> List[str]:
@@ -68,8 +86,8 @@ def _serialize_session(
         "status_label": "已弃用" if session.is_deleted else "进行中",
         "has_attachment": bool(has_attachment),
         "message_count": message_count,
-        "last_active_at": last_active.isoformat() if last_active else None,
-        "created_at": session.created_at.isoformat() if session.created_at else None,
+        "last_active_at": _iso_utc(last_active),
+        "created_at": _iso_utc(session.created_at),
     }
 
 
@@ -79,7 +97,7 @@ def _log_reference(log: Log) -> Dict[str, Any]:
         "filename": log.filename,
         "size": log.size,
         "status": log.status,
-        "created_at": log.created_at.isoformat() if log.created_at else None,
+        "created_at": _iso_utc(log.created_at),
     }
 
 
@@ -97,7 +115,7 @@ def _serialize_message(msg: ChatMessage, logs_by_id: Dict[int, Log]) -> Dict[str
         "image_ids": [int(v) for v in image_ids if isinstance(v, int)],
         "attachment_names": _attachment_names(msg.content),
         "attachment": _log_reference(attachment_log) if attachment_log else None,
-        "created_at": msg.created_at.isoformat() if msg.created_at else None,
+        "created_at": _iso_utc(msg.created_at),
     }
 
 
@@ -303,16 +321,42 @@ def download_image(
 def delete_conversation(
     session_id: int, db: Session = Depends(get_db_session)
 ) -> Response:
-    """物理删除对话。仅在系统参数 allow_session_hard_delete=true 时允许。"""
+    """物理删除对话。
+
+    两条前置条件（前端禁用按钮只是体验优化，服务端必须独立校验）：
+    1. 系统参数 ``allow_session_hard_delete=true``；
+    2. 对话必须已由用户在对话界面删除（``is_deleted=true``），进行中的对话不允许直接删，
+       否则会绕过用户的删除意图把在用对话清掉。
+    """
     config = get_system_config()
     if not config.get("allow_session_hard_delete"):
         raise HTTPException(
             status_code=403,
             detail="系统参数未开启「允许删除对话」，当前仅支持将对话标记为已弃用",
         )
+
+    session = (
+        db.query(ChatSession).filter(ChatSession.id == session_id).first()
+    )
+    if not session:
+        raise HTTPException(status_code=404, detail="conversation not found")
+    if not session.is_deleted:
+        raise HTTPException(
+            status_code=409,
+            detail="该对话仍在进行中，只有用户在对话界面删除（已弃用）后才能物理删除",
+        )
+
     try:
         ChatService(db).hard_delete_session(session_id)
     except ValueError:
         raise HTTPException(status_code=404, detail="conversation not found")
+    except IntegrityError as exc:
+        db.rollback()
+        logger.warning(
+            "[admin] conversation hard delete blocked id=%s: %s", session_id, exc
+        )
+        raise HTTPException(
+            status_code=409, detail="该对话仍被其他数据引用，无法删除"
+        )
     logger.info("[admin] conversation hard deleted id=%s", session_id)
     return Response(status_code=204)

@@ -1,6 +1,23 @@
 """管理后台「日志」页：对话列表 / 详情 / 附件下载 / 物理删除（受系统参数控制）。"""
 
+from datetime import datetime, timezone
+
 import pytest
+
+
+def _mark_deleted(session_id: int) -> None:
+    """模拟用户在对话界面删除：只置软删除标记，不动物理数据。"""
+    from app.database import session as session_module
+    from app.models import ChatSession
+
+    db = session_module.SessionLocal()
+    try:
+        session = db.query(ChatSession).filter(ChatSession.id == session_id).first()
+        session.is_deleted = True
+        session.deleted_at = datetime.now(timezone.utc)
+        db.commit()
+    finally:
+        db.close()
 
 
 @pytest.fixture
@@ -102,13 +119,14 @@ def test_hard_delete_blocked_by_default(client, admin_headers, conversation_data
 def test_hard_delete_allowed_when_system_flag_enabled(
     client, admin_headers, conversation_data, monkeypatch
 ):
-    """系统参数开启后允许物理删除。"""
+    """系统参数开启后，已弃用的对话允许物理删除。"""
     import app.api.admin.conversations as conv_module
 
     monkeypatch.setattr(
         conv_module, "get_system_config", lambda: {"allow_session_hard_delete": True}
     )
     session_id = conversation_data["session_id"]
+    _mark_deleted(session_id)
     resp = client.delete(f"/api/v1/admin/conversations/{session_id}", headers=admin_headers)
     assert resp.status_code == 204
 
@@ -121,6 +139,100 @@ def test_hard_delete_allowed_when_system_flag_enabled(
         assert db.query(ChatMessage).filter(ChatMessage.session_id == session_id).count() == 0
     finally:
         db.close()
+
+
+def test_hard_delete_rejected_for_active_conversation(
+    client, admin_headers, conversation_data, monkeypatch
+):
+    """进行中的对话不允许物理删除，必须先在对话界面删除（软删除）。"""
+    import app.api.admin.conversations as conv_module
+
+    monkeypatch.setattr(
+        conv_module, "get_system_config", lambda: {"allow_session_hard_delete": True}
+    )
+    session_id = conversation_data["session_id"]
+    resp = client.delete(f"/api/v1/admin/conversations/{session_id}", headers=admin_headers)
+    assert resp.status_code == 409
+    assert "进行中" in resp.json()["detail"]
+
+    from app.database import session as session_module
+    from app.models import ChatSession
+
+    db = session_module.SessionLocal()
+    try:
+        assert db.query(ChatSession).filter(ChatSession.id == session_id).count() == 1
+    finally:
+        db.close()
+
+
+def test_hard_delete_clears_trace_and_feedback_references(
+    client, admin_headers, conversation_data, monkeypatch
+):
+    """删除会话前先摘掉黄金集与反馈对轨迹/消息的引用，避免外键 500。"""
+    import app.api.admin.conversations as conv_module
+    from app.database import session as session_module
+    from app.models import (
+        AnswerFeedback,
+        ChatMessage,
+        GoldenSample,
+        RetrievalTrace,
+    )
+
+    session_id = conversation_data["session_id"]
+    db = session_module.SessionLocal()
+    try:
+        message_id = (
+            db.query(ChatMessage.id).filter(ChatMessage.session_id == session_id).first()[0]
+        )
+        trace = RetrievalTrace(
+            session_id=session_id, message_id=message_id, question="设备为什么重启"
+        )
+        db.add(trace)
+        db.commit()
+        db.refresh(trace)
+
+        sample = GoldenSample(question="设备为什么重启", trace_id=trace.id)
+        feedback = AnswerFeedback(
+            session_id=session_id,
+            message_id=message_id,
+            user_id=3,
+            kind="answer",
+            question="设备为什么重启",
+        )
+        db.add_all([sample, feedback])
+        db.commit()
+        sample_id, feedback_id, trace_id = sample.id, feedback.id, trace.id
+    finally:
+        db.close()
+
+    monkeypatch.setattr(
+        conv_module, "get_system_config", lambda: {"allow_session_hard_delete": True}
+    )
+    _mark_deleted(session_id)
+    resp = client.delete(f"/api/v1/admin/conversations/{session_id}", headers=admin_headers)
+    assert resp.status_code == 204
+
+    db = session_module.SessionLocal()
+    try:
+        assert db.query(RetrievalTrace).filter(RetrievalTrace.id == trace_id).count() == 0
+        kept_sample = db.query(GoldenSample).filter(GoldenSample.id == sample_id).first()
+        assert kept_sample is not None and kept_sample.trace_id is None
+        kept_feedback = (
+            db.query(AnswerFeedback).filter(AnswerFeedback.id == feedback_id).first()
+        )
+        assert kept_feedback is not None
+        assert kept_feedback.session_id is None and kept_feedback.message_id is None
+    finally:
+        db.close()
+
+
+def test_list_times_are_explicit_utc(client, admin_headers, conversation_data):
+    """列表时间字段显式带 UTC 时区，前端才能稳定换算北京时间。"""
+    resp = client.get("/api/v1/admin/conversations", headers=admin_headers)
+    items = resp.json()["items"]
+    target = next(it for it in items if it["id"] == conversation_data["session_id"])
+    assert target["last_active_at"].endswith("+00:00")
+    assert target["created_at"].endswith("+00:00")
 
 
 def test_system_config_exposes_flag(client, admin_headers):

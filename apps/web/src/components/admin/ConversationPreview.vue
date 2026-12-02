@@ -97,14 +97,15 @@ function attachmentIcon(name: string): string {
   return '📎'
 }
 
-/** 与对话界面一致：只显示到分钟，不带时区后缀。 */
+/** 与对话界面一致：只显示到分钟、不带时区后缀；时间统一按北京时间（UTC+08:00）。 */
 function formatClock(ts: string | null | undefined): string {
   if (!ts) return ''
   const normalized = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(ts) ? ts : `${ts}Z`
-  const d = new Date(normalized)
-  if (Number.isNaN(d.getTime())) return ts
+  const parsed = new Date(normalized)
+  if (Number.isNaN(parsed.getTime())) return ts
+  const bj = new Date(parsed.getTime() + 8 * 60 * 60 * 1000)
   const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+  return `${bj.getUTCFullYear()}-${pad(bj.getUTCMonth() + 1)}-${pad(bj.getUTCDate())} ${pad(bj.getUTCHours())}:${pad(bj.getUTCMinutes())}`
 }
 
 async function copyMessage(msg: AdminConversationMessage) {

@@ -10,7 +10,15 @@ from typing import Any, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
-from app.models import ChatSession, ChatMessage, ChatImageUpload, RetrievalTrace, TokenUsage
+from app.models import (
+    AnswerFeedback,
+    ChatSession,
+    ChatMessage,
+    ChatImageUpload,
+    GoldenSample,
+    RetrievalTrace,
+    TokenUsage,
+)
 from app.services.chat.diagnostic_chat_agent import DiagnosticChatAgent
 from app.services.chat.context_manager import ContextManager
 from app.services.chat.title_generator import should_generate_title
@@ -106,17 +114,61 @@ class ChatService:
         self.db.commit()
 
     def hard_delete_session(self, session_id: int) -> None:
-        """物理删除会话及其从属数据（管理后台，受系统参数控制）。"""
+        """物理删除会话及其从属数据（管理后台，受系统参数控制）。
+
+        历史部署的外键都没有 ON DELETE 规则，必须先摘掉"外部引用"再删本会话数据，
+        否则会因外键违约返回 500：
+        - ``golden_samples.trace_id`` → ``retrieval_traces.id``：黄金集是评测资产，
+          保留样本本身，只把指向已删轨迹的引用置空；
+        - ``answer_feedbacks.session_id`` / ``message_id``：反馈行自带问题与回答
+          快照，保留用于质量统计与审核追溯，同样只置空引用；
+        - ``retrieval_traces.message_id`` / ``answer_feedbacks.message_id``
+          → ``chat_messages.id``：先删轨迹再删消息。
+        """
         s = self.get_session(session_id, include_deleted=True)
-        # 历史部署的外键没有 ON DELETE 规则：先清理引用，否则删除会话会 500。
+
+        trace_ids = [
+            row[0]
+            for row in self.db.query(RetrievalTrace.id)
+            .filter(RetrievalTrace.session_id == session_id)
+            .all()
+        ]
+        message_ids = [
+            row[0]
+            for row in self.db.query(ChatMessage.id)
+            .filter(ChatMessage.session_id == session_id)
+            .all()
+        ]
+
+        if trace_ids:
+            # 黄金集样本保留，仅断开对即将删除的检索轨迹的引用
+            self.db.query(GoldenSample).filter(
+                GoldenSample.trace_id.in_(trace_ids)
+            ).update({GoldenSample.trace_id: None}, synchronize_session=False)
+
+        if message_ids:
+            # 反馈记录自带 question / answer_excerpt 快照，保留用于统计与审核追溯
+            self.db.query(AnswerFeedback).filter(
+                AnswerFeedback.message_id.in_(message_ids)
+            ).update(
+                {AnswerFeedback.message_id: None}, synchronize_session=False
+            )
+        self.db.query(AnswerFeedback).filter(
+            AnswerFeedback.session_id == session_id
+        ).update({AnswerFeedback.session_id: None}, synchronize_session=False)
+
         self.db.query(RetrievalTrace).filter(
             RetrievalTrace.session_id == session_id,
-        ).delete()
-        self.db.query(ChatMessage).filter(ChatMessage.session_id == session_id).delete()
+        ).delete(synchronize_session=False)
+        self.db.query(ChatMessage).filter(
+            ChatMessage.session_id == session_id
+        ).delete(synchronize_session=False)
         self.db.query(ChatImageUpload).filter(
             ChatImageUpload.session_id == session_id,
-        ).delete()
-        self.db.query(TokenUsage).filter(TokenUsage.session_id == session_id).delete()
+        ).delete(synchronize_session=False)
+        self.db.query(TokenUsage).filter(
+            TokenUsage.session_id == session_id
+        ).delete(synchronize_session=False)
         self.db.delete(s)
         self.db.commit()
 

@@ -25,11 +25,20 @@
       >
         <template #prefix><el-icon><Search /></el-icon></template>
       </el-input>
-      <div class="toolbar-total">共 {{ total }} 个对话</div>
+      <el-button type="primary" @click="refresh">刷新</el-button>
     </div>
 
     <div ref="tableWrapRef" class="conv-table-wrap">
-      <el-table :data="items" stripe v-loading="loading" style="width: 100%">
+      <el-table
+        ref="tableRef"
+        :data="items"
+        stripe
+        row-key="id"
+        v-loading="loading"
+        style="width: 100%"
+        @selection-change="onSelectionChange"
+      >
+        <el-table-column type="selection" :width="colWidths.selection" />
         <el-table-column prop="id" label="ID" :width="colWidths.id" />
         <el-table-column prop="username" label="用户名" :width="colWidths.username" show-overflow-tooltip />
         <el-table-column prop="title" label="对话标题" :width="colWidths.title" show-overflow-tooltip />
@@ -43,7 +52,7 @@
         </el-table-column>
         <el-table-column label="最近对话时间" :width="colWidths.time">
           <template #default="{ row }">
-            <span class="time-cell">{{ formatUtcShort(row.last_active_at) }}</span>
+            <span class="time-cell">{{ formatBeijingTime(row.last_active_at) }}</span>
           </template>
         </el-table-column>
         <el-table-column label="附件" :width="colWidths.attach">
@@ -61,6 +70,7 @@
                   <el-dropdown-item
                     command="delete"
                     divided
+                    :disabled="!row.is_deleted"
                     style="color:var(--chat-popup-danger-hover-text)"
                   >🗑️ 删除</el-dropdown-item>
                 </el-dropdown-menu>
@@ -73,16 +83,21 @@
 
     <div v-if="!loading && items.length === 0" class="empty-hint">暂无对话记录</div>
 
-    <el-pagination
-      v-if="total > pageSize"
-      style="margin-top: 16px; justify-content: center"
-      background
-      layout="prev, pager, next"
-      :total="total"
-      :page-size="pageSize"
-      v-model:current-page="page"
-      @change="fetchList(page)"
-    />
+    <div class="conv-pager">
+      <el-pagination
+        background
+        layout="slot, prev, pager, sizes, next"
+        :total="total"
+        :page-size="pageSize"
+        :page-sizes="PAGE_SIZES"
+        :current-page="page"
+        :pager-count="7"
+        @size-change="onPageSizeChange"
+        @current-change="onPageChange"
+      >
+        <span class="pager-total">共 {{ total }} 个对话</span>
+      </el-pagination>
+    </div>
 
     <el-drawer
       v-model="detailVisible"
@@ -149,11 +164,14 @@ import {
 const items = ref<AdminConversationItem[]>([])
 const total = ref(0)
 const page = ref(1)
-const pageSize = ref(20)
+const pageSize = ref(10)
+const PAGE_SIZES = [10, 50, 100]
 const loading = ref(false)
 const keyword = ref('')
 const statusFilter = ref<'active' | 'deleted' | ''>('')
 const hardDeleteAllowed = ref(false)
+const tableRef = ref<any>(null)
+const selectedRows = ref<AdminConversationItem[]>([])
 
 const detailVisible = ref(false)
 const detailLoading = ref(false)
@@ -193,14 +211,21 @@ function onResizeEnd(_evt: MouseEvent, size: number) {
 const imageBlobs = ref<Record<number, string>>({})
 const previewImage = ref<{ url: string; filename: string } | null>(null)
 
-/** 表格里的 UTC 时间，带秒，不带时区后缀。 */
-function formatUtcShort(ts: string | null | undefined): string {
+/**
+ * 表格里的时间统一按北京时间（UTC+08:00）展示，格式 YYYY-MM-DD HH:mm:ss。
+ *
+ * 后端 `/admin/conversations` 返回的 `last_active_at` 是显式带时区的 UTC
+ * （见 `backend/app/api/admin/conversations.py::_iso_utc`）；这里先解析成
+ * Date，再整体 +8 小时按 UTC 字段渲染，避免依赖浏览器本地时区。
+ */
+function formatBeijingTime(ts: string | null | undefined): string {
   if (!ts) return '—'
   const normalized = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(ts) ? ts : `${ts}Z`
-  const d = new Date(normalized)
-  if (Number.isNaN(d.getTime())) return ts
+  const parsed = new Date(normalized)
+  if (Number.isNaN(parsed.getTime())) return ts
+  const bj = new Date(parsed.getTime() + 8 * 60 * 60 * 1000)
   const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`
+  return `${bj.getUTCFullYear()}-${pad(bj.getUTCMonth() + 1)}-${pad(bj.getUTCDate())} ${pad(bj.getUTCHours())}:${pad(bj.getUTCMinutes())}:${pad(bj.getUTCSeconds())}`
 }
 
 /* 列宽按容器宽度分配并铺满整个表格：
@@ -219,19 +244,20 @@ const tableWrapRef = ref<HTMLElement | null>(null)
 const tableWidth = ref(0)
 const colWidths = computed(() => {
   const total = Math.max(tableWidth.value || 1200, COL_MIN_TOTAL)
-  const id = 72
+  const selection = 44
+  const id = 64
   const status = 104
   const attach = 72
   const action = 64
-  const time = 180
-  const fixed = id + status + attach + action + time
+  const time = 168
+  const fixed = selection + id + status + attach + action + time
   const remaining = total - fixed
   /* 标题列：总宽 26%，限制 220~300；同时给用户名与模型列留出下限，避免模型名被挤没 */
   const title = Math.min(Math.max(Math.round(total * 0.26), 220), 300, remaining - 310)
   const rest = remaining - title
   const username = Math.max(120, Math.round(rest * 0.34))
   const model = rest - username
-  return { id, username, title, model, status, time, attach, action }
+  return { selection, id, username, title, model, status, time, attach, action }
 })
 
 let tableResizeObserver: ResizeObserver | null = null
@@ -269,13 +295,54 @@ async function fetchList(targetPage = page.value) {
     items.value = data?.items || []
     total.value = data?.total || 0
     page.value = data?.page || targetPage
+    lastRequest = { page: page.value, size: pageSize.value }
+    selectedRows.value = []
+    tableRef.value?.clearSelection?.()
   } catch (e: any) {
     items.value = []
     total.value = 0
-    ElMessage.error('获取对话列表失败：' + (e.response?.data?.detail || e.message))
+    reportRequestError('POST /admin/conversations 列表加载失败', e, {
+      page: targetPage,
+      page_size: pageSize.value,
+      keyword: keyword.value,
+      status: statusFilter.value,
+    })
   } finally {
     loading.value = false
   }
+}
+
+/** 保留当前关键词、页码与每页条数，仅重新拉当前页。 */
+function refresh() {
+  fetchList(page.value)
+}
+
+/**
+ * el-pagination 在「每页条数变化导致页码被夹紧」时会额外抛一次 current-change，
+ * 记下最近一次真正发出的请求，避免同一页被重复请求。
+ */
+let lastRequest: { page: number; size: number } | null = null
+
+function onPageChange(next: number) {
+  if (lastRequest && lastRequest.size === pageSize.value && lastRequest.page === next) {
+    return
+  }
+  page.value = next
+  fetchList(next)
+}
+
+function onPageSizeChange(next: number) {
+  pageSize.value = next
+  /* 保留当前搜索条件；原页码越界时回退到最后一页 */
+  const maxPage = Math.max(1, Math.ceil(total.value / next))
+  const target = Math.min(Math.max(1, page.value), maxPage)
+  page.value = target
+  fetchList(target)
+}
+
+function onSelectionChange(rows: AdminConversationItem[]) {
+  /* 当前只做勾选展示，不实现批量操作 */
+  selectedRows.value = rows
 }
 
 /* 输入停止 1s 自动查询；回车立即查询 */
@@ -365,9 +432,44 @@ function handleRowAction(cmd: string, row: AdminConversationItem) {
   }
 }
 
+/**
+ * 统一把失败请求打出来，方便用户按控制台信息排查。
+ * 前端提示保持可读，控制台保留接口地址、请求参数与响应体原文。
+ */
+function reportRequestError(label: string, e: any, params?: Record<string, unknown>) {
+  const status = e?.response?.status
+  const detail =
+    e?.response?.data?.detail ||
+    e?.response?.data?.message ||
+    e?.message ||
+    '未知错误'
+  console.error('[' + label + ']', {
+    url: e?.config?.baseURL
+      ? e.config.baseURL + (e.config.url || '')
+      : e?.config?.url || label,
+    method: e?.config?.method,
+    params: params || e?.config?.params,
+    status,
+    response: e?.response?.data,
+  })
+  if (status === 500) {
+    ElMessage.error(label + '：服务端内部错误（HTTP 500），已记录请求信息到控制台')
+    return
+  }
+  if (status === 403 || status === 409) {
+    ElMessage.warning(label + '：' + String(detail))
+    return
+  }
+  ElMessage.error(label + '：' + String(detail))
+}
+
 async function removeConversation(row: AdminConversationItem) {
   if (!hardDeleteAllowed.value) {
     ElMessage.warning('系统参数未开启「允许删除对话」')
+    return
+  }
+  if (!row.is_deleted) {
+    ElMessage.warning('该对话仍在进行中，只有用户在对话界面删除后才能物理删除')
     return
   }
   try {
@@ -383,9 +485,12 @@ async function removeConversation(row: AdminConversationItem) {
     await adminConversationApi.remove(row.id)
     if (detail.value?.session.id === row.id) detailVisible.value = false
     ElMessage.success('已删除')
-    await fetchList(page.value)
+    /* 删除后仍停留在当前页与当前搜索条件；当前页被删空时回到上一页 */
+    const remaining = items.value.length - 1
+    const target = remaining <= 0 && page.value > 1 ? page.value - 1 : page.value
+    await fetchList(target)
   } catch (e: any) {
-    ElMessage.error('删除失败：' + (e.response?.data?.detail || e.message))
+    reportRequestError('删除对话失败', e, { session_id: row.id })
   }
 }
 
@@ -417,10 +522,18 @@ onUnmounted(() => {
   margin-bottom: 16px;
 }
 
-.toolbar-total {
-  margin-left: auto;
+/* 分页：贴在表格右下角，顺序为「共 N 个对话 / 上一页 / 页码 / 每页条数 / 下一页」 */
+.conv-pager {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+
+.pager-total {
+  margin-right: 12px;
   font-size: 13px;
   color: var(--chat-source-muted);
+  line-height: 32px;
 }
 
 .conv-table-wrap {
