@@ -27,38 +27,6 @@ class ParseLogTool(Tool):
             return ToolResult(success=False, error=str(exc))
 
 
-class RuleCheckTool(Tool):
-    name = "rule_check"
-    description = "Run rule engine against parsed events. Requires parse_log_result."
-
-    def __init__(self) -> None:
-        super().__init__()
-        self._engine = None
-
-    @property
-    def engine(self):
-        if self._engine is None:
-            from app.services.system.rule_engine import RuleEngine
-            self._engine = RuleEngine()
-        return self._engine
-
-    def execute(self, **kwargs: Any) -> ToolResult:
-        parse_result = kwargs.get("parse_log_result", {})
-        events = parse_result.get("events", [])
-
-        if not events:
-            return ToolResult(
-                success=True,
-                data={"suggestions": [], "count": 0},
-            )
-
-        suggestions = self.engine.generate_suggestions(events)
-        return ToolResult(
-            success=True,
-            data={"suggestions": suggestions, "count": len(suggestions)},
-        )
-
-
 class LLMAnalyzeTool(Tool):
     name = "llm_analyze"
     description = "Send parsed events to LLM for diagnostic analysis. Requires parse_log_result."
@@ -85,6 +53,5 @@ def create_default_registry() -> ToolRegistry:
     """Create a ToolRegistry pre-populated with built-in diagnostic tools."""
     registry = ToolRegistry()
     registry.register(ParseLogTool())
-    registry.register(RuleCheckTool())
     registry.register(LLMAnalyzeTool())
     return registry

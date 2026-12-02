@@ -12,7 +12,6 @@ from app.services.parser.linux_parser import LinuxSyslogParser
 from app.services.parser.registry import ParserRegistry
 from app.services.parser.log_reader import LogReader
 from app.services.diagnostics.parser_service import LogParserService
-from app.services.system.rule_engine import RuleEngine
 from app.schemas.diagnostics.parser import ParseResult, ParsedEventSchema
 
 
@@ -376,37 +375,3 @@ def test_parsed_event_schema():
     assert d["is_error"] is True
     assert d["timestamp"] == ts
 
-
-# ------------------------------------------------------------------
-# RuleEngine with ParsedEvent
-# ------------------------------------------------------------------
-
-
-def test_rule_engine_with_parsed_events():
-    engine = RuleEngine()
-    events = [
-        ParsedEvent(raw="e1", classification="timeout", module="usb"),
-        ParsedEvent(raw="e2", classification="filesystem", module="ext4"),
-    ]
-    suggestions = engine.generate_suggestions(events)  # type: ignore[arg-type]
-    assert len(suggestions) == 2
-    assert suggestions[0]["rule"] == "usb-timeout"
-    assert suggestions[1]["rule"] == "filesystem-failure"
-
-
-def test_rule_engine_with_dict_events():
-    engine = RuleEngine()
-    events = [
-        {"classification": "timeout", "module": "usb"},
-        {"classification": "panic", "module": "kernel"},
-    ]
-    suggestions = engine.generate_suggestions(events)  # type: ignore[arg-type]
-    assert len(suggestions) == 2
-    assert suggestions[1]["rule"] == "kernel-panic"
-
-
-def test_rule_engine_no_match():
-    engine = RuleEngine()
-    events = [ParsedEvent(raw="e1", classification="normal", module="system")]
-    suggestions = engine.generate_suggestions(events)  # type: ignore[arg-type]
-    assert suggestions == []

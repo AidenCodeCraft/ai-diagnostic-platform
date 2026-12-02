@@ -14,7 +14,6 @@ class TestDiagnosisPrompt:
         prompt = pipeline._build_prompt(
             events=[{"module": "usb", "message": "timeout"}],
             error_events=[{"module": "usb", "message": "timeout"}],
-            rule_summary="未匹配到已知规则。",
             knowledge_summary="未找到相关知识库案例。",
             trimmed_log="usb timeout",
             user_query="USB 超时怎么处理",
@@ -30,7 +29,7 @@ class TestDiagnosisPrompt:
         pipeline = _make_pipeline(db_session)
         result = pipeline._no_support_result(
             events=[], error_events=[], detections=[],
-            knowledge_results=[], rule_suggestions=[],
+            knowledge_results=[],
             user_query="设备黑屏怎么办",
         )
         assert result["support_missing"] is True

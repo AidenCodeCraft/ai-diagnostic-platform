@@ -43,36 +43,10 @@ class TestDiagnosisPipeline:
         truncated = events[:max_events]
         assert len(truncated) == 50
 
-    # ── Stage 3: Rule Engine ────────────────────────────────
-
-    def test_pipeline_rules_match_errors(self):
-        """Stage 3 applies diagnostic rules to events."""
-        events = [
-            {"is_error": True, "classification": "timeout", "module": "usb"},
-            {"is_error": True, "classification": "oom", "module": "kernel"},
-        ]
-        rules = {
-            "timeout": "检查设备连接和超时配置",
-            "oom": "检查内存使用和 OOM killer 日志",
-        }
-        matched = []
-        for e in events:
-            if e["classification"] in rules:
-                matched.append({"event": e, "suggestion": rules[e["classification"]]})
-        assert len(matched) == 2
-        assert "超时" in matched[0]["suggestion"]
-
-    def test_pipeline_no_rules_match(self):
-        """Events without matching rules are skipped."""
-        events = [{"is_error": True, "classification": "unknown_error", "module": "test"}]
-        rules = {"timeout": "suggestion"}
-        matched = [e for e in events if e["classification"] in rules]
-        assert len(matched) == 0
-
-    # ── Stage 4: RAG Retrieval ─────────────────────────────
+    # ── Stage 3: RAG Retrieval ─────────────────────────────
 
     def test_pipeline_rag_retrieves_relevant_knowledge(self):
-        """Stage 4 retrieves relevant documents from knowledge base."""
+        """Stage 3 retrieves relevant documents from knowledge base."""
         query = "usb timeout"
         results = [
             {"id": 1, "score": 0.95, "title": "USB Troubleshooting Guide"},
@@ -86,34 +60,32 @@ class TestDiagnosisPipeline:
         results = []
         assert len(results) == 0
 
-    # ── Stage 5: Prompt Assembly ────────────────────────────
+    # ── Stage 4: Prompt Assembly ────────────────────────────
 
     def test_pipeline_assembles_prompt(self):
-        """Stage 5 assembles prompt from events + rules + knowledge."""
+        """Stage 4 assembles prompt from events + knowledge."""
         events = [{"is_error": True, "module": "usb", "classification": "timeout"}]
-        rules_matched = [{"event": events[0], "suggestion": "检查连接"}]
         knowledge = [{"title": "USB Guide", "content": "Steps..."}]
 
-        prompt_parts = ["## 错误概览", str(events), "## 规则匹配", str(rules_matched)]
+        prompt_parts = ["## 错误概览", str(events)]
         if knowledge:
             prompt_parts.append("## 相关知识")
             prompt_parts.append(str(knowledge))
 
         prompt = "\n\n".join(prompt_parts)
         assert "错误概览" in prompt
-        assert "规则匹配" in prompt
         assert "相关知识" in prompt
 
     def test_pipeline_prompt_without_knowledge(self):
         """Prompt assembled without knowledge when none available."""
-        prompt_parts = ["## 错误概览", "## 规则匹配"]
+        prompt_parts = ["## 错误概览"]
         prompt = "\n\n".join(prompt_parts)
         assert "相关知识" not in prompt
 
-    # ── Stage 6: Agent Analysis ─────────────────────────────
+    # ── Stage 5: Agent Analysis ─────────────────────────────
 
     def test_pipeline_agent_analyzes(self):
-        """Stage 6 produces structured analysis result."""
+        """Stage 5 produces structured analysis result."""
         result = {
             "summary": "USB timeout detected in device communication",
             "confidence": 0.85,
@@ -142,10 +114,10 @@ class TestDiagnosisPipeline:
 
     def test_pipeline_failure_handling(self):
         """Pipeline handles failures gracefully."""
-        # Simulate failure at stage 3
-        error_message = "Rule engine failed: invalid rule format"
-        assert "Rule engine" in error_message
+        # Simulate failure at the LLM analysis stage
+        error_message = "LLM provider unavailable: timeout"
+        assert "LLM provider" in error_message
         # Pipeline should record failure reason
-        failure = {"status": "failed", "stage": "rule_engine", "error": error_message}
+        failure = {"status": "failed", "stage": "llm_analysis", "error": error_message}
         assert failure["status"] == "failed"
-        assert failure["stage"] == "rule_engine"
+        assert failure["stage"] == "llm_analysis"

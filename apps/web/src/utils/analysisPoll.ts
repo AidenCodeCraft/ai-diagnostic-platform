@@ -61,7 +61,7 @@ export async function pollAnalysis(
       : elapsed < 15000
         ? '正在解析日志并提取关键错误片段…'
         : elapsed < 60000
-          ? '规则引擎匹配 + 知识库检索中…'
+          ? '知识库检索中…'
           : 'AI 正在生成诊断结论…'
 
     if (phase && phase !== lastPhase) {

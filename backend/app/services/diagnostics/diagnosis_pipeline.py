@@ -3,14 +3,13 @@
 完整链路：
   Stage 1: 日志解析 → 结构化事件
   Stage 2: 日志裁剪 → 基于错误事件精准提取关键片段
-  Stage 3: 规则引擎 → 确定性模式匹配
-  Stage 4: RAG 知识检索 → 私域知识库强制检索
-  Stage 5: 构建精确 Prompt → 用户问题 + 裁剪日志 + 规则 + 知识（标记来源）
-  Stage 6: Agent 综合分析 → LLM 合成诊断报告（严格来源标注）
+  Stage 3: RAG 知识检索 → 私域知识库强制检索
+  Stage 4: 构建精确 Prompt → 用户问题 + 裁剪日志 + 知识（标记来源）
+  Stage 5: Agent 综合分析 → LLM 合成诊断报告（严格来源标注）
 
 RAG 约束：
   - 知识库内容标记为「唯一外部参考」，LLM 不得引用知识库外的信息
-  - 日志分析 + 规则引擎结果标记为「本地分析」，LLM 可基于此推理
+  - 日志分析结果标记为「本地分析」，LLM 可基于此推理
 """
 
 from __future__ import annotations
@@ -32,7 +31,6 @@ from app.services.infrastructure.llm_service import LLMService
 from app.services.diagnostics.parser_service import LogParserService
 from app.services.diagnostics.knowledge_log_locator import KnowledgeLogLocator
 from app.services.diagnostics.keyword_context_locator import KeywordContextLocator
-from app.services.system.rule_engine import RuleEngine
 
 logger = get_logger(__name__)
 
@@ -48,9 +46,8 @@ class DiagnosisPipeline:
     """标准化诊断流水线。
 
     Stage 1 → 日志裁剪：提取错误行及其上下文，禁止将完整原始日志直接喂给 AI
-    Stage 2 → 规则引擎：确定性规则匹配已知错误模式
-    Stage 3 → RAG 检索：基于用户问题 + 规则命中搜索知识库
-    Stage 4 → AI 综合分析：LLM 综合前三阶段信息生成诊断报告
+    Stage 2 → RAG 检索：基于用户问题的知识库检索
+    Stage 3 → AI 综合分析：LLM 综合前序信息生成诊断报告
     """
 
     DIAGNOSIS_PROMPT = (
@@ -71,7 +68,6 @@ class DiagnosisPipeline:
         self.db = db
         self.model = model
         self.parser = LogParserService()
-        self.rule_engine = RuleEngine()
         self.knowledge = KnowledgeService(db)
         self.profile_service = KnowledgeProfileService(db)
         self.section_service = KnowledgeSectionService(db)
@@ -94,7 +90,7 @@ class DiagnosisPipeline:
 
         Returns:
             dict: summary, root_cause, confidence, next_steps,
-                  rule_hits, knowledge_hits, event_count, error_count,
+                  knowledge_hits, event_count, error_count,
                   trimmed_log (裁剪后的日志), pipeline_stages (阶段信息)
         """
         filename = Path(file_path).name
@@ -158,33 +154,24 @@ class DiagnosisPipeline:
         )
 
         # ═══════════════════════════════════════════════════════════
-        # Stage 3: 规则引擎 — 确定性模式匹配
+        # Stage 3: RAG 知识检索 — 向量搜索 + 关键词回退
         # ═══════════════════════════════════════════════════════════
-        logger.info("[Pipeline] Stage 3 — 规则引擎")
-        notify("③ 规则引擎匹配已知错误模式…")
-        rule_suggestions = self.rule_engine.generate_suggestions(raw_events)
-        rule_summary = self._format_rule_results(rule_suggestions)
-        logger.info("[Pipeline] Stage 3 完成: %d 条规则命中", len(rule_suggestions))
-
-        # ═══════════════════════════════════════════════════════════
-        # Stage 4: RAG 知识检索 — 向量搜索 + 关键词回退
-        # ═══════════════════════════════════════════════════════════
-        logger.info("[Pipeline] Stage 4 — RAG 知识检索")
-        notify("④ 知识库检索相关案例…")
-        knowledge_results = self._search_knowledge(user_query, rule_suggestions, events)
+        logger.info("[Pipeline] Stage 3 — RAG 知识检索")
+        notify("③ 知识库检索相关案例…")
+        knowledge_results = self._search_knowledge(user_query, events)
         knowledge_summary = self._format_knowledge_results(knowledge_results)
-        logger.info("[Pipeline] Stage 4 完成: %d 条知识命中", len(knowledge_results))
+        logger.info("[Pipeline] Stage 3 完成: %d 条知识命中", len(knowledge_results))
 
         # ═══════════════════════════════════════════════════════════
-        # Stage 4.5: 知识驱动日志定位 — 用剧本在日志中定位证据
+        # Stage 3.5: 知识驱动日志定位 — 用剧本在日志中定位证据
         # ═══════════════════════════════════════════════════════════
-        logger.info("[Pipeline] Stage 4.5 — 知识驱动日志定位")
-        notify("⑤ 用知识库剧本校验日志证据…")
+        logger.info("[Pipeline] Stage 3.5 — 知识驱动日志定位")
+        notify("④ 用知识库剧本校验日志证据…")
         detections = self._locate_by_knowledge(knowledge_results, file_path, user_query)
         self._annotate_detection_sections(detections)
         evidence = [d.to_dict() for d in detections if d.verdict in ("hit", "partial")]
         logger.info(
-            "[Pipeline] Stage 4.5 完成: detections=%d evidence=%d",
+            "[Pipeline] Stage 3.5 完成: detections=%d evidence=%d",
             len(detections), len(evidence),
         )
 
@@ -192,17 +179,16 @@ class DiagnosisPipeline:
         if not evidence:
             logger.info("[Pipeline] 知识库无支撑 — 返回无结论结果")
             return self._no_support_result(
-                events, error_events, detections, knowledge_results, rule_suggestions,
+                events, error_events, detections, knowledge_results,
                 user_query=user_query,
             )
 
         # ═══════════════════════════════════════════════════════════
-        # Stage 5: 构建精确 Prompt（含知识库证据）
+        # Stage 4: 构建精确 Prompt（含知识库证据）
         # ═══════════════════════════════════════════════════════════
         prompt = self._build_prompt(
             events=events,
             error_events=error_events,
-            rule_summary=rule_summary,
             knowledge_summary=knowledge_summary,
             trimmed_log=trimmed_log,
             user_query=user_query,
@@ -210,10 +196,10 @@ class DiagnosisPipeline:
         )
 
         # ═══════════════════════════════════════════════════════════
-        # Stage 6: Agent 综合分析 — LLM 合成诊断报告
+        # Stage 5: Agent 综合分析 — LLM 合成诊断报告
         # ═══════════════════════════════════════════════════════════
         logger.info("[Pipeline] Stage 5 — Agent 综合分析 (模型: %s)", self.model)
-        notify("⑥ AI 综合分析生成诊断结论…")
+        notify("⑤ AI 综合分析生成诊断结论…")
         try:
             llm_result = LLMService(model=self.model).generate_summary(
                 log_content=prompt, events=events, prompt_built=True,
@@ -232,7 +218,7 @@ class DiagnosisPipeline:
             )
 
         # ═══════════════════════════════════════════════════════════
-        # Stage 7: 结果规范化
+        # Stage 6: 结果规范化
         # ═══════════════════════════════════════════════════════════
         payload = self._normalize(llm_result)
         return {
@@ -240,7 +226,6 @@ class DiagnosisPipeline:
             "root_cause": payload.get("root_cause", "证据不足，无法确认") or "证据不足，无法确认",
             "confidence": float(payload.get("confidence", 0.5) or 0.5),
             "next_steps": self._normalize_list(payload.get("next_steps", [])),
-            "rule_hits": len(rule_suggestions),
             "knowledge_hits": len(knowledge_results),
             "event_count": len(events),
             "error_count": len(error_events),
@@ -251,7 +236,6 @@ class DiagnosisPipeline:
             "pipeline_stages": {
                 "parsed_events": len(events),
                 "error_events": len(error_events),
-                "rule_hits": len(rule_suggestions),
                 "knowledge_hits": len(knowledge_results),
                 "detections": len(detections),
                 "evidence": len(evidence),
@@ -599,7 +583,6 @@ class DiagnosisPipeline:
                 "补充具体现象或报错关键字后重试。",
                 "如需全量解析，可在日志详情页手动触发解析（耗时较长）。",
             ],
-            "rule_hits": 0,
             "knowledge_hits": 0,
             "event_count": 0,
             "error_count": 0,
@@ -630,7 +613,6 @@ class DiagnosisPipeline:
             "next_steps": next_steps,
             "answer_markdown": answer_markdown,
             "sources": sources or [],
-            "rule_hits": 0,
             "knowledge_hits": knowledge_hits,
             "event_count": 0,
             "error_count": 0,
@@ -806,17 +788,14 @@ class DiagnosisPipeline:
         return result + "\n\n## 版本相关日志行\n" + "\n".join(hits)
 
     # ==================================================================
-    # Stage 4: 知识库检索
+    # Stage 3: 知识库检索
     # ==================================================================
 
     def _search_knowledge(
-        self, query: str, rule_suggestions: list, events: list,
+        self, query: str, events: list,
     ) -> list:
-        """搜索知识库：用户问题 + 规则命中 + 错误分类的组合查询。"""
+        """搜索知识库：用户问题 + 错误分类的组合查询。"""
         queries = [q for q in [query] if q.strip()]
-        # 追加规则名称
-        for s in rule_suggestions[:3]:
-            queries.append(s.get("rule", ""))
         combined = " ".join(queries)
         if not combined.strip():
             combined = " ".join(
@@ -832,7 +811,7 @@ class DiagnosisPipeline:
             return []
 
     # ==================================================================
-    # Stage 4.5: 知识驱动日志定位
+    # Stage 3.5: 知识驱动日志定位
     # ==================================================================
 
     def _annotate_detection_sections(self, detections: list) -> None:
@@ -894,7 +873,6 @@ class DiagnosisPipeline:
         self,
         events: list,
         error_events: list,
-        rule_summary: str,
         knowledge_summary: str,
         trimmed_log: str,
         user_query: str,
@@ -914,9 +892,6 @@ class DiagnosisPipeline:
             f"错误事件: {len(error_events)}，"
             f"正常事件: {len(events) - len(error_events)}"
         )
-
-        # 规则引擎结果
-        parts.append(f"## 规则引擎匹配结果\n{rule_summary}")
 
         # 知识库检索结果
         parts.append(f"## 知识库相关案例\n{knowledge_summary}")
@@ -960,15 +935,6 @@ class DiagnosisPipeline:
     # ==================================================================
 
     @staticmethod
-    def _format_rule_results(suggestions: list) -> str:
-        if not suggestions:
-            return "未匹配到已知规则。"
-        return "\n".join(
-            f"- [{s.get('rule', '')}] ({s.get('module', '')}): {s.get('message', '')}"
-            for s in suggestions
-        )
-
-    @staticmethod
     def _format_knowledge_results(items: list) -> str:
         if not items:
             return "未找到相关知识库案例。"
@@ -1005,7 +971,6 @@ class DiagnosisPipeline:
         error_events: list,
         detections: list,
         knowledge_results: list,
-        rule_suggestions: list,
         user_query: str = "",
     ) -> Dict[str, Any]:
         """强约束：无知识库证据时返回无结论结果（禁止推测）。"""
@@ -1037,7 +1002,6 @@ class DiagnosisPipeline:
                 "补充设备型号、固件版本等上下文后重试",
                 "确认问题后，可将本次处理经验沉淀为知识条目供后续复用",
             ],
-            "rule_hits": len(rule_suggestions),
             "knowledge_hits": len(knowledge_results),
             "event_count": len(events),
             "error_count": error_count,
@@ -1048,7 +1012,6 @@ class DiagnosisPipeline:
             "pipeline_stages": {
                 "parsed_events": len(events),
                 "error_events": len(error_events),
-                "rule_hits": len(rule_suggestions),
                 "knowledge_hits": len(knowledge_results),
                 "detections": len(detections),
                 "evidence": 0,
@@ -1083,7 +1046,6 @@ class DiagnosisPipeline:
                 "请检查 LLM 配置（API Key / Base URL）后重试",
                 "可先查看下方日志事实进行人工排查",
             ],
-            "rule_hits": 0,
             "knowledge_hits": len(knowledge_results),
             "event_count": len(events),
             "error_count": error_count,
@@ -1094,7 +1056,6 @@ class DiagnosisPipeline:
             "pipeline_stages": {
                 "parsed_events": len(events),
                 "error_events": len(error_events),
-                "rule_hits": 0,
                 "knowledge_hits": len(knowledge_results),
                 "detections": len(detections),
                 "evidence": 0,

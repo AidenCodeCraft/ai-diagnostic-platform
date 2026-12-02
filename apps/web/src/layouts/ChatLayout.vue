@@ -1408,7 +1408,7 @@ async function processFiles(files: FileAttachment[], text: string, chatId: numbe
             analysis_id: analysisId, log_id: logId, status: 'pending',
           }).catch(() => { /* ignore */ })
         }
-        updateThinking('规则引擎匹配 + 知识库检索中…')
+        updateThinking('知识库检索中…')
 
         const detail = await waitForAnalysis(analysisId, updateThinking)
         if (detail) {

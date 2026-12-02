@@ -10,15 +10,13 @@ from app.schemas import ParseResult
 from app.services.diagnostics.log_service import LogService
 from app.services.diagnostics.log_storage import LogStorage
 from app.services.diagnostics.parser_service import LogParserService
-from app.services.system.rule_engine import RuleEngine
 
 
 class ParsingService:
-    """Service that orchestrates parsing, rule matching, and status tracking."""
+    """Service that orchestrates parsing and status tracking."""
 
     def __init__(self, db: Session):
         self.db = db
-        self.rule_engine = RuleEngine()
         self._parser = LogParserService()
 
     # ------------------------------------------------------------------
@@ -56,11 +54,11 @@ class ParsingService:
         return ParseResult.from_events(raw_events, log_id=log_id, status="completed")
 
     # ------------------------------------------------------------------
-    # Parse with rule suggestions
+    # Parse with status tracking
     # ------------------------------------------------------------------
 
     def parse_log_with_status(self, log_id: int) -> Dict[str, Any]:
-        """Parse log, run rule engine, return events + suggestions."""
+        """Parse log, persist events, return events payload."""
         log = self._get_log(log_id)
         self._transition_status(log, "parsing")
 
@@ -68,7 +66,6 @@ class ParsingService:
             local_path = LogStorage().materialize(str(log.file_path))
             raw_events = self._parser.parse_structured(str(local_path))
             result = ParseResult.from_events(raw_events, log_id=log_id, status="completed")
-            suggestions = self.rule_engine.generate_suggestions(raw_events)
 
             self._persist_events(log_id, raw_events)
             self._transition_status(log, "parsed")
@@ -82,7 +79,6 @@ class ParsingService:
                 "warning_count": result.warning_count,
                 "error_classifications": result.error_classifications,
                 "events": [e.model_dump() for e in result.events],
-                "suggestions": suggestions,
             }
         except Exception:
             self._transition_status(log, "parse_failed")

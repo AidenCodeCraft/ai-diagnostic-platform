@@ -273,7 +273,7 @@ export default {
     aboutDesc: 'An AI-powered intelligent fault diagnosis platform for embedded development, testing, and support teams.',
     techStack: 'Tech Stack',
     faq1Q: 'How to use this platform for log diagnosis?',
-    faq1A: 'In the chat interface, you can drag-and-drop or upload device log files. The system will automatically parse logs, match diagnostic rules, and use AI models to provide diagnostic results and suggestions.',
+    faq1A: 'In the chat interface, you can drag-and-drop or upload device log files. The system will automatically parse logs, search the knowledge base, and use AI models to provide diagnostic results and suggestions.',
     faq2Q: 'What log formats are supported?',
     faq2A: 'Linux syslog (traditional and ISO formats), Kernel dmesg, USB logs, Bluetooth logs, and more. Unknown formats are handled by a generic fallback parser.',
     faq3Q: 'How to configure AI models?',

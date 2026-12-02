@@ -13,7 +13,7 @@ from app.services.knowledge import (
     VectorService, get_vector_service, ProviderRegistry,
     EmbeddingService, get_embedder, DocumentIndexer,
 )
-from app.services.system import OrganizationService, ProjectService, RuleEngine
+from app.services.system import OrganizationService, ProjectService
 from app.services.infrastructure import LLMService
 
 __all__ = [
@@ -29,6 +29,6 @@ __all__ = [
     "Normalizer", "Validator", "KnowledgeFormatService",
     "VectorService", "get_vector_service", "ProviderRegistry",
     "EmbeddingService", "get_embedder", "DocumentIndexer",
-    "OrganizationService", "ProjectService", "RuleEngine",
+    "OrganizationService", "ProjectService",
     "LLMService",
 ]

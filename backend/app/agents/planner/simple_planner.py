@@ -8,12 +8,11 @@ from typing import Any, List
 class SimplePlanner:
     """Generates a fixed diagnostic workflow plan.
 
-    Plan: parse_log → rule_check → llm_analyze
+    Plan: parse_log → llm_analyze
     """
 
     DEFAULT_PLAN = [
         "parse_log",
-        "rule_check",
         "llm_analyze",
     ]
 

@@ -47,7 +47,7 @@ def test_parse_flow_returns_events_for_uploaded_log(client):
     parse_payload = parse_response.json()
     assert parse_payload["status"] == "completed"
     assert parse_payload["event_count"] == 1
-    assert len(parse_payload["suggestions"]) >= 1
+    assert "suggestions" not in parse_payload
 
     events_response = client.get(f"/api/v1/logs/{log_id}/events")
     assert events_response.status_code == 200

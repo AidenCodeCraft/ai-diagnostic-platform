@@ -8,7 +8,6 @@ from app.agents.core.state import AgentState, AgentStateMachine
 from app.agents.core.agent import BaseAgent, AgentResult
 from app.agents.tools.builtin import (
     ParseLogTool,
-    RuleCheckTool,
     create_default_registry,
 )
 from app.agents.planner.simple_planner import SimplePlanner
@@ -210,7 +209,7 @@ def test_base_agent_plan_result():
 def test_simple_planner_returns_default_plan():
     planner = SimplePlanner()
     plan = planner.build_plan(log_id=1)
-    assert plan == ["parse_log", "rule_check", "llm_analyze"]
+    assert plan == ["parse_log", "llm_analyze"]
 
 
 # ------------------------------------------------------------------
@@ -225,16 +224,8 @@ def test_parse_log_tool_missing_path():
     assert result.error is not None and "log_file_path" in result.error
 
 
-def test_rule_check_tool_empty_events():
-    tool = RuleCheckTool()
-    result = tool.execute(parse_log_result={"events": []})
-    assert result.success is True
-    assert result.data["count"] == 0
-
-
 def test_create_default_registry():
     registry = create_default_registry()
     assert "parse_log" in registry
-    assert "rule_check" in registry
     assert "llm_analyze" in registry
-    assert len(registry.tool_names) == 3
+    assert len(registry.tool_names) == 2
