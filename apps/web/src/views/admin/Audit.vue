@@ -79,7 +79,7 @@
           </template>
         </el-table-column>
       </el-table>
-      <div v-if="!loading && items.length === 0" class="empty-hint">暂无待审核内容</div>
+      <div v-if="!loading && items.length === 0" class="empty-hint">{{ emptyHint }}</div>
     </div>
 
     <el-pagination v-if="total > pageSize" style="margin-top:16px;justify-content:center" background
@@ -221,7 +221,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import {
   listReviewItems, getReviewItem, updateReviewItem, listKnowledgePaths,
@@ -295,6 +295,14 @@ function reload() {
   page.value = 1
   fetchItems()
 }
+
+/** 空态文案随当前筛选变化，避免「已驳回」视图仍提示「暂无待审核内容」 */
+const emptyHint = computed(() => {
+  if (filters.status === 'rejected') return '暂无已驳回内容'
+  if (filters.status === 'approved') return '暂无已通过内容'
+  if (filters.status === 'pending') return '暂无待审核内容'
+  return '暂无审核记录'
+})
 
 function onSelectionChange(rows: ReviewItem[]) {
   selection.value = rows
