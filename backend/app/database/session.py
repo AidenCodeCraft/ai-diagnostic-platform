@@ -66,6 +66,8 @@ def _apply_compat_migrations() -> None:
         ("analyses", "request_id", "VARCHAR(64)"),
         ("logs", "request_id", "VARCHAR(64)"),
         ("users", "theme", "VARCHAR(20)"),
+        ("knowledge_diagnosis_profiles", "reject_reason", "TEXT"),
+        ("knowledge_diagnosis_profiles", "rejected_at", "TIMESTAMP WITHOUT TIME ZONE"),
     ]
 
     try:
