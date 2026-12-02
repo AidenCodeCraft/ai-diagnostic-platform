@@ -165,6 +165,49 @@ def test_stats_reports_top_type_and_trends(client, admin_headers):
     assert sum(point["helpful"] for point in stats["trend"]) == 1
 
 
+def test_stats_recent_feedback_is_paginated(client, admin_headers):
+    """最近反馈列表独立分页：默认 10 条，可切 50/100，翻页保留 days 区间。"""
+    for index in range(12):
+        session_id, _, message_id = _seed_session_with_messages(f"分页会话 {index}")
+        client.post(
+            f"{CHAT}",
+            json={
+                "kind": "not_helpful",
+                "session_id": session_id,
+                "message_id": message_id,
+                "type_code": "other",
+                "content": f"反馈 {index}",
+            },
+            headers=admin_headers,
+        )
+
+    first = client.get(f"{ADMIN}/stats?days=30", headers=admin_headers).json()
+    assert first["recent_total"] == 12
+    assert first["recent_page"] == 1
+    assert first["recent_page_size"] == 10
+    assert len(first["recent"]) == 10
+
+    second = client.get(
+        f"{ADMIN}/stats?days=30&recent_page=2&recent_page_size=10",
+        headers=admin_headers,
+    ).json()
+    assert len(second["recent"]) == 2
+    # 时间是倒序，两页不应有重复记录
+    ids_first = {item["id"] for item in first["recent"]}
+    ids_second = {item["id"] for item in second["recent"]}
+    assert ids_first.isdisjoint(ids_second)
+
+    big = client.get(
+        f"{ADMIN}/stats?days=30&recent_page=1&recent_page_size=50",
+        headers=admin_headers,
+    ).json()
+    assert big["recent_page_size"] == 50
+    assert len(big["recent"]) == 12
+    # 汇总与趋势仍按 days 全量统计，不受 recent 分页影响
+    assert big["summary"]["not_helpful"] == 12
+    assert len(big["trend"]) == 30
+
+
 def test_review_queue_requires_admin(client, engineer_headers):
     assert client.get(ADMIN, headers=engineer_headers).status_code == 403
     assert client.get(f"{ADMIN}/stats", headers=engineer_headers).status_code == 403

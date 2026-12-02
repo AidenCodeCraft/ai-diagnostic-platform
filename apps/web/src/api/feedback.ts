@@ -89,6 +89,10 @@ export interface FeedbackStats {
   type_breakdown: Array<{ code: string; label: string; count: number }>
   top_type: { code: string; label: string; count: number } | null
   trend: Array<{ date: string; helpful: number; not_helpful: number }>
+  /** 最近反馈列表的总条数（独立于 days 区间统计） */
+  recent_total: number
+  recent_page: number
+  recent_page_size: number
   recent: Array<{
     id: number
     kind: FeedbackKind
@@ -191,8 +195,14 @@ export async function batchReviewItems(
   return data
 }
 
-/** 质量统计：有帮助 / 无帮助两类数据 + 汇总 + 趋势 + 类型分布 */
-export async function getFeedbackStats(days = 30): Promise<FeedbackStats> {
-  const { data } = await client.get('/admin/feedbacks/stats', { params: { days } })
+/** 质量统计：有帮助 / 无帮助两类数据 + 汇总 + 趋势 + 类型分布 + 分页的最近反馈 */
+export async function getFeedbackStats(
+  days = 30,
+  recentPage = 1,
+  recentPageSize = 10,
+): Promise<FeedbackStats> {
+  const { data } = await client.get('/admin/feedbacks/stats', {
+    params: { days, recent_page: recentPage, recent_page_size: recentPageSize },
+  })
   return data
 }

@@ -30,7 +30,6 @@
       <el-button v-if="selection.length" size="small" type="danger" plain @click="openBatchReject">
         批量驳回（{{ selection.length }}）
       </el-button>
-      <div class="toolbar-total">共 {{ total }} 条</div>
     </div>
 
     <!-- 审核队列 -->
@@ -82,9 +81,14 @@
       <div v-if="!loading && items.length === 0" class="empty-hint">{{ emptyHint }}</div>
     </div>
 
-    <el-pagination v-if="total > pageSize" style="margin-top:16px;justify-content:center" background
-      layout="prev, pager, next" :total="total" :page-size="pageSize" v-model:current-page="page"
-      @change="fetchItems" />
+    <!-- 分页：位于表格右下角，顺序固定为 共 N 个对话 / 上一页 / 页码 / 每页条数 / 下一页 -->
+    <div class="conv-pager">
+      <el-pagination background layout="slot, prev, pager, sizes, next" :total="total" :page-size="pageSize"
+        :page-sizes="PAGE_SIZES" :current-page="page" :pager-count="7" @size-change="onPageSizeChange"
+        @current-change="onPageChange">
+        <span class="pager-total">共 {{ total }} 个对话</span>
+      </el-pagination>
+    </div>
 
     <!-- 查看 -->
     <el-dialog v-model="viewVisible" class="admin-dialog" title="审核详情" width="760px" top="6vh">
@@ -233,7 +237,8 @@ import { renderMarkdown } from '@/utils/markdown'
 const items = ref<ReviewItem[]>([])
 const total = ref(0)
 const page = ref(1)
-const pageSize = 20
+const PAGE_SIZES = [10, 50, 100]
+const pageSize = ref(10)
 const loading = ref(false)
 const saving = ref(false)
 const typeOptions = ref<FeedbackType[]>([])
@@ -273,7 +278,7 @@ async function fetchItems() {
   try {
     const res = await listReviewItems({
       page: page.value,
-      page_size: pageSize,
+      page_size: pageSize.value,
       status: filters.status || undefined,
       source: filters.source || undefined,
       type_code: filters.type_code || undefined,
@@ -292,6 +297,32 @@ async function fetchItems() {
 }
 
 function reload() {
+  page.value = 1
+  fetchItems()
+}
+
+/**
+ * 翻页 / 切换每页条数：保留当前筛选条件与关键字，只改页码与条数后重新请求。
+ * size 变化导致页码被夹紧时 el-pagination 会额外抛一次 current-change，这里做去重。
+ */
+let pagingGuard = false
+
+function onPageChange(next: number) {
+  if (pagingGuard) {
+    pagingGuard = false
+    return
+  }
+  const target = Math.max(1, Math.floor(next || 1))
+  if (target === page.value) return
+  page.value = target
+  fetchItems()
+}
+
+function onPageSizeChange(next: number) {
+  const size = PAGE_SIZES.includes(next) ? next : 10
+  if (size === pageSize.value) return
+  pagingGuard = true
+  pageSize.value = size
   page.value = 1
   fetchItems()
 }
@@ -535,7 +566,10 @@ onMounted(fetchItems)
 .page-head { display: flex; align-items: center; justify-content: space-between; }
 
 .audit-toolbar { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
-.toolbar-total { margin-left: auto; font-size: 13px; color: var(--chat-source-muted); }
+
+/* 分页：与「日志与任务」页面同一套右下角布局 */
+.conv-pager { display: flex; justify-content: flex-end; margin-top: 16px; }
+.conv-pager .pager-total { margin-right: 12px; font-size: 13px; color: var(--chat-source-muted); line-height: 32px; }
 
 .audit-table-wrap {
   background: var(--chat-popup-bg);

@@ -82,10 +82,16 @@ def knowledge_paths(db: Session = Depends(get_db_session)) -> Dict[str, Any]:
 @router.get("/stats")
 def feedback_stats(
     days: int = Query(default=30, ge=1, le=365),
+    recent_page: int = Query(default=1, ge=1),
+    recent_page_size: int = Query(default=10, ge=1, le=100),
     db: Session = Depends(get_db_session),
 ) -> Dict[str, Any]:
-    """质量统计：有帮助 / 无帮助的汇总、趋势与类型分布。"""
-    return FeedbackService(db).stats(days=days)
+    """质量统计：有帮助 / 无帮助的汇总、趋势、类型分布与分页的最近反馈。"""
+    return FeedbackService(db).stats(
+        days=days,
+        recent_page=recent_page,
+        recent_page_size=recent_page_size,
+    )
 
 
 @router.post("/batch/{action}")

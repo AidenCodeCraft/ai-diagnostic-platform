@@ -6,7 +6,7 @@
 
     <!-- 时间范围与刷新：位于标题下方，样式与「运行监控」工具栏一致 -->
     <div class="monitor-toolbar">
-      <el-select v-model="days" placeholder="选择时间范围" style="width: 200px" @change="fetchStats">
+      <el-select v-model="days" placeholder="选择时间范围" style="width: 200px" @change="onDaysChange">
         <el-option :value="7" label="近 7 天" />
         <el-option :value="30" label="近 30 天" />
         <el-option :value="90" label="近 90 天" />
@@ -76,7 +76,7 @@
       </div>
       <div v-if="trendRows.length === 0" class="empty-hint">当前区间暂无数据</div>
       <div v-else ref="chartWrap" class="trend-wrap">
-        <svg :viewBox="`0 0 ${svgWidth} ${svgHeight}`" :width="svgWidth" :height="svgHeight"
+        <svg ref="chartSvg" :viewBox="`0 0 ${svgWidth} ${svgHeight}`" :width="svgWidth" :height="svgHeight"
           class="trend-svg" @mousemove="onChartMove" @mouseleave="onChartLeave">
           <defs>
             <linearGradient id="fillHelpful" x1="0" y1="0" x2="0" y2="1">
@@ -163,6 +163,14 @@
         </el-table>
         <div v-if="!loading && (stats?.recent?.length ?? 0) === 0" class="empty-hint">暂无反馈记录</div>
       </div>
+      <!-- 分页：与「日志与任务」同款，保留当前时间范围筛选 -->
+      <div class="conv-pager">
+        <el-pagination background layout="slot, prev, pager, sizes, next" :total="stats?.recent_total ?? 0"
+          :page-size="recentPageSize" :page-sizes="PAGE_SIZES" :current-page="recentPage" :pager-count="7"
+          @size-change="onRecentSizeChange" @current-change="onRecentPageChange">
+          <span class="pager-total">共 {{ stats?.recent_total ?? 0 }} 条</span>
+        </el-pagination>
+      </div>
     </div>
   </div>
 </template>
@@ -172,6 +180,9 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { getFeedbackStats, type FeedbackStats } from '@/api/feedback'
 
 const days = ref(30)
+const PAGE_SIZES = [10, 50, 100]
+const recentPage = ref(1)
+const recentPageSize = ref(10)
 const loading = ref(false)
 const stats = ref<FeedbackStats | null>(null)
 const updatedAt = ref('')
@@ -198,7 +209,7 @@ const helpfulRateText = computed(() => {
 async function fetchStats() {
   loading.value = true
   try {
-    stats.value = await getFeedbackStats(days.value)
+    stats.value = await getFeedbackStats(days.value, recentPage.value, recentPageSize.value)
     updatedAt.value = clockFormatter.format(new Date())
   } catch (e: any) {
     stats.value = null
@@ -206,6 +217,35 @@ async function fetchStats() {
   } finally {
     loading.value = false
   }
+}
+
+/** 切换时间范围：最近反馈列表回到第一页，保留 days 语义 */
+function onDaysChange() {
+  recentPage.value = 1
+  fetchStats()
+}
+
+/** 最近反馈翻页 / 切换每页条数：保留当前时间范围，只重新请求对应页 */
+let recentPagingGuard = false
+
+function onRecentPageChange(next: number) {
+  if (recentPagingGuard) {
+    recentPagingGuard = false
+    return
+  }
+  const target = Math.max(1, Math.floor(next || 1))
+  if (target === recentPage.value) return
+  recentPage.value = target
+  fetchStats()
+}
+
+function onRecentSizeChange(next: number) {
+  const size = PAGE_SIZES.includes(next) ? next : 10
+  if (size === recentPageSize.value) return
+  recentPagingGuard = true
+  recentPageSize.value = size
+  recentPage.value = 1
+  fetchStats()
 }
 
 /** 类型条形图：按数量降序，最多展示前 8 项 */
@@ -237,6 +277,7 @@ const padBottom = 30
 
 /** 画布宽度跟随容器，保证 1:1 像素坐标（文字不会被拉伸） */
 const chartWrap = ref<HTMLElement | null>(null)
+const chartSvg = ref<SVGSVGElement | null>(null)
 const svgWidth = ref(720)
 let observer: ResizeObserver | null = null
 
@@ -336,30 +377,48 @@ const hover = computed(() => {
 const tooltipStyle = computed(() => {
   const h = hover.value
   if (!h) return {}
-  const left = Math.min(Math.max(h.x, padLeft), svgWidth.value - padRight)
+  const total = Math.max(1, svgWidth.value)
+  // 用百分比定位：svg 会被 CSS 缩放（width:100%），而 h.x 是 viewBox 用户坐标，
+  // 直接写 px 会让提示框横向偏移，从而看起来「悬停位置与日期对不上」。
+  const leftPct = Math.min(Math.max(h.x / total, 0), 1) * 100
   const topY = Math.min(h.helpfulY, h.notHelpfulY)
   return {
-    left: `${left}px`,
+    left: `${leftPct}%`,
     top: `${Math.max(8, topY - 12)}px`,
   }
 })
 
-function onChartMove(event: MouseEvent) {
-  const el = chartWrap.value
+/** 取最近数据点：直接比较各点 x 距离，避免「比例 → 取整」在缩放下的漂移 */
+function nearestIndex(clientX: number): number {
   const rows = trendRows.value
-  if (!el || rows.length === 0) return
-  const rect = el.getBoundingClientRect()
-  if (rect.width === 0) return
-  // 鼠标坐标换回 svg 用户坐标
-  const x = ((event.clientX - rect.left) / rect.width) * svgWidth.value
-  const usable = svgWidth.value - padLeft - padRight
-  if (rows.length <= 1) {
-    hoverIndex.value = 0
-    return
+  if (rows.length === 0) return -1
+  if (rows.length === 1) return 0
+  const svg = chartSvg.value
+  let rect = svg ? svg.getBoundingClientRect() : null
+  // 兜底：svg 尚未布局（或测试环境无尺寸）时退回外层容器，避免恒为第 0 个点
+  if (!rect || rect.width === 0) {
+    rect = chartWrap.value ? chartWrap.value.getBoundingClientRect() : null
   }
-  const ratio = (Math.min(Math.max(x, padLeft), padLeft + usable) - padLeft) / usable
-  const idx = Math.round(ratio * (rows.length - 1))
-  hoverIndex.value = Math.min(rows.length - 1, Math.max(0, idx))
+  if (!rect || rect.width === 0) return 0
+  // 先把鼠标像素换算到 svg 用户坐标
+  const x = ((clientX - rect.left) / rect.width) * svgWidth.value
+  let best = 0
+  let bestDist = Number.POSITIVE_INFINITY
+  for (let i = 0; i < rows.length; i += 1) {
+    const dist = Math.abs(xOf(i) - x)
+    if (dist < bestDist) {
+      bestDist = dist
+      best = i
+    }
+  }
+  return best
+}
+
+function onChartMove(event: MouseEvent) {
+  const rows = trendRows.value
+  if (rows.length === 0) return
+  const idx = nearestIndex(event.clientX)
+  if (idx >= 0) hoverIndex.value = idx
 }
 
 function onChartLeave() {
@@ -465,5 +524,9 @@ onBeforeUnmount(() => {
 .tooltip-row b { margin-left: auto; font-weight: 600; color: var(--chat-layout-text); }
 
 .table-wrap { background: var(--chat-popup-bg); border-radius: 8px; overflow: hidden; }
+
+/* 分页：与「日志与任务」同一套右下角布局 */
+.conv-pager { display: flex; justify-content: flex-end; margin-top: 12px; }
+.conv-pager .pager-total { margin-right: 12px; font-size: 13px; color: var(--chat-source-muted); line-height: 32px; }
 .empty-hint { text-align: center; padding: 32px 0; color: var(--chat-copy-text); font-size: 13px; }
 </style>

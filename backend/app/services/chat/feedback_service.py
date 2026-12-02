@@ -875,8 +875,17 @@ class FeedbackService:
     # 质量统计
     # ------------------------------------------------------------------
 
-    def stats(self, days: int = 30) -> Dict[str, Any]:
-        """有帮助 / 无帮助两类数据 + 汇总 + 趋势 + 类型分布。"""
+    def stats(
+        self,
+        days: int = 30,
+        recent_page: int = 1,
+        recent_page_size: int = 10,
+    ) -> Dict[str, Any]:
+        """有帮助 / 无帮助两类数据 + 汇总 + 趋势 + 类型分布 + 最近反馈（分页）。
+
+        「最近反馈」列表单独分页：翻页/切换每页条数只影响 recent，
+        汇总与趋势始终按 days 区间全量计算，页大小上限 100。
+        """
         days = max(1, min(365, int(days or 30)))
         now = _utcnow()
         since = now - timedelta(days=days - 1)
@@ -949,11 +958,18 @@ class FeedbackService:
             for key, value in sorted(daily.items())
         ]
 
+        recent_page_size = max(1, min(100, int(recent_page_size or 10)))
+        recent_query = self.db.query(AnswerFeedback).filter(
+            AnswerFeedback.created_at.isnot(None)
+        )
+        recent_total = recent_query.count()
+        total_pages = max(1, (recent_total + recent_page_size - 1) // recent_page_size)
+        recent_page = max(1, min(total_pages, int(recent_page or 1)))
         recent = (
-            self.db.query(AnswerFeedback)
-            .filter(AnswerFeedback.created_at.isnot(None))
+            recent_query
             .order_by(AnswerFeedback.created_at.desc(), AnswerFeedback.id.desc())
-            .limit(10)
+            .offset((recent_page - 1) * recent_page_size)
+            .limit(recent_page_size)
             .all()
         )
 
@@ -974,6 +990,9 @@ class FeedbackService:
             "type_breakdown": type_breakdown,
             "top_type": top_type,
             "trend": trend,
+            "recent_total": recent_total,
+            "recent_page": recent_page,
+            "recent_page_size": recent_page_size,
             "recent": [
                 {
                     "id": record.id,

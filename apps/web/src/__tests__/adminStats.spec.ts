@@ -22,6 +22,9 @@ const stats = {
     { date: '2026-11-02', helpful: 4, not_helpful: 0 },
     { date: '2026-11-03', helpful: 2, not_helpful: 3 },
   ],
+  recent_total: 23,
+  recent_page: 1,
+  recent_page_size: 10,
   recent: [],
 }
 
@@ -35,6 +38,15 @@ const stubs = {
   'el-tag': { template: '<span class="el-tag"><slot /></span>' },
   'el-table': { template: '<div class="el-table"><slot /></div>' },
   'el-table-column': { template: '<div class="el-table-column" />' },
+  'el-pagination': {
+    name: 'ElPagination',
+    props: ['total', 'pageSize', 'pageSizes', 'currentPage'],
+    template:
+      '<div class="el-pagination"><slot />' +
+      '<button class="stub-prev" @click="$emit(\'current-change\', currentPage - 1)">上一页</button>' +
+      '<button class="stub-size-50" @click="$emit(\'size-change\', 50)">50</button>' +
+      '</div>',
+  },
 }
 
 let wrappers: any[] = []
@@ -93,15 +105,16 @@ describe('质量统计页工具栏', () => {
     expect(wrapper.findAll('.monitor-toolbar > *').length).toBeGreaterThanOrEqual(2)
   })
 
-  it('刷新会带当前时间范围重新拉取', async () => {
+  it('刷新会带当前时间范围与分页参数重新拉取', async () => {
     const wrapper = mountStats()
     await flushPromises()
-    expect(api.getFeedbackStats).toHaveBeenCalledWith(30)
+    expect(api.getFeedbackStats).toHaveBeenCalledWith(30, 1, 10)
 
     const refresh = wrapper.findAll('button').find(btn => btn.text() === '刷新')
     await refresh!.trigger('click')
     await flushPromises()
     expect(api.getFeedbackStats).toHaveBeenCalledTimes(2)
+    expect(api.getFeedbackStats).toHaveBeenLastCalledWith(30, 1, 10)
   })
 })
 
@@ -154,5 +167,56 @@ describe('趋势图改版', () => {
     await svg.trigger('mouseleave')
     await flushPromises()
     expect(wrapper.find('.chart-tooltip').exists()).toBe(false)
+  })
+
+  it('悬停提示的日期与该位置最近数据点一致', async () => {
+    const wrapper = mountStats()
+    await flushPromises()
+
+    const wrapEl = wrapper.find('.trend-wrap').element as HTMLElement
+    wrapEl.getBoundingClientRect = () => ({
+      left: 0, top: 0, width: 720, height: 240,
+      right: 720, bottom: 240, x: 0, y: 0,
+      toJSON: () => ({}),
+    }) as DOMRect
+
+    const svg = wrapper.find('.trend-svg')
+    // 三个数据点在 padLeft=44 … width-padRight=700 之间等距分布：
+    // i=0 → x=44, i=1 → x=372, i=2 → x=700。
+    // 取 x≈700 时应当命中最后一天 2026-11-03（而非按比例四舍五入到别的日期）。
+    await svg.trigger('mousemove', { clientX: 700, clientY: 100 })
+    await flushPromises()
+    expect(wrapper.find('.chart-tooltip .tooltip-date').text()).toBe('2026-11-03')
+
+    await svg.trigger('mousemove', { clientX: 44, clientY: 100 })
+    await flushPromises()
+    expect(wrapper.find('.chart-tooltip .tooltip-date').text()).toBe('2026-11-01')
+  })
+})
+
+describe('最近反馈分页', () => {
+  it('分页控件位于最近反馈卡片内，默认每页 10 条', async () => {
+    const wrapper = mountStats()
+    await flushPromises()
+
+    const pager = wrapper.find('.conv-pager')
+    expect(pager.exists()).toBe(true)
+    expect(pager.text()).toContain('共 23 条')
+
+    const pagination = wrapper.findComponent({ name: 'ElPagination' })
+    expect(pagination.props('pageSize')).toBe(10)
+    expect(pagination.props('pageSizes')).toEqual([10, 50, 100])
+    expect(pagination.props('currentPage')).toBe(1)
+  })
+
+  it('翻页时保留时间范围并请求对应页', async () => {
+    const wrapper = mountStats()
+    await flushPromises()
+
+    // 先确保 currentPage > 1 才能触发上一页；直接触发 size 变化后验证 page 重置
+    await wrapper.find('.stub-size-50').trigger('click')
+    await flushPromises()
+
+    expect(api.getFeedbackStats).toHaveBeenLastCalledWith(30, 1, 50)
   })
 })
