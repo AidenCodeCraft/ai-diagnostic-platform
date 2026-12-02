@@ -14,6 +14,7 @@ from app.api.admin.users import router as users_router
 from app.api.admin.knowledge_review import router as knowledge_review_router
 from app.api.admin.token_usage import router as token_usage_router
 from app.api.admin.conversations import router as admin_conversations_router
+from app.api.admin.feedback_review import router as feedback_review_router
 
 # ── Chat ─────────────────────────────────────────────────────
 from app.api.chat.chat_sessions import router as chat_sessions_router
@@ -22,6 +23,7 @@ from app.api.chat.agent_tasks import router as agent_tasks_router
 from app.api.chat.function_calling import router as function_calling_router
 from app.api.chat.supervisor import router as supervisor_router
 from app.api.chat.images import router as images_router
+from app.api.chat.feedback import router as feedback_router
 
 # ── Diagnostics ──────────────────────────────────────────────
 from app.api.diagnostics.logs import router as logs_router
@@ -39,8 +41,6 @@ from app.api.quality import router as quality_router
 # ── System ───────────────────────────────────────────────────
 from app.api.system.organizations import router as organizations_router
 from app.api.system.projects import router as projects_router
-from app.api.system.rules import router as rules_router
-from app.api.system.bug_cases import router as bug_cases_router
 from app.api.system.client_logs import router as client_logs_router
 from app.api.system.dashboard import router as dashboard_router
 from app.api.system.search import router as search_router
@@ -58,6 +58,7 @@ api_router.include_router(users_router)
 api_router.include_router(knowledge_review_router, dependencies=[Depends(require_admin)])
 api_router.include_router(token_usage_router, dependencies=[Depends(require_admin)])
 api_router.include_router(admin_conversations_router)
+api_router.include_router(feedback_review_router, dependencies=[Depends(require_admin)])
 
 # Chat
 api_router.include_router(chat_sessions_router)
@@ -66,6 +67,7 @@ api_router.include_router(agent_tasks_router)
 api_router.include_router(function_calling_router)
 api_router.include_router(supervisor_router)
 api_router.include_router(images_router, dependencies=[Depends(require_auth)])
+api_router.include_router(feedback_router, dependencies=[Depends(require_auth)])
 
 # Diagnostics（日志/解析/分析/报告均需登录）
 api_router.include_router(logs_router, dependencies=[Depends(require_auth)])
@@ -83,8 +85,6 @@ api_router.include_router(quality_router)
 # System（管理域：仅 admin / developer）
 api_router.include_router(organizations_router, dependencies=[Depends(require_admin)])
 api_router.include_router(projects_router, dependencies=[Depends(require_admin)])
-api_router.include_router(rules_router, dependencies=[Depends(require_admin)])
-api_router.include_router(bug_cases_router, dependencies=[Depends(require_admin)])
 api_router.include_router(client_logs_router, dependencies=[Depends(require_admin)])
 api_router.include_router(dashboard_router, dependencies=[Depends(require_admin)])
 api_router.include_router(search_router, dependencies=[Depends(require_admin)])

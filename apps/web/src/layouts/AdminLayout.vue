@@ -82,6 +82,7 @@ const icons: Record<string, string> = {
   logs: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="16" y2="17"/>',
   audit: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>',
   quality: '<path d="M3 3v18h18"/><path d="M7 15l4-6 4 4 4-7"/>',
+  stats: '<path d="M3 3v18h18"/><rect x="7" y="11" width="3" height="6"/><rect x="12" y="7" width="3" height="10"/><rect x="17" y="13" width="3" height="4"/>',
   pipeline: '<path d="M3 12h4l3 8 4-16 3 8h4"/>',
   operationLogs: '<path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
@@ -89,7 +90,7 @@ const icons: Record<string, string> = {
   about: '<circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>',
 }
 
-/** 待办角标来源：logs=失败分析任务，audit=待审知识候选，quality=待我审核样本 */
+/** 待办角标来源：logs=失败分析任务，audit=待审核内容（反馈+自进化候选），quality=待我审核样本 */
 type BadgeKey = 'logs' | 'audit' | 'quality'
 
 interface MenuItem {
@@ -120,6 +121,7 @@ const groups: MenuGroup[] = [
     title: '内容与质量',
     items: [
       { title: '内容审核', to: '/admin/audit', icon: 'audit', badge: 'audit' },
+      { title: '质量统计', to: '/admin/stats', icon: 'stats' },
       { title: '黄金集回归', to: '/admin/quality', icon: 'quality', badge: 'quality' },
     ],
   },
@@ -174,7 +176,7 @@ let badgeTimer: number | undefined
 async function fetchBadges(): Promise<void> {
   const [failed, drafts, pending] = await Promise.allSettled([
     client.get('/analyses', { params: { status: 'failed', page_size: 1 } }),
-    client.get('/admin/knowledge/profiles/drafts'),
+    client.get('/admin/feedbacks', { params: { status: 'pending', page_size: 1 } }),
     client.get('/quality/golden-samples/pending', { params: { page_size: 1 } }),
   ])
   const countOf = (result: PromiseSettledResult<any>, pick: (data: any) => number): number => {
@@ -183,7 +185,7 @@ async function fetchBadges(): Promise<void> {
   }
   badges.value = {
     logs: countOf(failed, data => Number(data?.total) || 0),
-    audit: countOf(drafts, data => (Array.isArray(data?.items) ? data.items.length : 0)),
+    audit: countOf(drafts, data => Number(data?.total) || 0),
     quality: countOf(pending, data => Number(data?.total) || 0),
   }
 }

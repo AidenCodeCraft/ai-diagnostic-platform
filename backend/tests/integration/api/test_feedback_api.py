@@ -1,0 +1,170 @@
+"""回答反馈 —— 提交 / 类型枚举 / 质量统计（API 层）。
+
+覆盖需求：
+  1. 「有帮助」直接计入质量统计（不进入审核队列）；
+  2. 「无帮助」带类型（+ 可选文本）写入内容审核队列；
+  3. 反馈类型枚举可扩展，未知类型归「其他」；
+  4. 质量统计能看出哪类提问最多、两类数据及趋势。
+"""
+
+from app.database import session as session_module
+from app.models import ChatMessage, ChatSession
+
+CHAT = "/api/v1/feedbacks"
+ADMIN = "/api/v1/admin/feedbacks"
+SESSIONS = "/api/v1/chat-sessions"
+
+
+def _seed_session_with_messages(db_title="USB 不识别"):
+    db = session_module.create_session()
+    try:
+        session = ChatSession(title=db_title, model="mock")
+        db.add(session)
+        db.commit()
+        db.refresh(session)
+        question = ChatMessage(
+            session_id=session.id, role="user", content="USB 插上没反应怎么办",
+        )
+        db.add(question)
+        db.commit()
+        db.refresh(question)
+        answer = ChatMessage(
+            session_id=session.id, role="assistant", content="先确认供电是否正常。",
+        )
+        db.add(answer)
+        db.commit()
+        db.refresh(answer)
+        return session.id, question.id, answer.id
+    finally:
+        db.close()
+
+
+def test_feedback_types_are_extensible(client, admin_headers):
+    resp = client.get(f"{CHAT}/types", headers=admin_headers)
+    assert resp.status_code == 200, resp.text
+    items = resp.json()["items"]
+    labels = [item["label"] for item in items]
+    assert labels[:1] == ["没有帮助"]
+    for expected in ("设备类型错误", "关键字错误", "分析错误", "其他"):
+        assert expected in labels
+    # 顺序由 order 字段决定，便于后续插入新类型
+    assert [item["order"] for item in items] == sorted(item["order"] for item in items)
+
+
+def test_helpful_feedback_is_counted_directly(client, admin_headers):
+    session_id, _, message_id = _seed_session_with_messages()
+
+    resp = client.post(
+        f"{CHAT}",
+        json={"kind": "helpful", "session_id": session_id, "message_id": message_id},
+        headers=admin_headers,
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["kind"] == "helpful"
+
+    # 重复点击不重复计数
+    client.post(
+        f"{CHAT}",
+        json={"kind": "helpful", "session_id": session_id, "message_id": message_id},
+        headers=admin_headers,
+    )
+
+    stats = client.get(f"{ADMIN}/stats?days=7", headers=admin_headers).json()
+    assert stats["summary"]["helpful"] == 1
+    assert stats["summary"]["not_helpful"] == 0
+    assert stats["summary"]["helpful_rate"] == 1.0
+    # 有帮助不进审核队列
+    queue = client.get(ADMIN, headers=admin_headers).json()
+    assert queue["total"] == 0
+
+
+def test_not_helpful_feedback_enters_review_queue(client, admin_headers):
+    session_id, question_id, message_id = _seed_session_with_messages()
+
+    resp = client.post(
+        f"{CHAT}",
+        json={
+            "kind": "not_helpful",
+            "session_id": session_id,
+            "message_id": message_id,
+            "type_code": "analysis_wrong",
+            "content": "回答没有定位到供电不足",
+        },
+        headers=admin_headers,
+    )
+    assert resp.status_code == 200, resp.text
+    payload = resp.json()
+    assert payload["status"] == "pending"
+    assert payload["type_label"] == "分析错误"
+
+    queue = client.get(ADMIN, headers=admin_headers).json()
+    assert queue["total"] == 1
+    item = queue["items"][0]
+    assert item["source"] == "feedback"
+    assert item["type_label"] == "分析错误"
+    assert item["content"] == "回答没有定位到供电不足"
+    # 上下文快照带上了提问与回答，审核时无需回查会话
+    assert item["question"] == "USB 插上没反应怎么办"
+    assert item["answer_excerpt"].startswith("先确认供电")
+
+
+def test_unknown_type_falls_back_to_other(client, admin_headers):
+    session_id, _, message_id = _seed_session_with_messages()
+
+    resp = client.post(
+        f"{CHAT}",
+        json={
+            "kind": "not_helpful",
+            "session_id": session_id,
+            "message_id": message_id,
+            "type_code": "not_registered_yet",
+        },
+        headers=admin_headers,
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["type_code"] == "other"
+    assert resp.json()["type_label"] == "其他"
+
+
+def test_feedback_rejects_bad_kind(client, admin_headers):
+    resp = client.post(f"{CHAT}", json={"kind": "meh"}, headers=admin_headers)
+    assert resp.status_code == 400
+
+
+def test_stats_reports_top_type_and_trends(client, admin_headers):
+    for index in range(3):
+        session_id, _, message_id = _seed_session_with_messages(f"会话 {index}")
+        client.post(
+            f"{CHAT}",
+            json={
+                "kind": "not_helpful",
+                "session_id": session_id,
+                "message_id": message_id,
+                "type_code": "device_type_wrong" if index < 2 else "keyword_wrong",
+            },
+            headers=admin_headers,
+        )
+    session_id, _, message_id = _seed_session_with_messages("有帮助会话")
+    client.post(
+        f"{CHAT}",
+        json={"kind": "helpful", "session_id": session_id, "message_id": message_id},
+        headers=admin_headers,
+    )
+
+    stats = client.get(f"{ADMIN}/stats?days=30", headers=admin_headers).json()
+    assert stats["summary"]["not_helpful"] == 3
+    assert stats["summary"]["helpful"] == 1
+    # 哪类提问类型数量最多：设备类型错误（2 > 1）
+    assert stats["top_type"]["code"] == "device_type_wrong"
+    assert stats["top_type"]["count"] == 2
+    counts = {item["code"]: item["count"] for item in stats["type_breakdown"]}
+    assert counts["other"] == 0  # 没有数据的类型也列出，便于对比
+    # 趋势覆盖整个时间范围，且两类数据都有独立曲线
+    assert len(stats["trend"]) == 30
+    assert sum(point["not_helpful"] for point in stats["trend"]) == 3
+    assert sum(point["helpful"] for point in stats["trend"]) == 1
+
+
+def test_review_queue_requires_admin(client, engineer_headers):
+    assert client.get(ADMIN, headers=engineer_headers).status_code == 403
+    assert client.get(f"{ADMIN}/stats", headers=engineer_headers).status_code == 403

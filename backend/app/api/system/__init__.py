@@ -1,1 +1,1 @@
-"""System API — organizations, projects, rules, bug cases, and client logs."""
+"""System API — organizations, projects, and client logs."""

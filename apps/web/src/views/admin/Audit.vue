@@ -2,293 +2,570 @@
   <div class="admin-page audit-page">
     <div class="page-head">
       <h2 class="page-title">内容审核</h2>
+      <el-button class="head-refresh" size="small" :loading="loading" @click="fetchItems">刷新</el-button>
     </div>
 
-    <el-tabs v-model="activeTab" class="audit-tabs">
-      <!-- Bug 案例审核 -->
-      <el-tab-pane label="Bug 案例" name="bugs">
-        <div class="audit-table-wrap">
-          <el-table :data="bugCases" stripe v-loading="bugsLoading">
-            <el-table-column prop="id" label="ID" width="60" />
-            <el-table-column prop="title" label="标题" min-width="160" />
-            <el-table-column prop="severity" label="严重程度" width="90">
-              <template #default="{ row }">
-                <el-tag :type="severityTag(row.severity)" size="small">{{ row.severity || '—' }}</el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column prop="module" label="模块" width="100"><template #default="{ row }">{{ row.module || '—' }}</template></el-table-column>
-            <el-table-column prop="root_cause" label="根因" min-width="160"><template #default="{ row }">{{ row.root_cause || '—' }}</template></el-table-column>
-            <el-table-column prop="confidence" label="置信度" width="80">
-              <template #default="{ row }">{{ row.confidence != null ? (row.confidence * 100).toFixed(0) + '%' : '—' }}</template>
-            </el-table-column>
-            <el-table-column prop="created_at" label="创建时间" width="170">
-              <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
-            </el-table-column>
-          </el-table>
-          <div v-if="!bugsLoading && bugCases.length === 0" class="empty-hint">暂无 Bug 案例</div>
-        </div>
-      </el-tab-pane>
+    <!-- 工具栏 -->
+    <div class="audit-toolbar">
+      <el-select v-model="filters.status" placeholder="全部状态" clearable style="width:140px" @change="reload">
+        <el-option label="待审核" value="pending" />
+        <el-option label="已通过" value="approved" />
+        <el-option label="已驳回" value="rejected" />
+      </el-select>
+      <el-select v-model="filters.source" placeholder="全部来源" clearable style="width:140px" @change="reload">
+        <el-option label="用户反馈" value="feedback" />
+        <el-option label="自进化候选" value="distill" />
+      </el-select>
+      <el-select v-model="filters.type_code" placeholder="全部类型" clearable style="width:150px" @change="reload">
+        <el-option v-for="t in typeOptions" :key="t.code" :label="t.label" :value="t.code" />
+      </el-select>
+      <el-input v-model="filters.keyword" placeholder="搜索提问或内容..." clearable style="width:240px"
+        @clear="reload" @keyup.enter="reload">
+        <template #prefix><el-icon><Search /></el-icon></template>
+      </el-input>
+      <el-button v-if="selection.length" size="small" type="primary" plain @click="openBatchApprove">
+        批量通过（{{ selection.length }}）
+      </el-button>
+      <el-button v-if="selection.length" size="small" type="danger" plain @click="openBatchReject">
+        批量驳回（{{ selection.length }}）
+      </el-button>
+      <div class="toolbar-total">共 {{ total }} 条</div>
+    </div>
 
-      <!-- 规则管理 -->
-      <el-tab-pane label="诊断规则" name="rules">
-        <div class="tab-header">
-          <span class="tab-hint">
-            规则按「匹配词是解析分类（classification）的子串」触发，每条事件最多命中一条规则。
-            解析器只会产出
-            <code>oom / timeout / filesystem / memory / panic / io_error / failure / unknown</code>
-            这 8 个分类，因此匹配词落在这 8 个词之外的规则永远不会命中——下表已按此标注。
-          </span>
-          <el-button size="small" @click="fetchRules" :loading="rulesLoading">刷新</el-button>
-        </div>
-        <div class="audit-table-wrap">
-          <el-table :data="rules" stripe v-loading="rulesLoading">
-            <el-table-column prop="name" label="规则名称" min-width="150" />
-            <el-table-column prop="match" label="匹配分类词" width="150">
-              <template #default="{ row }"><code>{{ row.match || '—' }}</code></template>
-            </el-table-column>
-            <el-table-column label="是否可能命中" width="120">
-              <template #default="{ row }">
-                <el-tag :type="isRuleReachable(row.match) ? 'success' : 'info'" size="small">
-                  {{ isRuleReachable(row.match) ? '可命中' : '永不命中' }}
-                </el-tag>
+    <!-- 审核队列 -->
+    <div class="audit-table-wrap">
+      <el-table :data="items" stripe v-loading="loading" @selection-change="onSelectionChange">
+        <el-table-column type="selection" width="46" reserve-selection />
+        <el-table-column label="ID" width="90">
+          <template #default="{ row }">{{ row.id }}</template>
+        </el-table-column>
+        <el-table-column label="来源" width="110">
+          <template #default="{ row }">
+            <el-tag :type="row.source === 'feedback' ? 'warning' : 'success'" size="small">
+              {{ row.source_label }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="类型" width="130">
+          <template #default="{ row }">{{ row.type_label || '—' }}</template>
+        </el-table-column>
+        <el-table-column prop="title" label="提问 / 标题" min-width="220" show-overflow-tooltip />
+        <el-table-column prop="username" label="提交人" width="110" show-overflow-tooltip />
+        <el-table-column prop="session_title" label="会话" width="150" show-overflow-tooltip />
+        <el-table-column label="状态" width="100">
+          <template #default="{ row }">
+            <el-tag :type="statusTagType(row.status)" size="small">{{ row.status_label }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="提交时间" width="150">
+          <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
+        </el-table-column>
+        <el-table-column label="操作" width="70" fixed="right">
+          <template #default="{ row }">
+            <el-dropdown trigger="click" @command="(cmd: string) => handleRowAction(cmd, row)">
+              <button class="row-more-btn">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>
+              </button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item command="view">👁️ 查看</el-dropdown-item>
+                  <el-dropdown-item command="edit">✏️ 编辑</el-dropdown-item>
+                  <el-dropdown-item command="approve" divided>✅ 通过</el-dropdown-item>
+                  <el-dropdown-item command="reject" style="color:var(--chat-popup-danger-hover-text)">🚫 驳回</el-dropdown-item>
+                </el-dropdown-menu>
               </template>
-            </el-table-column>
-            <el-table-column prop="suggestion" label="触发后的建议" min-width="260">
-              <template #default="{ row }">{{ row.suggestion || '—' }}</template>
-            </el-table-column>
-          </el-table>
-          <div v-if="!rulesLoading && rules.length === 0" class="empty-hint">暂无诊断规则</div>
-        </div>
-      </el-tab-pane>
+            </el-dropdown>
+          </template>
+        </el-table-column>
+      </el-table>
+      <div v-if="!loading && items.length === 0" class="empty-hint">暂无待审核内容</div>
+    </div>
 
-      <!-- 知识自进化审核 -->
-      <el-tab-pane label="知识自进化审核" name="drafts">
-        <div class="tab-header">
-          <span class="tab-hint">
-            用户标记「已解决」后自动蒸馏出的知识库候选，审核通过后才会进入检索。
-            通过时若黄金集里有样本依赖该文档，对应样本会被标记为「待复核」（不会自动作废），需到「黄金集回归」页人工确认。
-          </span>
-          <el-button size="small" @click="fetchDrafts" :loading="draftsLoading">刷新</el-button>
-        </div>
-        <div class="audit-table-wrap">
-          <el-table :data="drafts" stripe v-loading="draftsLoading">
-            <el-table-column prop="title" label="候选标题" min-width="180" />
-            <el-table-column prop="symptom" label="现象" min-width="150">
-              <template #default="{ row }">{{ row.symptom || '—' }}</template>
-            </el-table-column>
-            <el-table-column prop="log_keywords" label="日志关键词" min-width="150">
-              <template #default="{ row }">{{ (row.log_keywords || []).join('、') || '—' }}</template>
-            </el-table-column>
-            <el-table-column prop="confidence" label="置信度" width="80">
-              <template #default="{ row }">{{ row.confidence != null ? (row.confidence * 100).toFixed(0) + '%' : '—' }}</template>
-            </el-table-column>
-            <el-table-column prop="quality_score" label="质量分" width="80">
-              <template #default="{ row }">{{ row.quality_score != null ? Math.round(row.quality_score) : '—' }}</template>
-            </el-table-column>
-            <el-table-column prop="created_at" label="创建时间" width="170">
-              <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
-            </el-table-column>
-            <el-table-column label="操作" width="220" fixed="right">
-              <template #default="{ row }">
-                <el-button size="small" @click="openDraft(row)">查看</el-button>
-                <el-button size="small" type="primary" @click="approveDraft(row)">通过</el-button>
-                <el-button size="small" type="danger" @click="rejectDraft(row)">驳回</el-button>
-              </template>
-            </el-table-column>
-          </el-table>
-          <div v-if="!draftsLoading && drafts.length === 0" class="empty-hint">暂无自进化候选</div>
-        </div>
-      </el-tab-pane>
-    </el-tabs>
+    <el-pagination v-if="total > pageSize" style="margin-top:16px;justify-content:center" background
+      layout="prev, pager, next" :total="total" :page-size="pageSize" v-model:current-page="page"
+      @change="fetchItems" />
 
-    <!-- 候选详情 -->
-    <el-dialog v-model="viewDraftVisible" class="admin-dialog" title="候选详情" width="760px" top="6vh">
-      <div v-if="viewDraftLoading" class="empty-hint">加载中…</div>
-      <template v-else>
-        <div class="draft-meta">
-          <span>质量分：{{ viewDraftQuality != null ? Math.round(viewDraftQuality) : '—' }}</span>
+    <!-- 查看 -->
+    <el-dialog v-model="viewVisible" class="admin-dialog" title="审核详情" width="760px" top="6vh">
+      <div v-if="viewLoading" class="empty-hint">加载中…</div>
+      <template v-else-if="current">
+        <div class="detail-meta">
+          <span>来源：{{ current.source_label }}</span>
+          <span>类型：{{ current.type_label || '—' }}</span>
+          <span>提交人：{{ current.username }}</span>
+          <span>状态：{{ current.status_label }}</span>
         </div>
-        <div v-if="viewDraftIssues.length" class="draft-issues">
-          <div v-for="(it, i) in viewDraftIssues" :key="i" :class="['draft-issue', it.level]">
-            {{ it.level === 'error' ? '✕' : '⚠' }} {{ it.message }}
+        <div class="detail-block">
+          <div class="detail-label">用户提问</div>
+          <div class="detail-text">{{ current.question || '—' }}</div>
+        </div>
+        <div class="detail-block">
+          <div class="detail-label">当时的回答</div>
+          <pre class="detail-pre">{{ current.answer_excerpt || '—' }}</pre>
+        </div>
+        <div v-if="current.content" class="detail-block">
+          <div class="detail-label">用户补充说明</div>
+          <div class="detail-text">{{ current.content }}</div>
+        </div>
+        <div v-if="current.reject_reason" class="detail-block">
+          <div class="detail-label">驳回原因</div>
+          <div class="detail-text">{{ current.reject_reason }}</div>
+        </div>
+        <div v-if="current.knowledge_path_label" class="detail-block">
+          <div class="detail-label">入库路径</div>
+          <div class="detail-text">{{ current.knowledge_path_label }}</div>
+        </div>
+      </template>
+      <template #footer>
+        <el-button @click="viewVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 编辑 -->
+    <el-dialog v-model="editVisible" class="admin-dialog" title="编辑审核内容" width="680px" top="6vh">
+      <el-form label-width="90px" v-if="editForm">
+        <el-form-item label="反馈类型">
+          <el-select v-model="editForm.type_code" placeholder="选择类型" :disabled="editForm.source !== 'feedback'" style="width:100%">
+            <el-option v-for="t in typeOptions" :key="t.code" :label="t.label" :value="t.code" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="用户提问">
+          <el-input v-model="editForm.question" type="textarea" :rows="3" />
+        </el-form-item>
+        <template v-if="editForm.source === 'feedback'">
+          <el-form-item label="补充说明">
+            <el-input v-model="editForm.content" type="textarea" :rows="6"
+              placeholder="用户反馈的问题说明，会作为「原因」章节参与入库校验" />
+          </el-form-item>
+        </template>
+        <template v-else>
+          <el-form-item label="标题">
+            <el-input v-model="editForm.title" />
+          </el-form-item>
+          <el-form-item label="正文">
+            <el-input v-model="editForm.content" type="textarea" :rows="10"
+              placeholder="需符合该知识条目类型的模板格式，通过时按此正文校验" />
+          </el-form-item>
+        </template>
+      </el-form>
+      <template #footer>
+        <el-button @click="editVisible = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="submitEdit">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 通过：选择知识库路径 + 格式校验 -->
+    <el-dialog v-model="approveVisible" class="admin-dialog" title="通过审核" width="720px" top="5vh"
+      :close-on-click-modal="false">
+      <div class="approve-hint">
+        通过前会按所选「文件类型」的模板校验内容，格式不符合要求时不能通过。
+      </div>
+      <el-form label-width="90px">
+        <el-form-item label="文件类型">
+          <el-select v-model="approveForm.doc_type" style="width:100%" @change="runCheck">
+            <el-option label="现场问题（case）" value="case" />
+            <el-option label="FAQ（faq）" value="faq" />
+            <el-option label="代码逻辑（code_logic）" value="code_logic" />
+            <el-option label="基础知识（knowledge）" value="knowledge" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="知识库路径">
+          <div class="path-picker">
+            <el-tree :data="pathTree" node-key="id" :props="{ label: 'title', children: 'children' }"
+              :expand-on-click-node="false" highlight-current default-expand-all
+              @node-click="onPathSelect" />
+            <div v-if="pathTree.length === 0" class="path-empty">知识库暂无文件夹，将入库到根目录</div>
           </div>
-        </div>
-        <pre class="draft-content">{{ viewDraftContent }}</pre>
+        </el-form-item>
+        <el-form-item label="入库路径">
+          <span class="path-label">{{ approveForm.path_label || '（根目录）' }}</span>
+        </el-form-item>
+        <el-form-item label="校验结果" v-if="checkResult">
+          <div class="check-result">
+            <div class="check-score">
+              质量分：{{ checkResult.quality_score != null ? Math.round(checkResult.quality_score) : '—' }}
+            </div>
+            <div v-if="checkResult.issues.length" class="check-issues">
+              <div v-for="(it, i) in checkResult.issues" :key="i" :class="['check-issue', it.level]">
+                {{ it.level === 'error' ? '✕' : '⚠' }} {{ it.message }}
+              </div>
+            </div>
+            <div v-if="!checkResult.ok" class="check-block">
+              内容不符合「{{ docTypeLabel(approveForm.doc_type) }}」的格式要求，请先在「编辑」中补全必填章节。
+            </div>
+          </div>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="approveVisible = false">取消</el-button>
+        <el-button type="primary" :loading="saving" :disabled="!approveForm.parent_id && pathTree.length > 0"
+          @click="submitApprove">确认通过</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 驳回 -->
+    <el-dialog v-model="rejectVisible" class="admin-dialog" title="驳回" width="520px">
+      <el-form label-width="90px">
+        <el-form-item label="驳回原因">
+          <el-input v-model="rejectForm.reason" type="textarea" :rows="4" placeholder="选填，记录驳回原因" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="rejectVisible = false">取消</el-button>
+        <el-button type="danger" :loading="saving" @click="submitReject">确认驳回</el-button>
       </template>
     </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
-import client from '@/api/client'
+import { ref, reactive, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
+import {
+  listReviewItems, getReviewItem, updateReviewItem, listKnowledgePaths,
+  checkApproval, approveReviewItem, rejectReviewItem, batchReviewItems,
+  type ApprovalCheck, type FeedbackType, type KnowledgePathNode, type ReviewItem,
+} from '@/api/feedback'
 
-const activeTab = ref('bugs')
+const items = ref<ReviewItem[]>([])
+const total = ref(0)
+const page = ref(1)
+const pageSize = 20
+const loading = ref(false)
+const saving = ref(false)
+const typeOptions = ref<FeedbackType[]>([])
+const selection = ref<ReviewItem[]>([])
 
-const bugCases = ref<any[]>([])
-const rules = ref<any[]>([])
-const drafts = ref<any[]>([])
-
-const bugsLoading = ref(false)
-const rulesLoading = ref(false)
-const draftsLoading = ref(false)
-
-/** 使用 Intl.DateTimeFormat 统一处理时区（浏览器本地时区） */
-const timeFormatter = new Intl.DateTimeFormat('zh-CN', {
-  year: 'numeric', month: '2-digit', day: '2-digit',
-  hour: '2-digit', minute: '2-digit', second: '2-digit',
-  hour12: false,
+const filters = reactive({
+  status: 'pending',
+  source: '',
+  type_code: '',
+  keyword: '',
 })
 
-function formatTime(ts: string) {
-  if (!ts) return ''
+const timeFormatter = new Intl.DateTimeFormat('zh-CN', {
+  year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', hour12: false,
+})
+
+function formatTime(ts: string | null) {
+  if (!ts) return '—'
   try { return timeFormatter.format(new Date(ts)) } catch { return ts }
 }
 
-function severityTag(s: string) {
-  if (s === 'critical') return 'danger'
-  if (s === 'high') return 'warning'
-  return 'info'
+function statusTagType(status: string) {
+  if (status === 'approved') return 'success'
+  if (status === 'rejected') return 'danger'
+  return 'warning'
 }
 
-async function fetchBugCases() {
-  bugsLoading.value = true
+function docTypeLabel(code: string) {
+  return {
+    case: '现场问题', faq: 'FAQ', code_logic: '代码逻辑', knowledge: '基础知识',
+  }[code] || code
+}
+
+async function fetchItems() {
+  loading.value = true
   try {
-    const { data } = await client.get('/bug-cases', { params: { page_size: 50 } })
-    bugCases.value = data.items || []
-  } catch (e: any) {
-    bugCases.value = []
-    console.error('[Audit] fetchBugCases failed:', e?.response?.data?.detail || e?.message || e)
-  } finally {
-    bugsLoading.value = false
-  }
-}
-
-/**
- * 解析器（`BaseParser._classify_error`）能产出的全部分类值。
- *
- * 规则引擎用「匹配词是 classification 的子串」判定命中，所以匹配词若不在
- * 这些字符串里出现，该规则就不可能被触发。
- */
-const CLASSIFICATIONS = [
-  'oom',
-  'timeout',
-  'filesystem',
-  'memory',
-  'panic',
-  'io_error',
-  'failure',
-  'unknown',
-]
-
-/** 匹配词是否可能命中：规则判定是 `match in classification`，故只需看分类串是否包含它 */
-function isRuleReachable(match: string | null | undefined): boolean {
-  const needle = String(match || '').toLowerCase()
-  if (!needle) return false
-  return CLASSIFICATIONS.some((cls) => cls.includes(needle))
-}
-
-async function fetchRules() {
-  rulesLoading.value = true
-  try {
-    const { data } = await client.get('/rules')
-    rules.value = Array.isArray(data) ? data : []
-  } catch (e: any) {
-    rules.value = []
-    console.error('[Audit] fetchRules failed:', e?.response?.data?.detail || e?.message || e)
-  } finally {
-    rulesLoading.value = false
-  }
-}
-
-// ── 知识自进化审核 ─────────────────────────────────────
-async function fetchDrafts() {
-  draftsLoading.value = true
-  try {
-    const { data } = await client.get('/admin/knowledge/profiles/drafts')
-    drafts.value = data.items || []
-  } catch (e: any) {
-    drafts.value = []
-    console.error('[Audit] fetchDrafts failed:', e?.response?.data?.detail || e?.message || e)
-  } finally {
-    draftsLoading.value = false
-  }
-}
-
-async function approveDraft(row: any) {
-  try {
-    await client.post(`/admin/knowledge/profiles/${row.id}/approve`)
-    ElMessage.success('已通过，候选已进入知识库检索')
-    await fetchDrafts()
-  } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || '操作失败')
-  }
-}
-
-async function rejectDraft(row: any) {
-  try {
-    await client.post(`/admin/knowledge/profiles/${row.id}/reject`)
-    ElMessage.success('已驳回')
-    await fetchDrafts()
-  } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || '操作失败')
-  }
-}
-
-// ── 候选详情 ──
-const viewDraftVisible = ref(false)
-const viewDraftLoading = ref(false)
-const viewDraftContent = ref('')
-const viewDraftQuality = ref<number | null>(null)
-const viewDraftIssues = ref<any[]>([])
-
-async function openDraft(row: any) {
-  viewDraftVisible.value = true
-  viewDraftLoading.value = true
-  viewDraftContent.value = row.content || ''
-  viewDraftQuality.value = row.quality_score != null ? row.quality_score : null
-  viewDraftIssues.value = []
-  try {
-    const { data } = await client.post('/knowledge/format/preview', {
-      content: row.content || '',
-      doc_type: row.doc_type,
+    const res = await listReviewItems({
+      page: page.value,
+      page_size: pageSize,
+      status: filters.status || undefined,
+      source: filters.source || undefined,
+      type_code: filters.type_code || undefined,
+      keyword: filters.keyword || undefined,
     })
-    viewDraftContent.value = data.normalized_content || row.content || ''
-    viewDraftQuality.value = data.quality_score != null ? data.quality_score : viewDraftQuality.value
-    viewDraftIssues.value = data.issues || []
+    items.value = res.items || []
+    total.value = res.total || 0
+    typeOptions.value = res.type_options || []
   } catch (e: any) {
-    console.warn('[Audit] preview failed:', e?.response?.data?.detail || e?.message || e)
+    items.value = []
+    total.value = 0
+    console.error('[Audit] fetchItems failed:', e?.response?.data?.detail || e?.message || e)
   } finally {
-    viewDraftLoading.value = false
+    loading.value = false
   }
 }
 
-onMounted(() => {
-  fetchBugCases()
-  fetchRules()
-  fetchDrafts()
+function reload() {
+  page.value = 1
+  fetchItems()
+}
+
+function onSelectionChange(rows: ReviewItem[]) {
+  selection.value = rows
+}
+
+// ── 行操作 ──────────────────────────────────────────
+function handleRowAction(cmd: string, row: ReviewItem) {
+  if (cmd === 'view') openView(row)
+  else if (cmd === 'edit') openEdit(row)
+  else if (cmd === 'approve') openApprove(row)
+  else if (cmd === 'reject') openReject(row)
+}
+
+// ── 查看 ───────────────────────────────────────────
+const viewVisible = ref(false)
+const viewLoading = ref(false)
+const current = ref<ReviewItem | null>(null)
+
+async function openView(row: ReviewItem) {
+  viewVisible.value = true
+  viewLoading.value = true
+  current.value = row
+  try {
+    current.value = await getReviewItem(row.id)
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.detail || '加载详情失败')
+  } finally {
+    viewLoading.value = false
+  }
+}
+
+// ── 编辑 ───────────────────────────────────────────
+const editVisible = ref(false)
+const editForm = ref<any>(null)
+
+function openEdit(row: ReviewItem) {
+  editForm.value = {
+    id: row.id,
+    source: row.source,
+    type_code: row.type_code || 'not_helpful',
+    question: row.question || '',
+    content: row.content || '',
+    title: row.title || '',
+  }
+  editVisible.value = true
+}
+
+async function submitEdit() {
+  if (!editForm.value) return
+  saving.value = true
+  try {
+    const { id, source, ...rest } = editForm.value
+    await updateReviewItem(id, rest)
+    ElMessage.success('已保存')
+    editVisible.value = false
+    await fetchItems()
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.detail || '保存失败')
+  } finally {
+    saving.value = false
+  }
+}
+
+// ── 通过（知识库路径 + 格式校验） ────────────────────
+const approveVisible = ref(false)
+const approveForm = reactive({
+  ids: [] as string[],
+  doc_type: 'case',
+  parent_id: null as number | null,
+  path_label: '',
 })
+const checkResult = ref<ApprovalCheck | null>(null)
+const pathTree = ref<KnowledgePathNode[]>([])
+const pathMap = new Map<number, string>()
+
+function flattenPaths(nodes: KnowledgePathNode[], prefix: string[] = []) {
+  for (const node of nodes) {
+    const trail = [...prefix, node.title]
+    pathMap.set(node.id, trail.join(' / '))
+    if (node.children?.length) flattenPaths(node.children, trail)
+  }
+}
+
+async function loadPaths() {
+  try {
+    const res = await listKnowledgePaths()
+    pathTree.value = res.tree || []
+    pathMap.clear()
+    flattenPaths(pathTree.value)
+  } catch (e: any) {
+    pathTree.value = []
+    console.warn('[Audit] load knowledge paths failed:', e?.message || e)
+  }
+}
+
+function onPathSelect(node: KnowledgePathNode) {
+  approveForm.parent_id = node.id
+  approveForm.path_label = pathMap.get(node.id) || node.title
+  runCheck()
+}
+
+async function runCheck() {
+  const id = approveForm.ids[0]
+  if (!id || approveForm.ids.length > 1) {
+    checkResult.value = null
+    return
+  }
+  try {
+    checkResult.value = await checkApproval(id, {
+      parent_id: approveForm.parent_id,
+      doc_type: approveForm.doc_type,
+    })
+  } catch (e: any) {
+    checkResult.value = null
+    console.warn('[Audit] check failed:', e?.message || e)
+  }
+}
+
+async function openApprove(row: ReviewItem) {
+  approveForm.ids = [row.id]
+  approveForm.doc_type = row.doc_type || 'case'
+  approveForm.parent_id = null
+  approveForm.path_label = ''
+  checkResult.value = null
+  approveVisible.value = true
+  await loadPaths()
+  runCheck()
+}
+
+function openBatchApprove() {
+  approveForm.ids = selection.value.map(r => r.id)
+  approveForm.doc_type = 'case'
+  approveForm.parent_id = null
+  approveForm.path_label = ''
+  checkResult.value = null
+  approveVisible.value = true
+  loadPaths()
+}
+
+async function submitApprove() {
+  if (pathTree.value.length > 0 && approveForm.parent_id == null) {
+    // 有文件夹时要求明确选择入库位置
+    const anyFolder = pathTree.value.length > 0
+    if (anyFolder) {
+      ElMessage.warning('请选择知识库路径')
+      return
+    }
+  }
+  saving.value = true
+  try {
+    if (approveForm.ids.length > 1) {
+      const res = await batchReviewItems('approve', {
+        ids: approveForm.ids,
+        parent_id: approveForm.parent_id,
+        doc_type: approveForm.doc_type,
+        path_label: approveForm.path_label || null,
+      })
+      if (res.ok) {
+        ElMessage.success(`已通过 ${res.succeeded.length} 条`)
+      } else {
+        ElMessage.warning(`通过 ${res.succeeded.length} 条，${res.failed.length} 条未通过校验`)
+      }
+    } else {
+      const res = await approveReviewItem(approveForm.ids[0], {
+        parent_id: approveForm.parent_id,
+        doc_type: approveForm.doc_type,
+        path_label: approveForm.path_label || null,
+      })
+      if (res.ok) ElMessage.success('已通过，内容已写入知识库')
+    }
+    approveVisible.value = false
+    await fetchItems()
+  } catch (e: any) {
+    const detail = e?.response?.data?.detail
+    if (detail && typeof detail === 'object') {
+      checkResult.value = detail
+      ElMessage.error(detail.message || '内容格式不符合要求，不能通过')
+    } else {
+      ElMessage.error(detail || '操作失败')
+    }
+  } finally {
+    saving.value = false
+  }
+}
+
+// ── 驳回 ───────────────────────────────────────────
+const rejectVisible = ref(false)
+const rejectForm = reactive({ ids: [] as string[], reason: '' })
+
+function openReject(row: ReviewItem) {
+  rejectForm.ids = [row.id]
+  rejectForm.reason = ''
+  rejectVisible.value = true
+}
+
+function openBatchReject() {
+  rejectForm.ids = selection.value.map(r => r.id)
+  rejectForm.reason = ''
+  rejectVisible.value = true
+}
+
+async function submitReject() {
+  saving.value = true
+  try {
+    if (rejectForm.ids.length > 1) {
+      await batchReviewItems('reject', { ids: rejectForm.ids, reason: rejectForm.reason || null })
+      ElMessage.success('已驳回')
+    } else {
+      await rejectReviewItem(rejectForm.ids[0], rejectForm.reason || undefined)
+      ElMessage.success('已驳回')
+    }
+    rejectVisible.value = false
+    await fetchItems()
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.detail || '操作失败')
+  } finally {
+    saving.value = false
+  }
+}
+
+onMounted(fetchItems)
 </script>
 
 <style scoped>
-.audit-tabs { background: var(--chat-popup-bg); border: 1px solid var(--chat-popup-border); border-radius: 10px; padding: 0 16px 16px; }
-.tab-header { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; padding-top: 8px; }
-.tab-hint { font-size: 12px; color: var(--chat-copy-text); margin-right: auto; line-height: 1.7; }
-.tab-hint code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; padding: 1px 4px; border-radius: 4px; background: var(--chat-source-bg); color: var(--chat-layout-text); }
-.audit-table-wrap code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; padding: 1px 4px; border-radius: 4px; background: var(--chat-source-bg); color: var(--chat-layout-text); }
-.draft-meta { font-size: 13px; color: var(--chat-popup-text); margin-bottom: 8px; }
-.draft-issues { margin-bottom: 8px; }
-.draft-issue { font-size: 12px; line-height: 1.7; }
-.draft-issue.error { color: var(--adm-draft-danger); }
-.draft-issue.warn { color: var(--adm-draft-warn); }
-.draft-content { max-height: 55vh; overflow: auto; background: var(--chat-source-bg); border: 1px solid var(--chat-source-border); border-radius: 8px; padding: 12px; font-size: 12px; line-height: 1.6; white-space: pre-wrap; }
-.audit-table-wrap { min-height: 200px; }
+.page-head { display: flex; align-items: center; justify-content: space-between; }
+.head-refresh { margin-left: auto; }
+
+.audit-toolbar { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
+.toolbar-total { margin-left: auto; font-size: 13px; color: var(--chat-source-muted); }
+
+.audit-table-wrap {
+  background: var(--chat-popup-bg);
+  border: 1px solid var(--chat-popup-border);
+  border-radius: 10px;
+  overflow: hidden;
+  min-height: 200px;
+}
 .empty-hint { text-align: center; padding: 40px 0; color: var(--chat-copy-text); font-size: 14px; }
+
+.row-more-btn {
+  width: 28px; height: 28px; border-radius: 6px; border: none; background: transparent;
+  color: var(--chat-copy-text); cursor: pointer; display: flex; align-items: center;
+  justify-content: center; transition: background 0.12s;
+}
+.row-more-btn:hover { background: var(--chat-sidebar-icon-hover-bg); color: var(--chat-sidebar-icon-hover); }
+
+.detail-meta { display: flex; flex-wrap: wrap; gap: 18px; font-size: 13px; color: var(--chat-popup-text); margin-bottom: 14px; }
+.detail-block { margin-bottom: 14px; }
+.detail-label { font-size: 12px; color: var(--chat-source-muted); margin-bottom: 6px; }
+.detail-text { font-size: 13px; line-height: 1.7; color: var(--chat-popup-text); white-space: pre-wrap; }
+.detail-pre {
+  max-height: 40vh; overflow: auto; background: var(--chat-source-bg);
+  border: 1px solid var(--chat-source-border); border-radius: 8px;
+  padding: 12px; font-size: 12px; line-height: 1.6; white-space: pre-wrap; margin: 0;
+}
+
+.approve-hint { font-size: 12px; color: var(--chat-source-muted); margin-bottom: 12px; line-height: 1.7; }
+.path-picker {
+  width: 100%; max-height: 220px; overflow: auto; padding: 8px;
+  border: 1px solid var(--chat-popup-border); border-radius: 8px;
+  background: var(--chat-source-bg);
+}
+.path-empty { font-size: 12px; color: var(--chat-source-muted); padding: 8px; }
+.path-label { font-size: 13px; color: var(--chat-popup-text); }
+
+.check-score { font-size: 13px; color: var(--chat-popup-text); margin-bottom: 6px; }
+.check-issues { max-height: 160px; overflow: auto; }
+.check-issue { font-size: 12px; line-height: 1.7; }
+.check-issue.error { color: var(--adm-draft-danger); }
+.check-issue.warn { color: var(--adm-draft-warn); }
+.check-block { margin-top: 8px; font-size: 12px; color: var(--adm-draft-danger); line-height: 1.7; }
 </style>
 
 <style>
-/* 候选详情弹窗 teleport 到 body：语义色令牌定义在 :root 上，scoped 规则与弹窗内节点均可解析 */
 :root {
   --adm-draft-danger: #dc2626;
   --adm-draft-warn: #d97706;
@@ -297,6 +574,4 @@ onMounted(() => {
   --adm-draft-danger: #f87171;
   --adm-draft-warn: #fbbf24;
 }
-
-/* 弹窗内样式已全部使用会随主题翻转的令牌，无需重复覆盖 */
 </style>

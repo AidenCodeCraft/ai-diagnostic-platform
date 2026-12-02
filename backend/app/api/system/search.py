@@ -1,4 +1,4 @@
-"""Unified search API across logs, knowledge, analyses, and bugs."""
+"""Unified search API across logs, knowledge, analyses, and chats."""
 
 from typing import Any, Optional
 
@@ -11,7 +11,6 @@ from app.database.session import get_db
 from app.models.chat import ChatSession, ChatMessage
 from app.models.diagnostics import Log, Analysis
 from app.models.knowledge import KnowledgeDocument
-from app.models.system import BugCase
 
 router = APIRouter(prefix="/search", tags=["search"])
 
@@ -19,7 +18,7 @@ router = APIRouter(prefix="/search", tags=["search"])
 @router.get("")
 def unified_search(
     q: str = Query(..., min_length=1, description="搜索关键词"),
-    type: str = Query("all", description="搜索类型: all, logs, knowledge, analyses, bugs, chats"),
+    type: str = Query("all", description="搜索类型: all, logs, knowledge, analyses, chats"),
     limit: int = Query(20, ge=1, le=100, description="每类返回数量"),
     db: Session = Depends(get_db),
     user_id: Optional[int] = Depends(get_current_user_id),
@@ -96,24 +95,6 @@ def unified_search(
             for a in items
         ]
 
-    def search_bugs():
-        items = (
-            db.query(BugCase)
-            .filter(
-                or_(
-                    BugCase.title.ilike(pattern),
-                    BugCase.root_cause.ilike(pattern),
-                    BugCase.solution.ilike(pattern),
-                )
-            )
-            .limit(limit)
-            .all()
-        )
-        return [
-            {"id": b.id, "title": b.title, "category": b.category, "severity": b.severity}
-            for b in items
-        ]
-
     def search_chats():
         # 对话会话按用户隔离：未登录或跨用户一律不可见
         if user_id is None:
@@ -137,7 +118,6 @@ def unified_search(
         "logs": search_logs,
         "knowledge": search_knowledge,
         "analyses": search_analyses,
-        "bugs": search_bugs,
         "chats": search_chats,
     }
 

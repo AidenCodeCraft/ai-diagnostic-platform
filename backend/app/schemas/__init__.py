@@ -21,7 +21,6 @@ from app.schemas.system import (
     ProjectCreate, ProjectUpdate, ProjectResponse, ProjectListResponse,
     ClientLogEntrySchema, ClientLogBatchRequest,
     OrganizationCreate, OrganizationUpdate, OrganizationResponse, OrganizationListResponse,
-    BugCaseCreate, BugCaseUpdate, BugCaseResponse, BugCaseListResponse,
 )
 
 __all__ = [
@@ -39,5 +38,4 @@ __all__ = [
     "ProjectCreate", "ProjectUpdate", "ProjectResponse", "ProjectListResponse",
     "ClientLogEntrySchema", "ClientLogBatchRequest",
     "OrganizationCreate", "OrganizationUpdate", "OrganizationResponse", "OrganizationListResponse",
-    "BugCaseCreate", "BugCaseUpdate", "BugCaseResponse", "BugCaseListResponse",
 ]

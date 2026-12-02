@@ -5,14 +5,14 @@ from app.core.config import settings
 from app.core.logging_config import get_logger
 from app.database.base import Base
 from app.models import User, LoginAttempt, ApiKey  # noqa: F401
-from app.models import ChatSession, ChatMessage, AgentTask  # noqa: F401
+from app.models import ChatSession, ChatMessage, AgentTask, AnswerFeedback  # noqa: F401
 from app.models import Log, Analysis  # noqa: F401
 from app.models import (  # noqa: F401
     KnowledgeDocument, KnowledgeImage, KnowledgeImageFeedback, KnowledgeDiagnosisProfile,
     KnowledgeSection, KnowledgeDocumentMeta,
 )
 from app.models import (  # noqa: F401
-    Organization, OrganizationMember, Project, BugCase, ClientLogEntry, AdminAuditLog,
+    Organization, OrganizationMember, Project, ClientLogEntry, AdminAuditLog,
 )
 
 logger = get_logger(__name__)

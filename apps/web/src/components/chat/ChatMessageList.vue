@@ -200,6 +200,41 @@
         </div>
       </div>
     </Teleport>
+
+    <!-- 无帮助反馈弹框：类型选择 + 非必填说明 -->
+    <Teleport to="body">
+      <div v-if="feedbackDialog.visible" class="fb-overlay" @click.self="closeFeedbackDialog">
+        <div class="fb-dialog" role="dialog" aria-modal="true">
+          <div class="fb-header">
+            <span class="fb-title">这回答哪里不好？</span>
+            <button class="fb-close" @click="closeFeedbackDialog" title="关闭">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <line x1="18" y1="6" x2="6" y2="18" />
+                <line x1="6" y1="6" x2="18" y2="18" />
+              </svg>
+            </button>
+          </div>
+          <div class="fb-body">
+            <div class="fb-label">反馈类型</div>
+            <div class="fb-types">
+              <button v-for="t in feedbackDialog.types" :key="t.code" class="fb-type"
+                :class="{ active: feedbackDialog.typeCode === t.code }"
+                @click="feedbackDialog.typeCode = t.code">{{ t.label }}</button>
+            </div>
+            <div class="fb-label">补充说明<span class="fb-optional">（非必填）</span></div>
+            <textarea v-model="feedbackDialog.content" class="fb-textarea" rows="4" maxlength="2000"
+              placeholder="我们想知道你对此回答不满意的原因"></textarea>
+            <div v-if="feedbackDialog.error" class="fb-error">{{ feedbackDialog.error }}</div>
+          </div>
+          <div class="fb-footer">
+            <button class="fb-btn" @click="closeFeedbackDialog">取消</button>
+            <button class="fb-btn primary" :disabled="feedbackDialog.submitting" @click="submitDislikeFeedback">
+              {{ feedbackDialog.submitting ? '提交中…' : '提交' }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -210,6 +245,7 @@ import { anchorCandidate } from '@/utils/markdownLine'
 import { splitSourcesFromContent, normalizeCitationMarkdown, processRefLinks } from '@/utils/citations'
 import { useFormat } from '@/composables/useFormat'
 import { chatApi, type ChatImage } from '@/api/chat'
+import { listFeedbackTypes, submitFeedback, type FeedbackType } from '@/api/feedback'
 import { knowledgeApi } from '@/api/knowledge'
 import KnowledgeImageGallery from './KnowledgeImageGallery.vue'
 import UserImageStrip from './UserImageStrip.vue'
@@ -736,15 +772,92 @@ function likeMessage(msg: any) {
     chatApi.updateFeedback(props.chatId, msg.id, newLiked ? 'like' : null)
       .catch(e => console.warn('[likeMessage] persist failed:', e))
   }
+  // 质量统计：仅记录「有帮助」，取消时不再变更历史统计
+  if (newLiked) {
+    submitFeedback({
+      kind: 'helpful',
+      session_id: props.chatId ?? msg.session_id ?? null,
+      message_id: msg._persisted ? msg.id : (msg.id ?? null),
+    }).catch(e => console.warn('[likeMessage] stats persist failed:', e))
+  }
 }
 
 function dislikeMessage(msg: any) {
-  const newDisliked = !msg._disliked
-  msg._disliked = newDisliked
-  if (newDisliked) msg._liked = false
-  if (props.chatId) {
-    chatApi.updateFeedback(props.chatId, msg.id, newDisliked ? 'dislike' : null)
-      .catch(e => console.warn('[dislikeMessage] persist failed:', e))
+  // 「无帮助」收集原因：弹框选类型 + 可选说明，提交后写入内容审核列表
+  if (msg._disliked) {
+    // 再次点击 = 取消该标记（但不撤回已提交的审核记录，需审核侧驳回）
+    msg._disliked = false
+    return
+  }
+  openFeedbackDialog(msg)
+}
+
+/** 无帮助反馈弹框状态 */
+const feedbackDialog = reactive({
+  visible: false,
+  target: null as any,
+  typeCode: 'not_helpful',
+  content: '',
+  types: [] as FeedbackType[],
+  submitting: false,
+  error: '',
+})
+
+async function ensureFeedbackTypes() {
+  if (feedbackDialog.types.length) return
+  try {
+    const res = await listFeedbackTypes()
+    feedbackDialog.types = res.items || []
+  } catch (e) {
+    console.warn('[feedback] load types failed:', e)
+    // 兜底：后端不可用时也能提交最基本的「没有帮助」
+    feedbackDialog.types = [{ code: 'not_helpful', label: '没有帮助', order: 10, enabled: true }]
+  }
+  if (!feedbackDialog.types.some(t => t.code === feedbackDialog.typeCode)) {
+    feedbackDialog.typeCode = feedbackDialog.types[0]?.code || 'not_helpful'
+  }
+}
+
+function openFeedbackDialog(msg: any) {
+  feedbackDialog.target = msg
+  feedbackDialog.content = ''
+  feedbackDialog.error = ''
+  feedbackDialog.submitting = false
+  feedbackDialog.visible = true
+  ensureFeedbackTypes()
+}
+
+function closeFeedbackDialog() {
+  feedbackDialog.visible = false
+  feedbackDialog.target = null
+  feedbackDialog.submitting = false
+}
+
+async function submitDislikeFeedback() {
+  const msg = feedbackDialog.target
+  if (!msg) return
+  feedbackDialog.submitting = true
+  feedbackDialog.error = ''
+  try {
+    await submitFeedback({
+      kind: 'not_helpful',
+      session_id: props.chatId ?? msg.session_id ?? null,
+      message_id: msg._persisted ? msg.id : (msg.id ?? null),
+      type_code: feedbackDialog.typeCode,
+      content: feedbackDialog.content.trim() || null,
+    })
+    msg._disliked = true
+    msg._liked = false
+    // 兼容旧的对话反馈字段（历史数据仍在 chat_messages.feedback 上）
+    if (props.chatId && msg._persisted) {
+      chatApi.updateFeedback(props.chatId, msg.id, 'dislike')
+        .catch(e => console.warn('[feedback] legacy persist failed:', e))
+    }
+    closeFeedbackDialog()
+  } catch (e: any) {
+    feedbackDialog.error = e?.response?.data?.detail || '提交失败，请稍后重试'
+  } finally {
+    feedbackDialog.submitting = false
   }
 }
 
@@ -1840,6 +1953,172 @@ function scrollToBottom() {
 .action-btn.active {
   color: var(--chat-source-link);
   background: var(--chat-citation-hover-bg);
+}
+
+/* 无帮助反馈弹框 */
+.fb-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  background: rgba(0, 0, 0, 0.42);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.fb-dialog {
+  width: 100%;
+  max-width: 460px;
+  background: var(--chat-popup-bg, #fff);
+  border: 1px solid var(--chat-popup-border, #e5e7eb);
+  border-radius: 12px;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.18);
+  overflow: hidden;
+}
+
+.fb-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 18px 12px;
+}
+
+.fb-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--chat-copy-text, #111827);
+}
+
+.fb-close {
+  width: 26px;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--chat-source-muted, #6b7280);
+  cursor: pointer;
+  transition: background 0.12s;
+}
+
+.fb-close:hover {
+  background: var(--chat-copy-hover-bg, #f3f4f6);
+}
+
+.fb-body {
+  padding: 0 18px 4px;
+}
+
+.fb-label {
+  font-size: 12px;
+  color: var(--chat-source-muted, #6b7280);
+  margin: 8px 0 8px;
+}
+
+.fb-optional {
+  color: var(--chat-source-muted, #9ca3af);
+  margin-left: 2px;
+}
+
+.fb-types {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.fb-type {
+  padding: 5px 12px;
+  font-size: 13px;
+  border-radius: 999px;
+  border: 1px solid var(--chat-popup-border, #e5e7eb);
+  background: transparent;
+  color: var(--chat-copy-text, #374151);
+  cursor: pointer;
+  transition: all 0.12s;
+}
+
+.fb-type:hover {
+  border-color: var(--chat-source-link, #2563eb);
+  color: var(--chat-source-link, #2563eb);
+}
+
+.fb-type.active {
+  border-color: var(--chat-source-link, #2563eb);
+  background: var(--chat-citation-hover-bg, #eff6ff);
+  color: var(--chat-source-link, #2563eb);
+  font-weight: 500;
+}
+
+.fb-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  font-size: 13px;
+  line-height: 1.6;
+  font-family: inherit;
+  color: var(--chat-copy-text, #111827);
+  background: var(--chat-input-bg, #fff);
+  border: 1px solid var(--chat-popup-border, #e5e7eb);
+  border-radius: 8px;
+  resize: vertical;
+  outline: none;
+  transition: border-color 0.12s;
+}
+
+.fb-textarea:focus {
+  border-color: var(--chat-source-link, #2563eb);
+}
+
+.fb-textarea::placeholder {
+  color: var(--chat-source-muted, #9ca3af);
+}
+
+.fb-error {
+  margin-top: 8px;
+  font-size: 12px;
+  color: #dc2626;
+}
+
+.fb-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 16px 18px;
+}
+
+.fb-btn {
+  min-width: 72px;
+  padding: 7px 16px;
+  font-size: 13px;
+  border-radius: 8px;
+  border: 1px solid var(--chat-popup-border, #e5e7eb);
+  background: transparent;
+  color: var(--chat-copy-text, #374151);
+  cursor: pointer;
+  transition: all 0.12s;
+}
+
+.fb-btn:hover {
+  background: var(--chat-copy-hover-bg, #f3f4f6);
+}
+
+.fb-btn.primary {
+  border-color: var(--chat-source-link, #2563eb);
+  background: var(--chat-source-link, #2563eb);
+  color: #fff;
+}
+
+.fb-btn.primary:hover {
+  opacity: 0.9;
+}
+
+.fb-btn.primary:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 .action-btn svg {
