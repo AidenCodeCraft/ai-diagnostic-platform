@@ -203,7 +203,17 @@ export interface TokenUsageStats {
     provider_label: string
     tokens: number
     calls: number
+    /** 费用（按自动匹配的单价估算） */
+    cost_yuan?: number
     share: number | null
+    /** 该供应商实际用到的单价与来源（catalog / fallback / default） */
+    pricing?: {
+      model_key?: string | null
+      input_per_million?: number
+      output_per_million?: number
+      cached_input_per_million?: number | null
+      source?: string
+    }
   }>
   models?: Array<{ model: string; tokens: number; calls: number }>
   sessions?: Array<{
@@ -213,12 +223,42 @@ export interface TokenUsageStats {
     tokens: number
     calls: number
     cost_yuan: number
+    /** 该会话最近一次消耗的时间（ISO 串） */
+    last_used_at?: string | null
   }>
   session_limit?: number
   trend?: Array<{ bucket: string; tokens: number; calls: number; cost_yuan: number }>
   trend_granularity?: string
   unit_prices?: { input_per_million: number; output_per_million: number }
+  /** 单价模式：auto 按供应商+模型自动匹配目录，manual 一律用手工单价 */
+  price_mode?: string
+  /** 内置价格目录快照 */
+  price_catalog?: TokenPriceCatalogEntry[]
+  /** 各供应商实际使用的单价来源 */
+  price_sources?: Record<string, string>
   generated_at: string
+}
+
+/** 内置价格目录的一条（元 / 百万 token） */
+export interface TokenPriceCatalogEntry {
+  model_key: string
+  provider?: string | null
+  label?: string | null
+  aliases?: string[]
+  input_per_million: number
+  cached_input_per_million?: number | null
+  output_per_million: number
+  off_peak_input_per_million?: number | null
+  off_peak_output_per_million?: number | null
+}
+
+/** token 单价目录与规则说明（GET /admin/config/token-pricing） */
+export interface TokenPricingInfo {
+  mode: string
+  off_peak: { start: string; end: string }
+  catalog: TokenPriceCatalogEntry[]
+  sources: Record<string, string>
+  notes: Record<string, string>
 }
 
 export interface PipelineHealth {
@@ -294,5 +334,10 @@ export const pipelineApi = {
   /** 重跑某条日志的预处理链（失败任务下钻的直接动作） */
   retryIngest(logId: number) {
     return client.post(`/logs/${logId}/retry-ingest`)
+  },
+
+  /** token 单价目录与规则说明（来源、更新频率、降级方式） */
+  tokenPricing() {
+    return client.get<TokenPricingInfo>('/admin/config/token-pricing')
   },
 }

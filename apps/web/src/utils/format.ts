@@ -29,7 +29,7 @@ export function timezoneLabel(date: Date = new Date()): string {
 /**
  * 时间戳 → `YYYY-MM-DD HH:mm:ss`。
  *
- * 按浏览器所在时区显示。不再附时区后缀：管理后台所有页面都面向同一群
+ * 按浏览器所在时区显示。不再附时区后缀：后台管理所有页面都面向同一群
  * 内部用户，后缀反而拉长列宽、干扰对齐。后端写入的是 UTC，无时区后缀
  * 时按 UTC 解释。
  */

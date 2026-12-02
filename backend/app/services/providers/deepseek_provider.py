@@ -90,7 +90,7 @@ class DeepSeekProvider(BaseProvider):
     API key lookup order:
     1. Explicit constructor arg
     2. DEEPSEEK_API_KEY environment variable
-    3. Admin panel system_config.json (saved via 管理后台 → 系统配置)
+    3. Admin panel system_config.json (saved via 后台管理 → 系统配置)
     """
 
     name = "deepseek"
@@ -114,12 +114,12 @@ class DeepSeekProvider(BaseProvider):
         self.model = model or os.getenv("DEEPSEEK_MODEL", file_cfg.get("model") or self.default_model)
         self.timeout = max(timeout, 60.0)  # 至少 60 秒，确保长思维链不会超时
         self.max_retries = max_retries
-        # 输出上限：优先使用管理后台为该模型配置的 max_tokens，否则用安全默认值
+        # 输出上限：优先使用后台管理为该模型配置的 max_tokens，否则用安全默认值
         self.max_tokens = self._resolve_max_tokens(self.model, file_cfg)
 
     @staticmethod
     def _resolve_max_tokens(model: str, llm_cfg: Dict[str, Any]) -> int:
-        """读取管理后台为当前模型配置的输出上限；缺省 8192。"""
+        """读取后台管理为当前模型配置的输出上限；缺省 8192。"""
         for item in llm_cfg.get("models") or []:
             if item.get("model") != model:
                 continue
@@ -151,7 +151,7 @@ class DeepSeekProvider(BaseProvider):
         if not self.api_key:
             return self._fallback_response(
                 events, error_count,
-                "DeepSeek API Key 未配置，请在管理后台填写后重试。",
+                "DeepSeek API Key 未配置，请在后台管理填写后重试。",
                 0.4,
             )
 
@@ -207,7 +207,7 @@ class DeepSeekProvider(BaseProvider):
         if not self.api_key:
             yield (
                 "## ⚠️ DeepSeek API Key 未配置\n\n"
-                "请在管理后台 → 系统配置 → LLM 配置中填写 DeepSeek API Key。"
+                "请在后台管理 → 系统配置 → LLM 配置中填写 DeepSeek API Key。"
             )
             return
         try:

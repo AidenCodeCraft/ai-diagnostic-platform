@@ -30,7 +30,7 @@ export default {
   nav: {
     newChat: '新对话',
     knowledgeBase: '知识库',
-    adminPanel: '管理后台',
+    adminPanel: '后台管理',
     recentChats: '最近对话',
     noChats: '暂无对话记录',
     searchPlaceholder: '搜索对话...',
@@ -148,7 +148,7 @@ export default {
 
   // 报告
 
-  // 管理后台
+  // 后台管理
   admin: {
     overview: '系统概览',
     users: '用户管理',
@@ -288,7 +288,7 @@ export default {
     faq2Q: '支持哪些类型的日志格式？',
     faq2A: '目前支持 Linux syslog（传统格式和 ISO 格式）、Kernel dmesg 格式、USB 日志、蓝牙日志等。对于未知格式的日志，系统会使用通用解析器进行降级处理。',
     faq3Q: '如何配置 AI 模型？',
-    faq3A: '管理员可以在"管理后台 → 系统配置 → LLM 配置"中添加和管理模型。支持 DeepSeek 系列模型以及 OpenAI 兼容接口的模型。',
+    faq3A: '管理员可以在"后台管理 → 系统配置 → LLM 配置"中添加和管理模型。支持 DeepSeek 系列模型以及 OpenAI 兼容接口的模型。',
     faq4Q: '如何管理知识库？',
     faq4A: '在左侧边栏点击"知识库"进入知识库管理页面，您可以创建笔记、上传手册/FAQ/数据手册等文档。系统会自动对文档进行分块和向量索引，支持混合搜索。',
     faq5Q: '对话历史会保存多久？',

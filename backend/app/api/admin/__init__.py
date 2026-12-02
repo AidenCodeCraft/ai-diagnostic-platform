@@ -126,7 +126,7 @@ def list_audit_logs(
     result: Optional[str] = Query(default=None),
     db: Session = Depends(get_db_session),
 ) -> Dict[str, Any]:
-    """管理后台操作审计记录（按时间倒序）。"""
+    """后台管理操作审计记录（按时间倒序）。"""
     from app.services.system.audit_log import list_operations
 
     return list_operations(
@@ -245,7 +245,7 @@ PROVIDER_MODEL_CATALOG: Dict[str, Dict[str, Any]] = {
 
 @router.get("/config/llm/providers", dependencies=[Depends(require_admin)])
 def get_llm_providers() -> Dict[str, Any]:
-    """供应商及其可用模型清单（管理后台「LLM 配置」下拉的数据源）。
+    """供应商及其可用模型清单（后台管理「LLM 配置」下拉的数据源）。
 
     只提供常见模型作为建议，前端下拉仍允许手动输入其他模型标识。
     """
@@ -319,3 +319,36 @@ def save_system_config(
         request=request,
     )
     return {"ok": True, "message": "系统参数已保存", "config": config["system"]}
+
+
+@router.get("/config/token-pricing", dependencies=[Depends(require_admin)])
+def get_token_pricing() -> Dict[str, Any]:
+    """token 单价目录与解析规则说明。
+
+    后台管理「费用」页用它展示：
+    - 自动获取到的各供应商/模型单价（元 / 百万 token）
+    - 单价来源、更新频率、取不到价格时的降级方式
+    - 当前处于 auto（自动匹配目录）还是 manual（一律用手工单价）模式
+    """
+    from app.services.system import model_pricing
+
+    catalog = model_pricing.catalog_snapshot()
+    return {
+        "mode": model_pricing.price_mode(),
+        "off_peak": {
+            "start": model_pricing.OFF_PEAK_START.strftime("%H:%M"),
+            "end": model_pricing.OFF_PEAK_END.strftime("%H:%M"),
+        },
+        "catalog": catalog,
+        "sources": {
+            "catalog": "内置价格目录（命中模型标识或别名时使用）",
+            "fallback": "系统参数里的手工单价（目录未收录该模型时回退）",
+            "default": "内置默认单价（系统参数读取失败时回退）",
+        },
+        "notes": {
+            "source": "DeepSeek 官方定价页 https://api-docs.deepseek.com/zh-cn/quick_start/pricing",
+            "update_frequency": "随镜像发布的静态目录，构建/升级后台服务时更新；运行期按 24 小时缓存解析结果",
+            "fallback": "目录未收录 → 回退系统参数手工单价；参数读取异常 → 回退内置默认（输入 2 / 输出 8 元每百万 token）",
+        },
+    }
+

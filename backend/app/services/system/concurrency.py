@@ -1,6 +1,6 @@
 """并发提问闸门：限制同时进行的 AI 提问数（≈最大同时在线人数）。
 
-管理后台「系统参数」中的 max_online_users 决定闸门容量；
+后台管理「系统参数」中的 max_online_users 决定闸门容量；
 超限时新的提问请求被拒绝（HTTP 429 / SSE error 事件），已在流式输出中的请求不受影响。
 """
 from __future__ import annotations

@@ -105,8 +105,8 @@ class ChatService:
     def delete_session(self, session_id: int, user_id: Optional[int] = None) -> None:
         """用户在对话界面「删除会话」：只做软删除（置为弃用），不物理删除。
 
-        保留消息、附件与检索记录，供管理后台「日志」页回溯。
-        物理删除只允许管理后台在系统参数允许时调用 hard_delete_session。
+        保留消息、附件与检索记录，供后台管理「日志」页回溯。
+        物理删除只允许后台管理在系统参数允许时调用 hard_delete_session。
         """
         s = self.get_session(session_id, user_id)
         s.is_deleted = True
@@ -114,7 +114,7 @@ class ChatService:
         self.db.commit()
 
     def hard_delete_session(self, session_id: int) -> None:
-        """物理删除会话及其从属数据（管理后台，受系统参数控制）。
+        """物理删除会话及其从属数据（后台管理，受系统参数控制）。
 
         历史部署的外键都没有 ON DELETE 规则，必须先摘掉"外部引用"再删本会话数据，
         否则会因外键违约返回 500：

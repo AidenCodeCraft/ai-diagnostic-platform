@@ -1,6 +1,6 @@
 """Admin token usage API — 账号维度 token 消耗与消耗位置分布。
 
-只读接口，供管理后台「运行监控」的 Token 统计模块使用。
+只读接口，供后台管理「运行监控」的 Token 统计模块使用。
 数据来自 `token_usage` 表（由 ChatService 在每次 LLM 调用后记账）。
 """
 

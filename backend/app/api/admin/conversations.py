@@ -1,4 +1,4 @@
-"""管理后台「日志」页：查看用户对话内容。
+"""后台管理「日志」页：查看用户对话内容。
 
 - 列表：用户名 / 对话标题 / LLM 模型 / 对话状态（进行中·已弃用）/ 最近对话时间 / 是否有附件
 - 详情：按左右气泡展示消息；附件可下载、图片可放大下载
@@ -276,7 +276,7 @@ def get_conversation(
 def download_attachment(
     session_id: int, log_id: int, db: Session = Depends(get_db_session)
 ) -> Response:
-    """下载会话中上传的日志文件（管理后台，无需文件归属校验）。"""
+    """下载会话中上传的日志文件（后台管理，无需文件归属校验）。"""
     msg = (
         db.query(ChatMessage)
         .filter(ChatMessage.session_id == session_id, ChatMessage.log_id == log_id)
@@ -305,7 +305,7 @@ def download_attachment(
 def download_image(
     session_id: int, image_id: int, db: Session = Depends(get_db_session)
 ) -> Response:
-    """读取会话中的截图原图（管理后台可查看他人上传的图片）。"""
+    """读取会话中的截图原图（后台管理可查看他人上传的图片）。"""
     record = db.query(ChatImageUpload).filter(ChatImageUpload.id == image_id).first()
     if not record or not record.storage_ref:
         raise HTTPException(status_code=404, detail="image not found")

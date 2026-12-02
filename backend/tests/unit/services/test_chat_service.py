@@ -36,7 +36,7 @@ class TestChatService:
         assert result["id"] == 42
 
     def test_delete_session_is_soft_delete(self, db_session):
-        """用户在对话界面删除会话只做软删除：消息等数据保留，供管理后台回溯。"""
+        """用户在对话界面删除会话只做软删除：消息等数据保留，供后台管理回溯。"""
         from app.models import ChatMessage, ChatSession, RetrievalTrace, TokenUsage
         from app.services.chat.chat_service import ChatService
 
@@ -71,7 +71,7 @@ class TestChatService:
             ChatService(db_session).get_session(session.id, user_id=1)
 
     def test_hard_delete_session_clears_dependent_rows(self, db_session):
-        """管理后台物理删除要先清理消息/检索轨迹/token 用量，否则外键（无 ON DELETE）会 500。"""
+        """后台管理物理删除要先清理消息/检索轨迹/token 用量，否则外键（无 ON DELETE）会 500。"""
         from app.models import ChatMessage, ChatSession, RetrievalTrace, TokenUsage
         from app.services.chat.chat_service import ChatService
 

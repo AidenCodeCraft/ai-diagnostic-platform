@@ -327,7 +327,7 @@ def test_provider_maps_ocr_status_codes(monkeypatch):
 
 
 # ----------------------------------------------------------------------
-# 管理后台多模型配置的凭据解析
+# 后台管理多模型配置的凭据解析
 # ----------------------------------------------------------------------
 
 
@@ -423,5 +423,5 @@ def test_vision_provider_missing_key_points_to_admin_config(monkeypatch):
     provider = DeepSeekVisionProvider()
     with pytest.raises(VisionProviderError) as exc:
         provider.ocr(b"x", "a.png")
-    assert "管理后台" in str(exc.value)
+    assert "后台管理" in str(exc.value)
     assert "DEEPSEEK_API_KEY" in str(exc.value)

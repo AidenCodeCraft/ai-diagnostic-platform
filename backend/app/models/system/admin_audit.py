@@ -6,7 +6,7 @@ from app.database.base import Base
 
 
 class AdminAuditLog(Base):
-    """管理后台操作审计记录（谁在什么时间对什么对象做了什么）。"""
+    """后台管理操作审计记录（谁在什么时间对什么对象做了什么）。"""
 
     __tablename__ = "admin_audit_logs"
 

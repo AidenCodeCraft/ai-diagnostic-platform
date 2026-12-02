@@ -9,7 +9,7 @@ export interface ModelOption {
   isDefault: boolean
 }
 
-/** 供应商可选模型（管理后台 → LLM 配置下拉建议） */
+/** 供应商可选模型（后台管理 → LLM 配置下拉建议） */
 export interface ProviderModelItem {
   value: string
   label: string
@@ -24,7 +24,7 @@ export interface LLMProviderInfo {
   models: ProviderModelItem[]
 }
 
-/** 系统参数（管理后台 → 系统配置 → 系统参数） */
+/** 系统参数（后台管理 → 系统配置 → 系统参数） */
 export interface SystemConfig {
   max_upload_mb: number
   timeout_seconds: number
@@ -35,7 +35,7 @@ export interface SystemConfig {
   max_parallel_chats: number
   /** 最大同时在线人数（全系统并发提问上限，0 = 不限制） */
   max_online_users: number
-  /** 是否允许管理后台「日志」页物理删除对话（默认 false，仅置为已弃用） */
+  /** 是否允许后台管理「日志」页物理删除对话（默认 false，仅置为已弃用） */
   allow_session_hard_delete: boolean
   /** token 输入估算单价（元 / 百万 token），仅用于运行监控费用估算 */
   token_price_input_per_million: number
@@ -120,7 +120,7 @@ export interface ProjectInfo {
   updated_at?: string | null
 }
 
-/** 管理后台操作审计记录 */
+/** 后台管理操作审计记录 */
 export interface AdminAuditLog {
   id: number
   operator_id?: number | null
@@ -163,7 +163,7 @@ export const adminApi = {
   },
 
   // ── 操作审计 ──────────────────────────────────────────────
-  /** 查询管理后台操作记录 */
+  /** 查询后台管理操作记录 */
   listAuditLogs(params?: {
     page?: number
     page_size?: number

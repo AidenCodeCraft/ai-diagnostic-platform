@@ -100,7 +100,7 @@ const faqs = reactive([
   },
   {
     q: '如何配置 AI 模型？',
-    a: '管理员可以在"管理后台 → 系统配置 → LLM 配置"中添加和管理模型。支持 DeepSeek 系列模型以及 OpenAI 兼容接口的模型（如 Qwen、Llama、GPT、Ollama 等）。',
+    a: '管理员可以在"后台管理 → 系统配置 → LLM 配置"中添加和管理模型。支持 DeepSeek 系列模型以及 OpenAI 兼容接口的模型（如 Qwen、Llama、GPT、Ollama 等）。',
     open: false,
   },
   {

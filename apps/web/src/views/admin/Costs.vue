@@ -127,7 +127,7 @@
           <div v-if="!sceneRows.length" class="empty-hint">此时间窗内暂无 token 记账数据。</div>
 
           <div v-if="providerRows.length" class="sub-block">
-            <div class="sub-head"><span class="sub-title">供应商分布</span></div>
+            <div class="sub-head"><span class="sub-title">供应商分布与单价来源</span></div>
             <el-table :data="providerRows" stripe>
               <el-table-column prop="provider_label" label="供应商" />
               <el-table-column prop="provider" label="原始值" align="center" />
@@ -135,6 +135,24 @@
                 <template #default="{ row }">{{ formatNumber(row.tokens) }}</template>
               </el-table-column>
               <el-table-column prop="calls" label="调用次数" align="center" />
+              <el-table-column label="费用" align="center">
+                <template #default="{ row }">¥{{ (row.cost_yuan ?? 0).toFixed(6) }}</template>
+              </el-table-column>
+              <el-table-column label="单价（入/出，元每百万）" align="center">
+                <template #default="{ row }">
+                  <template v-if="row.pricing">
+                    {{ formatPrice(row.pricing.input_per_million) }} / {{ formatPrice(row.pricing.output_per_million) }}
+                  </template>
+                  <template v-else>—</template>
+                </template>
+              </el-table-column>
+              <el-table-column label="单价来源" align="center">
+                <template #default="{ row }">
+                  <el-tag :type="priceSourceType(row.pricing?.source)">
+                    {{ priceSourceLabel(row.pricing?.source) }}
+                  </el-tag>
+                </template>
+              </el-table-column>
               <el-table-column label="占比" align="center">
                 <template #default="{ row }">{{ formatRate(row.share) }}</template>
               </el-table-column>
@@ -159,14 +177,17 @@
               <el-table-column label="费用" align="center">
                 <template #default="{ row }">¥{{ (row.cost_yuan ?? 0).toFixed(6) }}</template>
               </el-table-column>
+              <el-table-column label="时间" align="center" min-width="150">
+                <template #default="{ row }">{{ row.last_used_at ? formatUtcDateTime(row.last_used_at) : '—' }}</template>
+              </el-table-column>
             </el-table>
           </div>
 
           <div v-if="tokenTrend.length" class="sub-block">
-            <div class="sub-head"><span class="sub-title">消耗趋势（{{ granularityLabel(tokenSummary?.trend_granularity)
+            <div class="sub-head"><span class="sub-title">Token 消耗趋势（{{ granularityLabel(tokenSummary?.trend_granularity)
                 }}）</span>
             </div>
-            <div class="trend">
+            <div class="trend" :class="{ 'trend-compact': isMonthTrend }">
               <div v-for="point in tokenTrend" :key="point.bucket" class="trend-col tip"
                 :data-tip="`${point.bucket} ${formatNumber(point.tokens)} tokens，¥${(point.cost_yuan || 0).toFixed(6)}`">
                 <div class="trend-bar bar-token" :style="{ height: trendHeight(point.tokens, tokenTrendMax) }" />
@@ -176,9 +197,24 @@
           </div>
 
           <p class="unit-price">
-            估算单价：输入 ¥{{ (tokenSummary?.unit_prices?.input_per_million ?? 0).toFixed(2) }}/百万 token ·
-            输出 ¥{{ (tokenSummary?.unit_prices?.output_per_million ?? 0).toFixed(2) }}/百万 token
-            （可在「系统配置 → 系统参数」调整）
+            单价来源：<strong>{{ priceModeLabel }}</strong>
+            <template v-if="priceMode === 'auto'">
+              —— 按供应商与模型自动匹配内置价格目录（输入
+              <template v-for="(item, index) in catalogRows" :key="item.model_key">
+                <span v-if="index"> / </span>{{ item.label }} ¥{{ formatPrice(item.input_per_million) }}→¥{{
+                  formatPrice(item.output_per_million) }}（输入/输出，元每百万 token）
+              </template>
+              ）
+            </template>
+            <template v-else>
+              —— 手工单价输入 ¥{{ formatPrice(tokenSummary?.unit_prices?.input_per_million) }} / 输出 ¥{{
+                formatPrice(tokenSummary?.unit_prices?.output_per_million) }}（元每百万 token）
+            </template>
+            ·可在「系统配置 → 系统参数」切换
+          </p>
+          <p class="price-note">
+            价格来源：{{ priceNotes.source }}；更新频率：{{ priceNotes.update_frequency }}；降级方式：{{ priceNotes.fallback }}
+            <span v-if="offPeakLabel">；空闲时段 {{ offPeakLabel }} 按更低单价估算</span>
           </p>
         </el-card>
       </el-tab-pane>
@@ -278,7 +314,7 @@
             <div class="sub-head"><span class="sub-title">截图识别成本趋势（{{
               granularityLabel(health?.image_cost?.trend_granularity)
                 }}）</span></div>
-            <div class="trend">
+            <div class="trend" :class="{ 'trend-compact': isImageMonthTrend }">
               <div v-for="point in imageDailyTrend" :key="point.bucket" class="trend-col tip"
                 :data-tip="`${point.bucket} ${point.images} 张，¥${(point.cost_yuan || 0).toFixed(4)}`">
                 <div class="trend-bar bar-cost" :style="{ height: trendHeight(point.cost_yuan, imageDailyMax) }" />
@@ -345,7 +381,50 @@ const windowLabel = computed(() => {
 })
 
 function granularityLabel(value: string | undefined): string {
-  return value === 'day' ? '按天' : '按小时'
+  if (value === 'month') return '按月'
+  if (value === 'day') return '按天'
+  return '按小时'
+}
+
+/** 「全部时间」按月聚合，柱子只有 12 根，标签放得下，无需缩放 */
+const isMonthTrend = computed(() => tokenSummary.value?.trend_granularity === 'month')
+const isImageMonthTrend = computed(
+  () => health.value?.image_cost?.trend_granularity === 'month',
+)
+
+/* ---------------- 单价：按供应商 + 模型自动获取 ---------------- */
+
+const priceMode = computed(() => tokenSummary.value?.price_mode || 'auto')
+const priceModeLabel = computed(() =>
+  priceMode.value === 'manual' ? '手工单价（fixed）' : '自动匹配（按供应商与模型）',
+)
+const priceCatalog = computed(() => tokenSummary.value?.price_catalog || [])
+const catalogRows = computed(() => priceCatalog.value.filter((item) => item.provider === 'deepseek'))
+/** 空闲时段固定为北京时间 00:30 ~ 08:30（与后端 model_pricing.OFF_PEAK_* 一致） */
+const offPeakLabel = computed(() => (priceMode.value === 'auto' ? '00:30 ~ 08:30' : ''))
+const priceNotes = computed(() => ({
+  source: 'DeepSeek 官方定价页（api-docs.deepseek.com 价格与模型页）',
+  update_frequency: '随版本发布的静态目录，后台服务升级时同步；运行期按 24 小时缓存，手工单价改动即时生效',
+  fallback: '目录未收录 → 回退系统参数手工单价；参数读取异常 → 回退内置默认（输入 2 / 输出 8 元每百万 token）',
+}))
+
+function formatPrice(value: number | null | undefined): string {
+  if (value == null) return '—'
+  return value >= 1 ? value.toFixed(2) : value.toFixed(3)
+}
+
+/** 单价来源标识：catalog=目录命中，fallback=手工单价，default=内置默认 */
+function priceSourceLabel(source: string | undefined): string {
+  if (source === 'catalog') return '目录自动匹配'
+  if (source === 'fallback') return '手工单价兜底'
+  if (source === 'default') return '内置默认兜底'
+  return '未知'
+}
+
+function priceSourceType(source: string | undefined): 'success' | 'warning' | 'danger' {
+  if (source === 'catalog') return 'success'
+  if (source === 'fallback') return 'warning'
+  return 'danger'
 }
 
 /* ---------------- 异常状态标识：与运行监控同一套红/黄语义 ---------------- */
@@ -614,6 +693,21 @@ onMounted(load)
   font-size: 11px;
   line-height: 1.6;
   color: var(--chat-source-muted);
+}
+
+/* 单价来源与降级说明：比单价行更弱化，避免与正文争层级 */
+.price-note {
+  margin: 4px 0 0;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--chat-source-muted);
+  opacity: 0.85;
+}
+
+/* 月粒度只有 12 根柱子，横轴标签放得下，不再缩放 */
+.trend-compact .trend-label {
+  transform: none;
+  font-size: 11px;
 }
 
 /* 趋势条 */

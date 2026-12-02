@@ -55,12 +55,43 @@ const health = vi.hoisted(() => ({
       },
     ],
     scenes: [{ scene: 'chat', label: '对话问答（流式）', tokens: 1600, calls: 4, cost_yuan: 0.005, share: 1 }],
-    providers: [{ provider: 'mock', provider_label: 'Mock（本地模拟）', tokens: 1600, calls: 4, share: 1 }],
-    sessions: [{ session_id: 7, tokens: 1600, calls: 4, cost_yuan: 0.005 }],
+    providers: [
+      {
+        provider: 'mock',
+        provider_label: 'Mock（本地模拟）',
+        tokens: 1600,
+        calls: 4,
+        cost_yuan: 0.005,
+        share: 1,
+        pricing: {
+          model_key: null,
+          input_per_million: 2,
+          output_per_million: 8,
+          source: 'fallback',
+        },
+      },
+    ],
+    sessions: [
+      { session_id: 7, username: 'admin', tokens: 1600, calls: 4, cost_yuan: 0.005, last_used_at: '2026-11-20T09:30:00Z' },
+    ],
     session_limit: 10,
     trend: [{ bucket: '11-20', tokens: 1600, calls: 4, cost_yuan: 0.005 }],
     trend_granularity: 'day',
     unit_prices: { input_per_million: 2, output_per_million: 8 },
+    price_mode: 'auto',
+    price_catalog: [
+      {
+        model_key: 'deepseek-v4-flash',
+        provider: 'deepseek',
+        label: 'DeepSeek V4 Flash',
+        input_per_million: 2,
+        output_per_million: 8,
+        cached_input_per_million: 0.04,
+        off_peak_input_per_million: 1,
+        off_peak_output_per_million: 4,
+      },
+    ],
+    price_sources: { mock: 'fallback' },
     generated_at: '2026-11-20T00:00:00Z',
   },
   generated_at: '2026-11-20T00:00:00Z',
@@ -126,5 +157,15 @@ describe('费用页', () => {
     await flushPromises()
     expect(wrapper.text()).not.toContain('UTC+08:00')
     expect(wrapper.text()).toContain('快照时间：')
+  })
+
+  it('会话 Top N 带账号与时间列，并声明单价来源', async () => {
+    const wrapper = mount(Costs, { global: { stubs } })
+    await flushPromises()
+    const text = wrapper.text()
+    expect(text).toContain('自动匹配')
+    expect(text).toContain('价格来源')
+    expect(text).toContain('更新频率')
+    expect(text).toContain('降级')
   })
 })

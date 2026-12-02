@@ -1,6 +1,6 @@
 import client from './client'
 
-/** 管理后台「日志」页：对话列表项 */
+/** 后台管理「日志」页：对话列表项 */
 export interface AdminConversationItem {
   id: number
   user_id: number | null

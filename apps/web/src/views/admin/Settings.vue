@@ -133,8 +133,8 @@
             <label class="config-label">允许删除对话</label>
             <el-switch v-model="sysConfig.allow_session_hard_delete" />
             <span class="config-hint">
-              默认不开启：用户在对话界面「删除」只把对话标记为已弃用，管理后台「日志」页仍可查看；
-              开启后管理后台可物理删除对话，不可恢复
+              默认不开启：用户在对话界面「删除」只把对话标记为已弃用，后台管理「日志」页仍可查看；
+              开启后后台管理可物理删除对话，不可恢复
             </span>
           </div>
           <el-divider style="margin:12px 0" />

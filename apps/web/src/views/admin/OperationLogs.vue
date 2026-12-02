@@ -21,7 +21,7 @@
       <div class="intro-item">
         <div class="intro-label">用途</div>
         <div class="intro-body">
-          记录管理后台里「谁在什么时候改动过什么」，用于事后追责与变更回溯。它只读不改，
+          记录后台管理里「谁在什么时候改动过什么」，用于事后追责与变更回溯。它只读不改，
           本身不会影响任何业务数据。
         </div>
       </div>

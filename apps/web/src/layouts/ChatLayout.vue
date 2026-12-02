@@ -166,7 +166,7 @@ const selectedModel = ref(localStorage.getItem('selectedModel') || 'deepseek-v4-
 const inputText = ref('')
 type LoadingPhase = 'idle' | 'sending' | 'uploading' | 'streaming' | 'analyzing'
 
-// ── 按对话隔离的状态：支持多对话并行提问（配置见管理后台系统参数）──
+// ── 按对话隔离的状态：支持多对话并行提问（配置见后台管理系统参数）──
 const currentChatId = ref(0)
 const messagesByChat = reactive(new Map<number, any[]>())
 const loadingPhases = reactive(new Map<number, LoadingPhase>())
@@ -196,7 +196,7 @@ const loadingPhase = computed<LoadingPhase>(() => loadingPhases.get(currentChatI
 const isSending = computed(() => sendingChatIds.has(currentChatId.value))
 const messages = computed<any[]>(() => messagesByChat.get(currentChatId.value) ?? [])
 
-// 多对话并行提问配置（管理后台 → 系统配置 → 系统参数）
+// 多对话并行提问配置（后台管理 → 系统配置 → 系统参数）
 const chatConcurrency = reactive({ parallelEnabled: true, maxParallel: 3 })
 function effectiveParallelLimit(): number {
   return chatConcurrency.parallelEnabled ? Math.max(1, chatConcurrency.maxParallel) : 1
@@ -732,7 +732,7 @@ async function sendMessage() {
   let chatId = currentChatId.value
   // 并发保护：同一对话内防止快速连击重复触发
   if (sendingChatIds.has(chatId)) return
-  // 多对话并行限制（管理后台 → 系统配置 → 系统参数）
+  // 多对话并行限制（后台管理 → 系统配置 → 系统参数）
   const limit = effectiveParallelLimit()
   if (sendingChatIds.size >= limit) {
     ElMessage.warning(
@@ -1792,7 +1792,7 @@ function formatApiError(e: any): string {
 
 onMounted(async () => {
   selectedModel.value = localStorage.getItem('selectedModel') || 'deepseek-v4-flash'
-  loadChatConcurrencyConfig()  // 多对话并行提问配置（管理后台系统参数）
+  loadChatConcurrencyConfig()  // 多对话并行提问配置（后台管理系统参数）
 
   const savedChatId = getActiveChatId()
   // 先加载列表再恢复：避免用已删除/不属于当前用户的 id 发起注定 404 的请求

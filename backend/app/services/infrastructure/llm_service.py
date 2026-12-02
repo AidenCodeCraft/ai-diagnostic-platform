@@ -43,7 +43,7 @@ class LLMService:
                 "confidence": 0.0,
                 "root_cause": "远程分析服务异常，无法完成自动诊断。",
                 "next_steps": [
-                    "请检查管理后台的 LLM 配置（API Key 和 Base URL 是否正确）",
+                    "请检查后台管理的 LLM 配置（API Key 和 Base URL 是否正确）",
                     f"检测到 {error_count} 个错误事件，可尝试手动排查",
                     "确认网络连接正常，能访问 LLM 服务端点",
                 ],

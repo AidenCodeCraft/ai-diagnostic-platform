@@ -250,3 +250,117 @@ def test_chat_session_sync_records_usage(db_session, monkeypatch):
     assert len(rows) == 1
     assert rows[0].user_id == user.id
     assert rows[0].total_tokens > 0
+
+
+# ---------------------------------------------------------------------------
+# 「全部时间」按月聚合、会话时间、自动单价
+# ---------------------------------------------------------------------------
+
+
+def test_all_time_window_aggregates_by_month(db_session):
+    """window_hours=0 时按「月」聚合，横轴固定最近 12 个月。"""
+    user = _make_user(db_session)
+    # 两个不同月份的用量，两者都要出现在结果里
+    two_months_ago = datetime.now(timezone.utc) - timedelta(days=62)
+    _add_usage(db_session, user_id=user.id, total=100, created_at=two_months_ago)
+    _add_usage(db_session, user_id=user.id, total=200)
+
+    summary = TokenUsageService(db_session).summary(window_hours=0)
+
+    assert summary["trend_granularity"] == "month"
+    assert len(summary["trend"]) == 12
+    # 桶标签形如 2026-11
+    for point in summary["trend"]:
+        assert len(point["bucket"]) == 7
+        assert point["bucket"][4] == "-"
+    # 12 个月合计等于总消耗
+    assert sum(p["tokens"] for p in summary["trend"]) == 300
+
+
+def test_day_window_aggregates_by_day(db_session):
+    """3 天以上、48 小时以内按小时，超过 48 小时按天。"""
+    user = _make_user(db_session)
+    _add_usage(db_session, user_id=user.id, total=100)
+
+    service = TokenUsageService(db_session)
+    assert service.summary(window_hours=720)["trend_granularity"] == "day"
+    assert service.summary(window_hours=24)["trend_granularity"] == "hour"
+
+
+def test_sessions_carry_account_and_last_used_at(db_session):
+    """会话 Top N 需要账号与「消耗时间」两列。"""
+    user = _make_user(db_session, "sessioner")
+    session = ChatSession(user_id=user.id, title="会话", model="mock")
+    db_session.add(session)
+    db_session.commit()
+    db_session.refresh(session)
+
+    earlier = datetime.now(timezone.utc) - timedelta(hours=5)
+    later = datetime.now(timezone.utc) - timedelta(hours=1)
+    for moment, tokens in ((earlier, 100), (later, 200)):
+        row = TokenUsage(
+            user_id=user.id,
+            session_id=session.id,
+            scene="chat",
+            provider="deepseek",
+            model="deepseek-chat",
+            prompt_tokens=tokens // 2,
+            completion_tokens=tokens - tokens // 2,
+            total_tokens=tokens,
+            cached_tokens=0,
+            estimated=False,
+        )
+        row.created_at = moment
+        db_session.add(row)
+    db_session.commit()
+
+    summary = TokenUsageService(db_session).summary(window_hours=24)
+    top = summary["sessions"][0]
+    assert top["session_id"] == session.id
+    assert top["username"] == "sessioner"
+    assert top["user_id"] == user.id
+    assert top["tokens"] == 300
+    # last_used_at 取该会话最近一次消耗的时间
+    assert top["last_used_at"] is not None
+    assert top["last_used_at"].startswith(later.strftime("%Y-%m-%dT%H"))
+
+
+def test_summary_exposes_auto_pricing(db_session):
+    """费用页要能展示「单价自动获取」的来源与目录。"""
+    user = _make_user(db_session)
+    _add_usage(db_session, user_id=user.id, total=100)
+
+    summary = TokenUsageService(db_session).summary(window_hours=24)
+
+    assert summary["price_mode"] in ("auto", "manual")
+    assert isinstance(summary["price_catalog"], list)
+    keys = {item["model_key"] for item in summary["price_catalog"]}
+    assert "deepseek-v4-flash" in keys
+    assert "deepseek-v4-pro" in keys
+
+    provider_row = summary["providers"][0]
+    assert "pricing" in provider_row
+    assert provider_row["pricing"]["source"] in ("catalog", "fallback", "default")
+    assert provider_row["cost_yuan"] >= 0
+    # 记账里 model=deepseek-chat，是 deepseek-v4-flash 的别名 → 命中目录
+    assert provider_row["pricing"]["model_key"] == "deepseek-v4-flash"
+    assert provider_row["pricing"]["source"] == "catalog"
+
+
+def test_token_pricing_endpoint(client, admin_headers):
+    """单价目录接口：来源、更新频率、降级说明齐全。"""
+    resp = client.get("/api/v1/admin/config/token-pricing", headers=admin_headers)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["mode"] in ("auto", "manual")
+    assert body["off_peak"]["start"] == "00:30"
+    assert body["off_peak"]["end"] == "08:30"
+    assert any(item["model_key"] == "deepseek-v4-flash" for item in body["catalog"])
+    for key in ("source", "update_frequency", "fallback"):
+        assert body["notes"][key], f"缺少单价说明：{key}"
+
+
+def test_token_pricing_endpoint_requires_admin(engineer_headers, client):
+    resp = client.get("/api/v1/admin/config/token-pricing", headers=engineer_headers)
+    assert resp.status_code == 403
+

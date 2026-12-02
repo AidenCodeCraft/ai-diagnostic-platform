@@ -28,7 +28,7 @@ const router = createRouter({
       path: '/admin',
       component: () => import('@/layouts/AdminLayout.vue'),
       redirect: '/admin/overview',
-      meta: { title: '管理后台', requiresAuth: true, requiresAdmin: true },
+      meta: { title: '后台管理', requiresAuth: true, requiresAdmin: true },
       children: [
         { path: 'overview', name: 'AdminOverview', component: () => import('@/views/admin/Overview.vue'), meta: { title: '概览' } },
         { path: 'users', name: 'AdminUsers', component: () => import('@/views/admin/Users.vue'), meta: { title: '用户管理' } },

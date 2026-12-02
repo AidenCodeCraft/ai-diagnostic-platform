@@ -98,7 +98,7 @@ class DeepSeekVisionProvider:
         """让报错直接指向可操作的修复入口，而不是只报环境变量缺失。"""
         return VisionProviderError(
             f"未配置截图识别所需的 API Key，无法调用{capability}："
-            "请在管理后台「模型配置」中为 DeepSeek 模型填写 API Key"
+            "请在后台管理「模型配置」中为 DeepSeek 模型填写 API Key"
             "（问答与截图识别共用），或设置环境变量 DEEPSEEK_API_KEY 后重启后端"
         )
 

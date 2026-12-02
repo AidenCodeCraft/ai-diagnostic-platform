@@ -36,6 +36,8 @@ DEFAULT_WINDOW_HOURS = 24
 RECENT_LIMIT = 2000
 # 失败任务列表单次展示上限（完整列表走 /logs/pipeline/failed-tasks 分页接口）
 FAILED_LIST_LIMIT = 20
+# 「全部时间」趋势按月聚合时展示的月份跨度
+MONTH_SPAN = 12
 
 STATUS_LABELS: Dict[str, str] = {
     STATUS_PENDING: "待处理",
@@ -100,8 +102,14 @@ def _window_since(window_hours: int) -> Optional[datetime]:
 
 
 def _granularity(window_hours: int) -> str:
-    """趋势粒度：48 小时以内按小时，更长按天（30 天/全部时间按天才有可读性）。"""
-    if 0 < window_hours <= 48:
+    """趋势粒度：当天/48h 内按小时，更长按天，「全部时间」按月。
+
+    「全部时间」跨度可能跨年，按天会挤成上百根柱子，因此改按月聚合，
+    横轴为月份（`YYYY-MM`），纵轴仍是 token 量与金额。
+    """
+    if window_hours <= 0:
+        return "month"
+    if window_hours <= 48:
         return "hour"
     return "day"
 
@@ -125,22 +133,33 @@ def _hour_axis_since() -> datetime:
 
 
 def _bucket_key(moment: datetime, granularity: str) -> str:
+    local = _local(moment)
     if granularity == "hour":
         # 小时粒度统一用 24 小时制刻度（00:00 ~ 23:00），横轴固定、跨天不跳标签
-        return _local(moment).strftime("%H:00")
-    return _local(moment).strftime("%m-%d")
+        return local.strftime("%H:00")
+    if granularity == "month":
+        return local.strftime("%Y-%m")
+    return local.strftime("%m-%d")
 
 
 def _bucket_times(window_hours: int, granularity: str) -> List[str]:
     """按时间窗预生成桶标签（保证趋势图横轴连续，缺失桶补 0）。
 
     小时粒度固定产出 24 个刻度 `00:00 ~ 23:00`，与「当天」语义一致；
-    天粒度按时间窗长度产出 `MM-DD` 序列。
+    天粒度按时间窗长度产出 `MM-DD`；月粒度固定产出最近 12 个月 `YYYY-MM`。
     """
     if granularity == "hour":
         return [f"{hour:02d}:00" for hour in range(24)]
+    if granularity == "month":
+        now_local = datetime.now().astimezone()
+        year, month = now_local.year, now_local.month
+        labels: List[str] = []
+        for offset in range(MONTH_SPAN - 1, -1, -1):
+            total = (year * 12 + (month - 1)) - offset
+            labels.append(f"{total // 12:04d}-{total % 12 + 1:02d}")
+        return labels
     now = datetime.now(timezone.utc)
-    span = 14 if window_hours <= 0 else min(max(2, int(window_hours / 24) + 1), 31)
+    span = min(max(2, int(window_hours / 24) + 1), 31)
     return [
         _bucket_key(now - timedelta(days=offset), granularity)
         for offset in range(span - 1, -1, -1)

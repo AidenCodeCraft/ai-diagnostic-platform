@@ -1,4 +1,4 @@
-"""管理后台操作审计：记录与查询。
+"""后台管理操作审计：记录与查询。
 
 约定：detail 中禁止写入密码、API Key 等敏感信息。
 审计写入失败不得影响业务主流程（仅记录日志）。
@@ -39,7 +39,7 @@ def record_operation(
     result: str = "success",
     request: Optional[Request] = None,
 ) -> None:
-    """写入一条管理后台操作记录；异常不外抛。"""
+    """写入一条后台管理操作记录；异常不外抛。"""
     try:
         db.add(AdminAuditLog(
             operator_id=getattr(operator, "id", None),
