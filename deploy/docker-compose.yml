@@ -244,6 +244,10 @@ services:
       VERSION: "1.0.0"
       DEBUG: "false"
       LOG_LEVEL: INFO
+      # ── 时区 ──────────────────────────────────────
+      # 「当天」统计与 24 小时趋势轴都按本地自然日对齐，容器默认 UTC 会让
+      # 统计口径比北京时间晚 8 小时（北京时间 08:00 才算「今天」开始）。
+      TZ: "${TZ:-Asia/Shanghai}"
     volumes:
       - upload_data:/app/data/raw
     depends_on:
@@ -302,6 +306,8 @@ services:
       SECRET_KEY: "${SECRET_KEY:-CHANGE_ME_IN_PRODUCTION_GENERATE_RANDOM_64_CHAR}"
       DEBUG: "false"
       LOG_LEVEL: INFO
+      # 与 backend 一致：任务耗时/清理窗口等按本地时区解释
+      TZ: "${TZ:-Asia/Shanghai}"
     volumes:
       - upload_data:/app/data/raw
     depends_on:
