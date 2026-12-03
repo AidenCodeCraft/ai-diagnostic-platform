@@ -42,6 +42,8 @@ export interface Paged<T> {
   total: number
   page: number
   page_size: number
+  /** 列表快照时间（UTC ISO），与「运行监控」的快照时间同源同格式 */
+  snapshot_at?: string | null
 }
 
 export interface RetrievalTrace {
@@ -94,6 +96,23 @@ export async function createGoldenSample(payload: {
   submit?: boolean
 }): Promise<GoldenSample> {
   const { data } = await client.post('/quality/golden-samples', payload)
+  return data
+}
+
+export async function updateGoldenSample(
+  id: number,
+  payload: {
+    question?: string
+    slots?: Record<string, unknown> | null
+    kb_expected?: Array<{ doc_id?: number; section?: string; pk?: string }> | null
+    log_expected?: Record<string, unknown> | null
+    expected_conclusion?: string
+    category?: string | null
+    device_model?: string | null
+    note?: string | null
+  },
+): Promise<GoldenSample> {
+  const { data } = await client.put(`/quality/golden-samples/${id}`, payload)
   return data
 }
 

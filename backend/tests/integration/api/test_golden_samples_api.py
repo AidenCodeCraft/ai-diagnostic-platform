@@ -188,3 +188,72 @@ def test_delete_clears_review_trail(client):
     finally:
         db.close()
 
+
+def test_superseded_sample_can_be_edited_and_resubmitted(client):
+    """已失效样本可以编辑，编辑后回到审核链起点重新审核（不会原地复效）。"""
+    admin_headers, _ = _headers_for("admin", "admin_edit")
+    dev_headers, _ = _headers_for("developer", "dev_edit")
+    engineer_headers, _ = _headers_for("engineer", "eng_edit")
+
+    sample_id = _create(client, engineer_headers).json()["id"]
+    # 测试角色提交 → 开发审 → 管理员终审，走到已生效，再标记失效
+    first = client.post(f"{BASE}/{sample_id}/review", json={"approve": True}, headers=dev_headers)
+    assert first.status_code == 200, first.text
+    second = client.post(f"{BASE}/{sample_id}/review", json={"approve": True}, headers=admin_headers)
+    assert second.status_code == 200, second.text
+    assert second.json()["status"] == "approved"
+
+    superseded = client.post(
+        f"{BASE}/{sample_id}/supersede", json={"reason": "知识库改版"}, headers=admin_headers,
+    )
+    assert superseded.status_code == 200, superseded.text
+    assert superseded.json()["status"] == "superseded"
+    version_before = superseded.json()["sample_version"]
+
+    edited = client.put(
+        f"{BASE}/{sample_id}",
+        json={"question": "L10 黑屏且 GPS 不上报（已修正表述）", "expected_conclusion": "refused"},
+        headers=engineer_headers,
+    )
+    assert edited.status_code == 200, edited.text
+    body = edited.json()
+    assert body["question"] == "L10 黑屏且 GPS 不上报（已修正表述）"
+    assert body["expected_conclusion"] == "refused"
+    # 版本号递增、状态回到审核链起点，而不是继续停留在 superseded
+    assert body["sample_version"] == version_before + 1
+    assert body["status"] == "in_review"
+    assert body["review_step"] == 0
+    assert body["approved_by"] is None
+    assert body["approved_at"] is None
+
+
+def test_edit_superseded_rejects_other_user(client):
+    """非提交人且非管理员不能编辑别人的已失效样本。"""
+    admin_headers, _ = _headers_for("admin", "admin_edit_own")
+    engineer_headers, _ = _headers_for("engineer", "eng_edit_own")
+    other_headers, _ = _headers_for("engineer", "eng_edit_other")
+
+    sample_id = _create(client, engineer_headers).json()["id"]
+    client.post(
+        f"{BASE}/{sample_id}/supersede", json={"reason": "过期"}, headers=admin_headers,
+    )
+
+    denied = client.put(
+        f"{BASE}/{sample_id}", json={"question": "别人改的"}, headers=other_headers,
+    )
+    assert denied.status_code == 403, denied.text
+
+
+def test_list_endpoints_carry_snapshot_at(client):
+    """列表与待审核队列都随响应返回快照时间，供页面左下角展示。"""
+    admin_headers, _ = _headers_for("admin", "admin_snapshot")
+    _create(client, admin_headers)
+
+    listing = client.get(BASE, headers=admin_headers)
+    assert listing.status_code == 200
+    assert listing.json().get("snapshot_at")
+
+    pending = client.get(f"{BASE}/pending", headers=admin_headers)
+    assert pending.status_code == 200
+    assert pending.json().get("snapshot_at")
+

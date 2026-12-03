@@ -77,17 +77,22 @@
       </div>
       <div v-if="trendRows.length === 0" class="empty-hint">当前区间暂无数据</div>
       <div v-else ref="chartWrap" class="trend-wrap">
-        <div class="trend" role="img" :aria-label="chartAriaLabel">
-          <div v-for="(row, i) in trendRows" :key="row.date" class="trend-col"
-            :class="{ active: hoverIndex === i }" @mouseenter="onColumnEnter(row, i, $event)"
-            @mouseleave="onColumnLeave" @focus="onColumnFocus(row, i, $event)" @blur="onColumnLeave" tabindex="0"
-            :aria-label="`${row.date}：有帮助 ${row.helpful}，无帮助 ${row.not_helpful}`">
-            <!-- 每个区间两根柱：蓝=有帮助，橙=无帮助，同一刻度内并排 -->
-            <div class="bar-pair">
-              <div class="trend-bar helpful" :style="{ height: barHeight(row.helpful) }"></div>
-              <div class="trend-bar not-helpful" :style="{ height: barHeight(row.not_helpful) }"></div>
+        <!-- 内层可横向滚动：每个区间都带日期后总宽可能超出卡片 -->
+        <div class="trend-scroll">
+          <div class="trend" role="img" :aria-label="chartAriaLabel">
+            <div v-for="(row, i) in trendRows" :key="row.date" class="trend-col"
+              :style="{ minWidth: labelMinWidth }" :class="{ active: hoverIndex === i }"
+              @mouseenter="onColumnEnter(row, i, $event)" @mouseleave="onColumnLeave"
+              @focus="onColumnFocus(row, i, $event)" @blur="onColumnLeave" tabindex="0"
+              :aria-label="`${row.date}：有帮助 ${row.helpful}，无帮助 ${row.not_helpful}`">
+              <!-- 每个区间两根柱：蓝=有帮助，橙=无帮助，同一刻度内并排 -->
+              <div class="bar-pair">
+                <div class="trend-bar helpful" :style="{ height: barHeight(row.helpful) }"></div>
+                <div class="trend-bar not-helpful" :style="{ height: barHeight(row.not_helpful) }"></div>
+              </div>
+              <!-- 每个区间都标出对应日期，不再抽稀，读数与柱位严格一一对应 -->
+              <span class="trend-label">{{ axisLabel(row) }}</span>
             </div>
-            <span class="trend-label">{{ i % labelStep === 0 ? axisLabel(row) : '' }}</span>
           </div>
         </div>
 
@@ -244,12 +249,9 @@ function barHeight(value: number): string {
 }
 
 /**
- * 横轴标签步长：区间多时等距抽稀，保证刻度严格均匀分布。
- * 抽稀后只保留 i % step === 0 的标签，因此标签间隔恒为 step 个区间。
+ * 横轴标签：每个区间都标注，不再抽稀。
+ * 区间多时靠 .trend-label 的窄字号与省略号收敛，保证「柱在哪、日期就是哪个」。
  */
-const labelStep = computed(() => Math.max(1, Math.ceil(trendRows.value.length / 12)))
-
-/** 轴标签：小时用 HH:00，按月用 YYYY-MM，按天用 MM-DD（优先取后端给的 label） */
 function axisLabel(row: ApiTrendPoint): string {
   if (row.label) return row.label
   const value = String(row.date || '')
@@ -257,6 +259,15 @@ function axisLabel(row: ApiTrendPoint): string {
   if (/^\d{4}-\d{2}$/.test(value)) return value
   return value.slice(5)
 }
+
+/**
+ * 每列最小宽度：每个区间都要显示日期，列太窄会挤在一起。
+ * 宽度由「最长标签的字数」推算，区间多时容器出现横向滚动，而不是压扁标签。
+ */
+const labelMinWidth = computed(() => {
+  const longest = trendRows.value.reduce((max, row) => Math.max(max, axisLabel(row).length), 0)
+  return `${Math.max(24, longest * 8 + 6)}px`
+})
 
 const chartAriaLabel = computed(() => {
   const g = stats.value?.granularity
@@ -350,7 +361,17 @@ fetchStats()
 /* ============================== 柱列图 ==============================
    与「运行监控」的失败趋势/零命中趋势同一套布局：flex 均分、每列一柱、
    底部一行刻度。这里一个区间放两根并排柱（蓝=有帮助、橙=无帮助）。 */
-.trend-wrap { position: relative; width: 100%; }
+.trend-wrap {
+  position: relative;
+  width: 100%;
+}
+
+/* 每个区间都带日期后总宽可能超出卡片：只让这一层横向滚动，
+   外层保持不滚动，悬浮提示才不会跟着滚动条错位 */
+.trend-scroll {
+  overflow-x: auto;
+  overflow-y: hidden;
+}
 
 .trend {
   display: flex;
@@ -358,6 +379,7 @@ fetchStats()
   gap: 4px;
   height: 168px;
   padding: 8px 2px 0;
+  min-width: 100%;
 }
 
 .trend-col {
@@ -403,11 +425,13 @@ fetchStats()
   margin-top: 6px;
   height: 16px;
   line-height: 16px;
-  /* 12px 下限，保证刻度文字可读 */
+  /* 12px 下限，保证刻度文字可读；不再抽稀，每个区间都带日期 */
   font-size: 12px;
   color: var(--chat-source-muted);
   white-space: nowrap;
-  overflow: hidden;
+  text-align: center;
+  /* 列宽趋紧时宁可让相邻标签贴边，也不要把日期裁掉 */
+  overflow: visible;
 }
 
 .chart-tooltip {

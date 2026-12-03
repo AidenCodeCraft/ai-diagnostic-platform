@@ -122,7 +122,7 @@ const groups: MenuGroup[] = [
     items: [
       { title: '用户反馈', to: '/admin/audit', icon: 'audit', badge: 'audit' },
       { title: '质量统计', to: '/admin/stats', icon: 'stats' },
-      { title: '黄金集回归', to: '/admin/quality', icon: 'quality', badge: 'quality' },
+      { title: '黄金集', to: '/admin/quality', icon: 'quality', badge: 'quality' },
     ],
   },
   {
