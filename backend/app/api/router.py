@@ -38,8 +38,6 @@ from app.api.knowledge.vector import router as vector_router
 from app.api.quality import router as quality_router
 
 # ── System ───────────────────────────────────────────────────
-from app.api.system.organizations import router as organizations_router
-from app.api.system.projects import router as projects_router
 from app.api.system.client_logs import router as client_logs_router
 from app.api.system.dashboard import router as dashboard_router
 from app.api.system.search import router as search_router
@@ -81,8 +79,6 @@ api_router.include_router(vector_router)
 api_router.include_router(quality_router)
 
 # System（管理域：仅 admin / developer）
-api_router.include_router(organizations_router, dependencies=[Depends(require_admin)])
-api_router.include_router(projects_router, dependencies=[Depends(require_admin)])
 api_router.include_router(client_logs_router, dependencies=[Depends(require_admin)])
 api_router.include_router(dashboard_router, dependencies=[Depends(require_admin)])
 api_router.include_router(search_router, dependencies=[Depends(require_admin)])

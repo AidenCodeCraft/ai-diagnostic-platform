@@ -181,7 +181,6 @@ def list_documents(
     doc_type: Optional[str] = Query(default=None),
     status: Optional[str] = Query(default=None),
     parent_id: Optional[int] = Query(default=None),
-    project_id: Optional[int] = Query(default=None),
     sort: str = Query(default="updated_desc", pattern="^(updated_asc|updated_desc)$"),
     db: Session = Depends(get_db_session),
 ) -> Dict[str, Any]:
@@ -193,7 +192,6 @@ def list_documents(
         parent_id=parent_id,
         doc_type=doc_type,
         status=status,
-        project_id=project_id,
         sort_order=sort,
     )
 
@@ -218,7 +216,6 @@ def search_documents(
     q: str = Query(..., min_length=1),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
-    project_id: Optional[int] = Query(default=None),
     title_only: bool = Query(default=False),
     db: Session = Depends(get_db_session),
 ) -> Dict[str, Any]:
@@ -226,14 +223,14 @@ def search_documents(
     service = KnowledgeService(db)
     if title_only:
         result = service.search_by_title(
-            query_text=q, page=page, page_size=page_size, project_id=project_id,
+            query_text=q, page=page, page_size=page_size,
         )
         result["items"] = [
             KnowledgeResponse.model_validate(doc).model_dump() for doc in result["items"]
         ]
         return result
     return service.search(
-        query_text=q, page=page, page_size=page_size, project_id=project_id,
+        query_text=q, page=page, page_size=page_size,
     )
 
 

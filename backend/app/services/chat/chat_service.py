@@ -42,11 +42,10 @@ class ChatService:
     def create_session(
         self, title: Optional[str] = None, user_id: Optional[int] = None,
         log_id: Optional[int] = None, model: Optional[str] = None,
-        project_id: Optional[int] = None,
     ) -> ChatSession:
         session = ChatSession(
             title=title, user_id=user_id, log_id=log_id,
-            project_id=project_id, model=model or "mock",
+            model=model or "mock",
         )
         self.db.add(session)
         self.db.commit()
@@ -562,7 +561,7 @@ class ChatService:
 
         # Enrich with diagnostic context（按会话所属项目过滤知识）
         agent = DiagnosticChatAgent(
-            self.db, provider_name, project_id=getattr(session, "project_id", None),
+            self.db, provider_name,
             log_context=self._build_log_context(session_id),
         )
         messages, direct_reply = agent.enrich_messages(session_id, content, messages, resolved_analysis)
@@ -633,7 +632,7 @@ class ChatService:
         # Enrich with diagnostic context (knowledge search + analysis)
         try:
             agent = DiagnosticChatAgent(
-                self.db, provider_name, project_id=getattr(session, "project_id", None),
+                self.db, provider_name,
                 log_context=self._build_log_context(session_id),
             )
             messages, direct_reply = agent.enrich_messages(session_id, content, messages, resolved_analysis)

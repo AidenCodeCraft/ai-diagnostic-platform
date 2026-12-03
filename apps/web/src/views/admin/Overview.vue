@@ -16,10 +16,6 @@
         <div class="stat-info"><div class="stat-value">{{ stats.total_users }}</div><div class="stat-label">用户总数</div></div>
       </div>
       <div class="stat-card">
-        <div class="stat-icon projects">📁</div>
-        <div class="stat-info"><div class="stat-value">{{ stats.total_projects }}</div><div class="stat-label">项目数</div></div>
-      </div>
-      <div class="stat-card">
         <div class="stat-icon logs">📋</div>
         <div class="stat-info"><div class="stat-value">{{ stats.total_logs }}</div><div class="stat-label">日志总数</div></div>
       </div>
@@ -86,7 +82,7 @@ import { ref, computed, onMounted } from 'vue'
 import { adminApi, type AdminStats } from '@/api/admin'
 
 const stats = ref<AdminStats>({
-  total_users: 0, total_projects: 0, total_logs: 0,
+  total_users: 0, total_logs: 0,
   total_analyses: 0, total_knowledge: 0,
   analysis_completed: 0, analysis_failed: 0,
   analysis_trend: [], total_log_size_bytes: 0,
@@ -147,7 +143,6 @@ onMounted(async () => {
   --adm-bar: #93c5fd;
   --adm-track: #e5e7eb;
   --adm-icon-users: #edf3fe;
-  --adm-icon-projects: #fef3c7;
   --adm-icon-logs: #f3e8ff;
   --adm-icon-analyses: #dcfce7;
   --adm-icon-knowledge: #fce7f3;
@@ -159,7 +154,6 @@ onMounted(async () => {
   --adm-bar: #5b7bd5;
   --adm-track: #3a3b40;
   --adm-icon-users: #2c3752;
-  --adm-icon-projects: #403722;
   --adm-icon-logs: #392e51;
   --adm-icon-analyses: #23402e;
   --adm-icon-knowledge: #43283c;
@@ -171,7 +165,7 @@ onMounted(async () => {
   background: var(--chat-popup-bg); border: 1px solid var(--chat-popup-border); border-radius: 10px;
 }
 .stat-icon { width: 44px; height: 44px; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-size: 22px; flex-shrink: 0; }
-.stat-icon.users { background: var(--adm-icon-users); } .stat-icon.projects { background: var(--adm-icon-projects); }
+.stat-icon.users { background: var(--adm-icon-users); }
 .stat-icon.logs { background: var(--adm-icon-logs); } .stat-icon.analyses { background: var(--adm-icon-analyses); }
 .stat-icon.knowledge { background: var(--adm-icon-knowledge); }
 .stat-info { display: flex; flex-direction: column; }

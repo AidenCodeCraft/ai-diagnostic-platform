@@ -36,7 +36,6 @@ router = APIRouter(prefix="/logs", tags=["logs"])
 @router.post("/upload", response_model=LogResponse)
 def upload_log(
     file: UploadFile = File(...),
-    project_id: Optional[int] = Form(default=None),
     upload_user_id: Optional[int] = Form(default=None),
     device: Optional[str] = Form(default=None),
     version: Optional[str] = Form(default=None),
@@ -48,7 +47,6 @@ def upload_log(
     try:
         return LogService(db).upload_log(
             file=file,
-            project_id=project_id,
             upload_user_id=upload_user_id,
             device=device,
             version=version,
@@ -62,7 +60,6 @@ def upload_log(
 class ChunkInitRequest(BaseModel):
     filename: str
     size: int
-    project_id: Optional[int] = None
     upload_user_id: Optional[int] = None
     description: Optional[str] = None
     fingerprint: Optional[str] = None
@@ -83,7 +80,6 @@ def init_chunked_upload(
     try:
         return ChunkedUploadService(db).init(
             body.filename, body.size,
-            project_id=body.project_id,
             upload_user_id=body.upload_user_id or user_id,
             description=body.description,
             fingerprint=body.fingerprint,
@@ -136,11 +132,10 @@ def complete_chunked_upload(
 
 @router.get("", response_model=List[LogResponse])
 def list_logs(
-    project_id: Optional[int] = Query(default=None),
     db: Session = Depends(get_db_session),
 ) -> List[Log]:
-    """List uploaded logs (optionally filtered by project)."""
-    return LogService(db).list_logs(project_id=project_id)
+    """List uploaded logs."""
+    return LogService(db).list_logs()
 
 
 @router.get("/pipeline/health")

@@ -166,16 +166,6 @@ class KnowledgeService:
     # Create
     # ------------------------------------------------------------------
 
-    @staticmethod
-    def _apply_project_filter(query, project_id: Optional[int]):
-        """项目过滤：仅返回指定项目 + 全局（project_id 为空）的文档。"""
-        if project_id is None:
-            return query
-        return query.filter(or_(
-            KnowledgeDocument.project_id == project_id,
-            KnowledgeDocument.project_id.is_(None),
-        ))
-
     def _attach_quality(self, docs: List[KnowledgeDocument]) -> None:
         """把 meta.quality_score 附加到文档对象上（供列表/详情展示）。"""
         if not docs:
@@ -200,7 +190,6 @@ class KnowledgeService:
             source=data.get("source"),
             doc_type=data.get("doc_type", "manual"),
             parent_id=data.get("parent_id"),
-            project_id=data.get("project_id"),
             status=data.get("status") or "active",
         )
         self.db.add(doc)
@@ -231,11 +220,9 @@ class KnowledgeService:
         doc_type: Optional[str] = None,
         status: Optional[str] = None,
         parent_id: Optional[int] = None,
-        project_id: Optional[int] = None,
         sort_order: str = "updated_desc",
     ) -> Dict[str, Any]:
         query = self.db.query(KnowledgeDocument)
-        query = self._apply_project_filter(query, project_id)
 
         # 文件夹层级过滤
         if parent_id is not None:
@@ -278,7 +265,6 @@ class KnowledgeService:
         query_text: str,
         page: int = 1,
         page_size: int = 20,
-        project_id: Optional[int] = None,
         sections: bool = False,
         include_drafts: bool = False,
         return_sections: Optional[bool] = None,
@@ -318,14 +304,13 @@ class KnowledgeService:
                 )
             else:
                 docs_query = docs_query.filter(KnowledgeDocument.status == "active")
-            docs_query = self._apply_project_filter(docs_query, project_id)
             docs = docs_query.order_by(KnowledgeDocument.updated_at.desc()).limit(1000).all()
             if not docs:
                 return empty
 
             chunks = build_section_chunks(docs)
             if not chunks:
-                items = self._keyword_search_bm25(query_text, page_size, project_id=project_id)
+                items = self._keyword_search_bm25(query_text, page_size)
                 return {
                     "items": items[:page_size], "total": len(items),
                     "page": page, "page_size": page_size,
@@ -344,7 +329,7 @@ class KnowledgeService:
             )
 
             if not ranked:
-                items = self._keyword_search_bm25(query_text, page_size, project_id=project_id)
+                items = self._keyword_search_bm25(query_text, page_size)
                 return {
                     "items": items[:page_size], "total": len(items),
                     "page": page, "page_size": page_size,
@@ -412,7 +397,7 @@ class KnowledgeService:
                 "通常是代码缺陷而非数据问题）: %s", exc,
                 exc_info=True,
             )
-            items = self._keyword_search_bm25(query_text, page_size, project_id=project_id)
+            items = self._keyword_search_bm25(query_text, page_size)
             return {
                 "items": items[:page_size], "total": len(items),
                 "page": page, "page_size": page_size,
@@ -437,7 +422,6 @@ class KnowledgeService:
         query_text: str,
         page: int = 1,
         page_size: int = 20,
-        project_id: Optional[int] = None,
     ) -> Dict[str, Any]:
         """按文件名搜索 — 仅匹配标题（含文件夹），不做全文/向量检索。"""
         pattern = f"%{(query_text or '').strip()}%"
@@ -445,7 +429,6 @@ class KnowledgeService:
             KnowledgeDocument.status == "active",
             KnowledgeDocument.title.ilike(pattern),
         )
-        query = self._apply_project_filter(query, project_id)
         total = query.count()
         items = (
             query.order_by(
@@ -467,13 +450,12 @@ class KnowledgeService:
         self,
         query_text: str,
         limit: int = 5,
-        project_id: Optional[int] = None,
     ) -> List[Dict[str, Any]]:
         """纯关键词搜索 — 使用 BM25 替换旧的 ILIKE 回退"""
-        return self._keyword_search_bm25(query_text, limit, project_id=project_id)
+        return self._keyword_search_bm25(query_text, limit)
 
     def _keyword_search_bm25(
-        self, query_text: str, limit: int = 5, project_id: Optional[int] = None,
+        self, query_text: str, limit: int = 5,
     ) -> List[Dict[str, Any]]:
         """BM25 关键词检索 — 替换旧的 ILIKE 短语+分词回退。
 
@@ -488,7 +470,6 @@ class KnowledgeService:
                 self.db.query(KnowledgeDocument)
                 .filter(KnowledgeDocument.status == "active")
             )
-            docs_query = self._apply_project_filter(docs_query, project_id)
             docs = docs_query.order_by(KnowledgeDocument.updated_at.desc()).limit(1000).all()
             if not docs:
                 return []
@@ -518,15 +499,15 @@ class KnowledgeService:
                             str(doc.content), query_text,
                         ),
                     })
-            return items or self._keyword_search_phrase(query_text, limit, project_id=project_id)
+            return items or self._keyword_search_phrase(query_text, limit)
         except Exception as e:
             logger = __import__("app.core.logging_config", fromlist=["get_logger"]).get_logger(__name__)
             logger.debug("[KnowledgeService] BM25 search failed, falling back to ILIKE: %s", e)
             # 最终回退到旧的 ILIKE
-            return self._keyword_search_phrase(query_text, limit, project_id=project_id) or []
+            return self._keyword_search_phrase(query_text, limit) or []
 
     def _keyword_search_phrase(
-        self, query_text: str, limit: int, project_id: Optional[int] = None,
+        self, query_text: str, limit: int,
     ) -> list:
         """Exact phrase ILIKE search."""
         if not query_text.strip():
@@ -539,7 +520,6 @@ class KnowledgeService:
                 KnowledgeDocument.content.ilike(pattern),
             ),
         )
-        query = self._apply_project_filter(query, project_id)
         docs = (
             query
             .order_by(KnowledgeDocument.updated_at.desc())
@@ -701,7 +681,7 @@ class KnowledgeService:
         self, doc_id: int, data: Dict[str, Any], auto_index: bool = True,
     ) -> KnowledgeDocument:
         doc = self.get(doc_id)
-        for field in ("title", "content", "category", "source", "doc_type", "project_id", "status", "is_pinned"):
+        for field in ("title", "content", "category", "source", "doc_type", "status", "is_pinned"):
             if field in data and data[field] is not None:
                 setattr(doc, field, data[field])
         self.db.commit()

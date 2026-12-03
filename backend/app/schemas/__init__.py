@@ -18,9 +18,7 @@ from app.schemas.knowledge import (
     KnowledgeImageResponse,
 )
 from app.schemas.system import (
-    ProjectCreate, ProjectUpdate, ProjectResponse, ProjectListResponse,
     ClientLogEntrySchema, ClientLogBatchRequest,
-    OrganizationCreate, OrganizationUpdate, OrganizationResponse, OrganizationListResponse,
 )
 
 __all__ = [
@@ -35,7 +33,5 @@ __all__ = [
     "KnowledgeCreate", "KnowledgeUpdate", "KnowledgeResponse", "KnowledgeSearchResult",
     "KnowledgeListResponse", "KnowledgeTreeNode", "KnowledgeTreeResponse",
     "KnowledgeImageResponse",
-    "ProjectCreate", "ProjectUpdate", "ProjectResponse", "ProjectListResponse",
     "ClientLogEntrySchema", "ClientLogBatchRequest",
-    "OrganizationCreate", "OrganizationUpdate", "OrganizationResponse", "OrganizationListResponse",
 ]

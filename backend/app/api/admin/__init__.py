@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import require_admin, require_admin_user, require_auth
 from app.database import session as session_module
-from app.models import User, Project, Log, Analysis, KnowledgeDocument
+from app.models import User, Log, Analysis, KnowledgeDocument
 from app.services.system.audit_log import record_operation
 
 
@@ -81,7 +81,6 @@ def get_stats(
     now = datetime.now(timezone.utc)
 
     total_users = db.query(func.count(User.id)).scalar() or 0
-    total_projects = db.query(func.count(Project.id)).scalar() or 0
     total_logs = db.query(func.count(Log.id)).scalar() or 0
     total_analyses = db.query(func.count(Analysis.id)).scalar() or 0
     total_knowledge = db.query(func.count(KnowledgeDocument.id)).scalar() or 0
@@ -106,7 +105,6 @@ def get_stats(
     return {
         "active_chat_streams": chat_gate.inflight,
         "total_users": total_users,
-        "total_projects": total_projects,
         "total_logs": total_logs,
         "total_analyses": total_analyses,
         "total_knowledge": total_knowledge,

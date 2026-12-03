@@ -31,7 +31,6 @@ def create_session(
     return ChatService(db).create_session(
         title=body.get("title"), user_id=user_id,
         log_id=body.get("log_id"), model=body.get("model"),
-        project_id=body.get("project_id"),
     )
 
 

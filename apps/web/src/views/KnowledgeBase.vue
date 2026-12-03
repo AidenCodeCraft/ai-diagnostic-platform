@@ -1274,7 +1274,6 @@ async function copyDocument(row: any) {
       content: doc.content || '',
       doc_type: doc.doc_type || 'note',
       category: doc.category ?? undefined,
-      project_id: doc.project_id ?? undefined,
       parent_id: currentFolder.value?.id ?? undefined,
     })
     ElMessage.success(`已复制为「${title}」`)

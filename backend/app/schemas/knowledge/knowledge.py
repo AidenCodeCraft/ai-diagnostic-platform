@@ -12,7 +12,6 @@ class KnowledgeCreate(BaseModel):
     category: Optional[str] = Field(default=None, max_length=100)
     source: Optional[str] = Field(default=None, max_length=200)
     doc_type: str = Field(default="manual", max_length=50)
-    project_id: Optional[int] = None
     parent_id: Optional[int] = None
 
 
@@ -22,7 +21,6 @@ class KnowledgeUpdate(BaseModel):
     category: Optional[str] = Field(default=None, max_length=100)
     source: Optional[str] = Field(default=None, max_length=200)
     doc_type: Optional[str] = Field(default=None, max_length=50)
-    project_id: Optional[int] = None
     status: Optional[str] = Field(default=None, max_length=50)
     is_pinned: Optional[bool] = None
 
@@ -49,7 +47,6 @@ class KnowledgeResponse(BaseModel):
     content: str
     source: Optional[str] = None
     doc_type: str
-    project_id: Optional[int] = None
     status: str
     is_pinned: bool = False
     vector_id: Optional[str] = None

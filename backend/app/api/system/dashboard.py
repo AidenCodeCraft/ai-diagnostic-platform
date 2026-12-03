@@ -12,7 +12,6 @@ from app.models.auth import User
 from app.models.chat import ChatSession, ChatMessage
 from app.models.diagnostics import Log, Analysis
 from app.models.knowledge import KnowledgeDocument
-from app.models.system import Project
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
@@ -33,7 +32,6 @@ def get_statistics(
 
     # ── 基础统计 ──
     total_users = db.query(func.count(User.id)).scalar() or 0
-    total_projects = db.query(func.count(Project.id)).scalar() or 0
     total_logs = db.query(func.count(Log.id)).scalar() or 0
     total_analyses = db.query(func.count(Analysis.id)).scalar() or 0
     total_knowledge = db.query(func.count(KnowledgeDocument.id)).scalar() or 0
@@ -100,7 +98,6 @@ def get_statistics(
     return {
         # 基础统计
         "total_users": total_users,
-        "total_projects": total_projects,
         "total_logs": total_logs,
         "total_analyses": total_analyses,
         "total_knowledge": total_knowledge,

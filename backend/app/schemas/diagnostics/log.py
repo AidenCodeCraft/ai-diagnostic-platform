@@ -10,7 +10,6 @@ class LogCreate(BaseModel):
     filename: str = Field(..., max_length=255)
     file_path: str = Field(..., max_length=500)
     size: Optional[int] = None
-    project_id: Optional[int] = None
     upload_user_id: Optional[int] = None
     device: Optional[str] = Field(default=None, max_length=100)
     version: Optional[str] = Field(default=None, max_length=50)
@@ -21,7 +20,6 @@ class LogUpdate(BaseModel):
     """Schema for updating log metadata and status."""
 
     status: Optional[str] = Field(default=None, max_length=50)
-    project_id: Optional[int] = None
     device: Optional[str] = Field(default=None, max_length=100)
     version: Optional[str] = Field(default=None, max_length=50)
     description: Optional[str] = Field(default=None, max_length=500)
@@ -34,7 +32,6 @@ class LogResponse(BaseModel):
     filename: str
     size: Optional[int] = None
     status: str
-    project_id: Optional[int] = None
     upload_user_id: Optional[int] = None
     device: Optional[str] = None
     version: Optional[str] = None

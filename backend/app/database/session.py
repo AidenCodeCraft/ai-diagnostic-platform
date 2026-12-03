@@ -12,7 +12,7 @@ from app.models import (  # noqa: F401
     KnowledgeSection, KnowledgeDocumentMeta,
 )
 from app.models import (  # noqa: F401
-    Organization, OrganizationMember, Project, ClientLogEntry, AdminAuditLog,
+    ClientLogEntry, AdminAuditLog,
 )
 
 logger = get_logger(__name__)
@@ -51,7 +51,6 @@ def _apply_compat_migrations() -> None:
 
     # (表名, 列名, 列定义) —— 与 migrations/versions 的增量迁移保持同步
     patches = [
-        ("chat_sessions", "project_id", "INTEGER REFERENCES projects(id)"),
         ("chat_sessions", "is_pinned", "BOOLEAN DEFAULT FALSE NOT NULL"),
         ("chat_sessions", "is_deleted", "BOOLEAN DEFAULT FALSE NOT NULL"),
         ("chat_sessions", "deleted_at", "TIMESTAMP WITH TIME ZONE"),
@@ -89,10 +88,50 @@ def _apply_compat_migrations() -> None:
         logger.warning("Compatibility migration failed: %s", exc)
 
 
+def _apply_retired_module_migrations() -> None:
+    """移除已下线的「组织与成员」「项目管理」模块留下的列与表。
+
+    这两个模块（organizations / organization_members / projects）从未有真实业务
+    数据，产品上直接删除。对其派生列做幂等清理：先 drop 引用列再 drop 表，
+    避免历史库里残留外键把后续 DELETE 卡住。
+    """
+    from sqlalchemy import inspect, text
+
+    dropped_columns = [
+        ("chat_sessions", "project_id"),
+        ("knowledge_documents", "project_id"),
+        ("logs", "project_id"),
+        ("users", "organization_id"),
+    ]
+    dropped_tables = ["organization_members", "organizations", "projects"]
+
+    try:
+        inspector = inspect(engine)
+        tables = set(inspector.get_table_names())
+        for table, column in dropped_columns:
+            if table not in tables:
+                continue
+            columns = {c["name"] for c in inspector.get_columns(table)}
+            if column not in columns:
+                continue
+            with engine.begin() as conn:
+                conn.execute(text(f"ALTER TABLE {table} DROP COLUMN IF EXISTS {column}"))
+            logger.info("Dropped retired column: %s.%s", table, column)
+        for table in dropped_tables:
+            if table not in tables:
+                continue
+            with engine.begin() as conn:
+                conn.execute(text(f"DROP TABLE IF EXISTS {table} CASCADE"))
+            logger.info("Dropped retired table: %s", table)
+    except Exception as exc:  # noqa: BLE001 - 清理失败不阻断启动
+        logger.warning("Retired module cleanup failed: %s", exc)
+
+
 def init_db() -> None:
     logger.debug("Initializing database tables...")
     Base.metadata.create_all(bind=engine)
     _apply_compat_migrations()
+    _apply_retired_module_migrations()
 
 
 def get_db():

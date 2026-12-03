@@ -27,43 +27,32 @@ def build_storage(ttl=900, client=None):
     return storage
 
 
-def test_save_uses_project_and_date_layout(tmp_path):
+def test_save_uses_date_layout(tmp_path):
     path = tmp_path / "a.log"
     path.write_text("x")
     storage = build_storage()
 
-    reference = storage.save(path, "a.log", project_id=7)
+    reference = storage.save(path, "a.log")
 
     bucket, key, _ = storage._client.puts[0]
     assert bucket == "diag-logs"
-    assert key.startswith("logs/p7/"), key
+    assert key.startswith("logs/"), key
     parts = key.split("/")
-    assert len(parts) == 4
-    assert parts[2].isdigit() and len(parts[2]) == 8
-    assert parts[3].endswith("_a.log")
+    assert len(parts) == 3
+    assert parts[1].isdigit() and len(parts[1]) == 8
+    assert parts[2].endswith("_a.log")
     assert reference == f"minio://diag-logs/{key}"
-
-
-def test_save_without_project_uses_p0(tmp_path):
-    path = tmp_path / "a.log"
-    path.write_text("x")
-    storage = build_storage()
-
-    storage.save(path, "a.log")
-
-    _, key, _ = storage._client.puts[0]
-    assert key.startswith("logs/p0/")
 
 
 def test_presigned_get_uses_default_ttl():
     storage = build_storage(ttl=900)
 
-    url = storage.presigned_get("minio://diag-logs/logs/p7/20260101/abc.log")
+    url = storage.presigned_get("minio://diag-logs/logs/20260101/abc.log")
 
     assert url.startswith("https://minio.example/")
     bucket, key, expires = storage._client.presigns[0]
     assert bucket == "diag-logs"
-    assert key == "logs/p7/20260101/abc.log"
+    assert key == "logs/20260101/abc.log"
     assert expires == timedelta(seconds=900)
 
 

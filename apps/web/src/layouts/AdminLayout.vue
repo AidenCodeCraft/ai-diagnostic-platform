@@ -77,8 +77,6 @@ const sidebarOpen = ref(true)
 const icons: Record<string, string> = {
   overview: '<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/>',
   users: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
-  org: '<path d="M3 21h18"/><path d="M5 21V7l7-4 7 4v14"/><path d="M9 21v-6h6v6"/>',
-  projects: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   logs: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="16" y2="17"/>',
   audit: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>',
   quality: '<path d="M3 3v18h18"/><path d="M7 15l4-6 4 4 4-7"/>',
@@ -126,18 +124,10 @@ const groups: MenuGroup[] = [
     ],
   },
   {
-    key: 'account',
-    title: '账号与组织',
-    items: [
-      { title: '用户管理', to: '/admin/users', icon: 'users' },
-      { title: '组织与成员', to: '/admin/organizations', icon: 'org' },
-      { title: '项目管理', to: '/admin/projects', icon: 'projects' },
-    ],
-  },
-  {
     key: 'ops',
     title: '平台运维',
     items: [
+      { title: '用户管理', to: '/admin/users', icon: 'users' },
       { title: '费用', to: '/admin/costs', icon: 'costs' },
       { title: '操作审计', to: '/admin/audit-logs', icon: 'operationLogs' },
       { title: '系统配置', to: '/admin/settings', icon: 'settings' },

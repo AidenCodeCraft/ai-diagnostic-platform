@@ -45,8 +45,8 @@ class FakeStorage:
     def __init__(self):
         self.saved = []
 
-    def save(self, local_path, filename, project_id=None):
-        self.saved.append((str(local_path), filename, project_id))
+    def save(self, local_path, filename):
+        self.saved.append((str(local_path), filename))
         return f"minio://diag-logs/chat/{filename}"
 
 

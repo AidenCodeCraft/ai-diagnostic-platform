@@ -2,7 +2,7 @@ def test_upload_log_creates_record_and_saves_file(client, tmp_path):
     response = client.post(
         "/api/v1/logs/upload",
         files={"file": ("boot.log", b"kernel panic\n", "text/plain")},
-        data={"project_id": "1", "device": "SS528", "version": "1.0.0", "description": "startup failure"},
+        data={"device": "SS528", "version": "1.0.0", "description": "startup failure"},
     )
     assert response.status_code == 200
     payload = response.json()

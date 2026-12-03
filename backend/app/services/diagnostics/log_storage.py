@@ -103,18 +103,18 @@ class LogStorage:
     # Public API
     # ------------------------------------------------------------------
 
-    def save(self, local_path: str | Path, filename: str, project_id: Optional[int] = None) -> str:
+    def save(self, local_path: str | Path, filename: str) -> str:
         """保存日志；返回存储引用（minio://... 或本地绝对路径）。
 
-        对象键按项目 + 日期分层（`logs/p{project_id}/{yyyymmdd}/{uuid}_{name}`）：
-        这样按项目清理/迁移/统计成本可控，不必扫全桶。旧对象键（`logs/<uuid>_<name>`）
+        对象键按日期分层（`logs/{yyyymmdd}/{uuid}_{name}`）：按日期清理/迁移/统计
+        成本可控，不必扫全桶。旧对象键（`logs/p{n}/...`、`logs/<uuid>_<name>`）
         仍然可读——引用里存的是完整键，读取路径不依赖布局规则。
         """
         path = Path(local_path)
         if not self.remote_available:
             return str(path)
         date_part = datetime.now(timezone.utc).strftime("%Y%m%d")
-        key = f"logs/p{int(project_id or 0)}/{date_part}/{uuid.uuid4().hex}_{Path(filename).name}"
+        key = f"logs/{date_part}/{uuid.uuid4().hex}_{Path(filename).name}"
         try:
             self._client.fput_object(self.bucket, key, str(path))  # type: ignore[attr-defined]
             logger.info("[LogStorage] uploaded %s -> minio://%s/%s", filename, self.bucket, key)

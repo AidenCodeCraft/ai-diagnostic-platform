@@ -25,7 +25,6 @@ class Log(Base):
     file_path = Column(String(500), nullable=False)
     size = Column(Integer, nullable=True)
     status = Column(String(50), default="uploaded")
-    project_id = Column(Integer, ForeignKey("projects.id"))
     upload_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     device = Column(String(100), nullable=True)
     version = Column(String(50), nullable=True)

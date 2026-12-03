@@ -147,7 +147,6 @@ export default {
     audit: 'Audit Log',
     settings: 'Settings',
     totalUsers: 'Total Users',
-    totalProjects: 'Projects',
     totalLogs: 'Total Logs',
     totalAnalyses: 'Analyses',
     totalKnowledge: 'Documents',

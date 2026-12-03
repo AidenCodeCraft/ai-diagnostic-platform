@@ -93,7 +93,6 @@ class ChunkedUploadService:
         filename: str,
         size: int,
         *,
-        project_id: Optional[int] = None,
         upload_user_id: Optional[int] = None,
         description: Optional[str] = None,
         fingerprint: Optional[str] = None,
@@ -133,7 +132,6 @@ class ChunkedUploadService:
             "size": int(size),
             "chunk_size": CHUNK_SIZE,
             "total_chunks": max(1, math.ceil(size / CHUNK_SIZE)),
-            "project_id": project_id,
             "upload_user_id": upload_user_id,
             "description": description,
             "fingerprint": fingerprint,
@@ -190,7 +188,6 @@ class ChunkedUploadService:
                 upload = UploadFile(file=handle, filename=str(meta.get("filename") or "upload.log"))
                 log = LogService(self.db).upload_log(
                     file=upload,
-                    project_id=meta.get("project_id"),
                     upload_user_id=meta.get("upload_user_id"),
                     description=meta.get("description"),
                     request_id=meta.get("request_id"),

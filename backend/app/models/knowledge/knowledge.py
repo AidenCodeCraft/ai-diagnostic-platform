@@ -16,7 +16,6 @@ class KnowledgeDocument(Base):
     source = Column(String(200), nullable=True)
     doc_type = Column(String(50), default="manual")
     parent_id = Column(Integer, ForeignKey("knowledge_documents.id"), nullable=True)  # 文件夹层级
-    project_id = Column(Integer, ForeignKey("projects.id"), nullable=True)
     status = Column(String(50), default="active")
     is_pinned = Column(Boolean, default=False)
     vector_id = Column(String(200), nullable=True)

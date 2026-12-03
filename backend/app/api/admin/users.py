@@ -16,7 +16,7 @@ from app.api.deps import (
 from app.database import session as session_module
 from app.models import (
     ApiKey, ChatImageUpload, ChatSession, ClientLogEntry, GoldenSample, Log,
-    Organization, OrganizationMember, Project, SampleReview, User,
+    SampleReview, User,
 )
 from app.schemas import UserCreate, UserResponse, UserListResponse
 from app.services import AuthService
@@ -125,7 +125,7 @@ def update_user(
     if not user:
         raise HTTPException(status_code=404, detail="用户不存在")
 
-    updatable_fields = ("role", "is_active", "organization", "organization_id")
+    updatable_fields = ("role", "is_active", "organization")
     for field in updatable_fields:
         if field in body:
             setattr(user, field, body[field])
@@ -178,13 +178,10 @@ def delete_user(
         # 直接 delete 会触发 ForeignKeyViolation → 500（线上 client_log_entries
         # 是实际触发点）。这里显式处理，避免依赖各环境约束是否带级联。
         db.execute(delete(ApiKey).where(ApiKey.user_id == user_id))
-        db.execute(delete(OrganizationMember).where(OrganizationMember.user_id == user_id))
         db.execute(update(ChatSession).where(ChatSession.user_id == user_id).values(user_id=None))
         db.execute(update(ChatImageUpload).where(ChatImageUpload.user_id == user_id).values(user_id=None))
         db.execute(update(Log).where(Log.upload_user_id == user_id).values(upload_user_id=None))
         db.execute(update(ClientLogEntry).where(ClientLogEntry.user_id == user_id).values(user_id=None))
-        db.execute(update(Organization).where(Organization.owner_id == user_id).values(owner_id=None))
-        db.execute(update(Project).where(Project.owner_id == user_id).values(owner_id=None))
         db.execute(update(GoldenSample).where(GoldenSample.submitted_by == user_id).values(submitted_by=None))
         db.execute(update(GoldenSample).where(GoldenSample.approved_by == user_id).values(approved_by=None))
         db.execute(update(SampleReview).where(SampleReview.actor_id == user_id).values(actor_id=None))

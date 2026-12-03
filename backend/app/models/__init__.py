@@ -14,9 +14,7 @@ from app.models.knowledge import (
     KnowledgeDocument, KnowledgeImage, KnowledgeImageFeedback, KnowledgeDiagnosisProfile,
     KnowledgeSection, KnowledgeDocumentMeta,
 )
-from app.models.system import (
-    Organization, OrganizationMember, Project, ClientLogEntry, AdminAuditLog,
-)
+from app.models.system import ClientLogEntry, AdminAuditLog
 from app.models.quality import (
     GoldenSample, SampleReview, RegressionRun,
     SAMPLE_STATUSES, STATUS_TRANSITIONS, EXPECTED_CONCLUSIONS,
@@ -36,8 +34,7 @@ __all__ = [
     "Analysis", "ANALYSIS_STATUS_TRANSITIONS",
     "KnowledgeDocument", "KnowledgeImage", "KnowledgeImageFeedback", "KnowledgeDiagnosisProfile",
     "KnowledgeSection", "KnowledgeDocumentMeta",
-    "Organization", "OrganizationMember", "Project", "ClientLogEntry",
-    "AdminAuditLog",
+    "ClientLogEntry", "AdminAuditLog",
     "GoldenSample", "SampleReview", "RegressionRun",
     "SAMPLE_STATUSES", "STATUS_TRANSITIONS", "EXPECTED_CONCLUSIONS",
 ]

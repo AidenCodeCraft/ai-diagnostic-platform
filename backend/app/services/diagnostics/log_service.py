@@ -35,7 +35,6 @@ class LogService:
     def upload_log(
         self,
         file: UploadFile,
-        project_id: Optional[int] = None,
         upload_user_id: Optional[int] = None,
         device: Optional[str] = None,
         version: Optional[str] = None,
@@ -92,14 +91,13 @@ class LogService:
             raise
 
         # 保存到对象存储（MinIO 启用时）或保留本地路径
-        file_reference = LogStorage().save(stored_path, stored_name, project_id=project_id)
+        file_reference = LogStorage().save(stored_path, stored_name)
 
         log = Log(
             filename=stored_name,
             file_path=file_reference,
             size=bytes_written,
             status="uploaded",
-            project_id=project_id,
             upload_user_id=upload_user_id,
             device=device,
             version=version,
@@ -146,11 +144,8 @@ class LogService:
     # Queries
     # ------------------------------------------------------------------
 
-    def list_logs(self, project_id: Optional[int] = None) -> List[Log]:
-        query = self.db.query(Log)
-        if project_id is not None:
-            query = query.filter(Log.project_id == project_id)
-        return query.order_by(Log.created_at.desc()).all()
+    def list_logs(self) -> List[Log]:
+        return self.db.query(Log).order_by(Log.created_at.desc()).all()
 
     def get_log(self, log_id: int) -> Optional[Log]:
         return self.db.query(Log).filter(Log.id == log_id).first()
@@ -180,7 +175,7 @@ class LogService:
                 )
             log.status = new_status
 
-        for field in ("project_id", "device", "version", "description"):
+        for field in ("device", "version", "description"):
             if field in updates and updates[field] is not None:
                 setattr(log, field, updates[field])
 

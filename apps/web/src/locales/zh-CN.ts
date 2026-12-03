@@ -155,7 +155,6 @@ export default {
     audit: '审核监控',
     settings: '系统配置',
     totalUsers: '用户总数',
-    totalProjects: '项目数',
     totalLogs: '日志总数',
     totalAnalyses: '分析任务',
     totalKnowledge: '知识文档',

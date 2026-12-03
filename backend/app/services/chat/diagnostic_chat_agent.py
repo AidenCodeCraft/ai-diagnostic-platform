@@ -137,12 +137,10 @@ class DiagnosticChatAgent:
 
     def __init__(
         self, db: Session, provider_name: str = "mock",
-        project_id: Optional[int] = None,
         log_context: Optional[Dict[str, Any]] = None,
     ):
         self.db = db
         self.provider_name = provider_name
-        self.project_id = project_id
         self.knowledge = KnowledgeService(db)
         self.references: List[Dict[str, Any]] = []
         self.clarification_questions: List[Dict[str, Any]] = []
@@ -443,7 +441,7 @@ class DiagnosticChatAgent:
             # （每个子问题独立分词/独立意图校验，避免互相稀释）
             def search_fn(term: str, page_size: int) -> dict:
                 return self.knowledge.search(
-                    term, page=1, page_size=max(page_size, 12), project_id=self.project_id,
+                    term, page=1, page_size=max(page_size, 12),
                     # 草稿也参与召回（降权），章节级返回便于歧义澄清
                     include_drafts=True, sections=True,
                 )

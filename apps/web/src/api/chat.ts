@@ -227,7 +227,6 @@ export const chatApi = {
   initChunkedUpload(payload: {
     filename: string
     size: number
-    project_id?: number
     upload_user_id?: number
     description?: string
     fingerprint?: string
