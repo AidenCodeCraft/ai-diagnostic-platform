@@ -94,10 +94,22 @@ def _as_utc(value: Any) -> Optional[datetime]:
     return value
 
 
+# 「当天」的时间窗取值：与前端下拉框的 24 小时选项一致
+DAY_WINDOW_HOURS = 24
+
+
 def _window_since(window_hours: int) -> Optional[datetime]:
-    """时间窗起点；window_hours <= 0 表示「全部时间」，返回 None 表示不加时间过滤。"""
+    """时间窗起点；window_hours <= 0 表示「全部时间」，返回 None 表示不加时间过滤。
+
+    「当天」不能按滚动 24 小时算，否则昨天下午的记录会被算进今天的统计
+    （典型症状：今天一条对话都没有，检索质量却显示提问数 1、有效率 100%）。
+    因此 24 小时窗口对齐到服务器本地自然日的 00:00，与界面上「当天」的
+    语义、以及趋势轴 00:00~23:59 的固定刻度保持一致。
+    """
     if window_hours <= 0:
         return None
+    if window_hours == DAY_WINDOW_HOURS:
+        return _hour_axis_since()
     return datetime.now(timezone.utc) - timedelta(hours=window_hours)
 
 

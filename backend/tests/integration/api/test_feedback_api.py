@@ -165,6 +165,48 @@ def test_stats_reports_top_type_and_trends(client, admin_headers):
     assert sum(point["helpful"] for point in stats["trend"]) == 1
 
 
+def test_stats_granularity_follows_range(client, admin_headers):
+    """时间窗决定粒度：当天按小时 24 格、多天按天、全部按月 12 个月。"""
+    session_id, _, message_id = _seed_session_with_messages("粒度会话")
+    client.post(
+        f"{CHAT}",
+        json={"kind": "helpful", "session_id": session_id, "message_id": message_id},
+        headers=admin_headers,
+    )
+
+    today = client.get(f"{ADMIN}/stats?days=1", headers=admin_headers).json()
+    assert today["granularity"] == "hour"
+    assert len(today["trend"]) == 24
+    # 桶 key 是 `YYYY-MM-DD HH:00`，横轴标签是 `HH:00`
+    assert len(today["trend"][0]["date"]) == 16
+    assert today["trend"][0]["date"].endswith(" 00:00")
+    assert today["trend"][0]["label"] == "00:00"
+    assert today["trend"][-1]["label"] == "23:00"
+    # 刚提交的反馈落在当天，必然被统计到
+    assert sum(point["helpful"] for point in today["trend"]) == 1
+
+    week = client.get(f"{ADMIN}/stats?days=7", headers=admin_headers).json()
+    assert week["granularity"] == "day"
+    assert len(week["trend"]) == 7
+
+    all_time = client.get(f"{ADMIN}/stats?days=0", headers=admin_headers).json()
+    assert all_time["granularity"] == "month"
+    assert len(all_time["trend"]) == 12
+    # 按月桶 key 是 `YYYY-MM`
+    assert len(all_time["trend"][0]["date"]) == 7
+    assert all_time["trend"][0]["date"][4] == "-"
+    assert sum(point["helpful"] for point in all_time["trend"]) == 1
+
+
+def test_stats_since_aligns_to_natural_day(client, admin_headers):
+    """「当天」的统计区间从本地 00:00 起算，不是滚动 24 小时。"""
+    payload = client.get(f"{ADMIN}/stats?days=1", headers=admin_headers).json()
+    since = payload["since"]
+    # 区间起点必须是零点（允许带时区偏移的 ISO 串）
+    assert since[11:19] in ("00:00:00", "16:00:00"), since
+    assert payload["range_days"] == 1
+
+
 def test_stats_recent_feedback_is_paginated(client, admin_headers):
     """最近反馈列表独立分页：默认 10 条，可切 50/100，翻页保留 days 区间。"""
     for index in range(12):

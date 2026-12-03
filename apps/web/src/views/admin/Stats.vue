@@ -7,11 +7,14 @@
     <!-- 时间范围与刷新：位于标题下方，样式与「运行监控」工具栏一致 -->
     <div class="monitor-toolbar">
       <el-select v-model="days" placeholder="选择时间范围" style="width: 200px" @change="onDaysChange">
+        <el-option :value="1" label="当天" />
+        <el-option :value="3" label="近 3 天" />
         <el-option :value="7" label="近 7 天" />
         <el-option :value="30" label="近 30 天" />
-        <el-option :value="90" label="近 90 天" />
+        <el-option :value="0" label="全部" />
       </el-select>
       <el-button type="primary" :loading="loading" @click="fetchStats">刷新</el-button>
+      <span v-if="granularityHint" class="toolbar-hint">{{ granularityHint }}</span>
       <span v-if="updatedAt" class="toolbar-updated">更新于 {{ updatedAt }}</span>
     </div>
 
@@ -76,8 +79,10 @@
       </div>
       <div v-if="trendRows.length === 0" class="empty-hint">当前区间暂无数据</div>
       <div v-else ref="chartWrap" class="trend-wrap">
+        <!-- preserveAspectRatio=none：viewBox 宽高比与容器不一致时不被居中留白，
+             折线完整平铺到显示区域，鼠标位置与数据点严格对应 -->
         <svg ref="chartSvg" :viewBox="`0 0 ${svgWidth} ${svgHeight}`" :width="svgWidth" :height="svgHeight"
-          class="trend-svg" @mousemove="onChartMove" @mouseleave="onChartLeave">
+          preserveAspectRatio="none" class="trend-svg" @mousemove="onChartMove" @mouseleave="onChartLeave">
           <defs>
             <linearGradient id="fillHelpful" x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" class="grad-helpful-top" />
@@ -90,10 +95,10 @@
           </defs>
 
           <!-- 横向网格线：只保留极简实线，去掉虚线噪点 -->
-          <line v-for="(g, i) in gridLines" :key="'g' + i" :x1="padLeft" :x2="svgWidth - padRight"
+          <line v-for="(g, i) in gridLines" :key="'g' + i" :x1="0" :x2="svgWidth"
             :y1="g.y" :y2="g.y" class="grid-line" :class="{ baseline: i === gridLines.length - 1 }" />
-          <text v-for="(g, i) in gridLines" :key="'t' + i" :x="padLeft - 10" :y="g.y + 4"
-            class="axis-text" text-anchor="end">{{ g.value }}</text>
+          <text v-for="(g, i) in gridLines" :key="'t' + i" :x="4" :y="g.y - 4"
+            class="axis-text" text-anchor="start">{{ g.value }}</text>
 
           <!-- 面积 + 折线 -->
           <path :d="helpfulArea" class="area helpful" />
@@ -117,9 +122,9 @@
               r="3" class="dot-not-helpful" />
           </template>
 
-          <!-- x 轴日期标签（稀疏显示） -->
+          <!-- x 轴刻度标签（稀疏显示，首尾贴边对齐避免被裁切） -->
           <text v-for="(label, i) in xLabels" :key="'x' + i" :x="label.x" :y="svgHeight - 8"
-            class="axis-text" text-anchor="middle">{{ label.text }}</text>
+            class="axis-text" :text-anchor="label.anchor">{{ label.text }}</text>
         </svg>
 
         <!-- 悬浮提示 -->
@@ -177,7 +182,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { getFeedbackStats, type FeedbackStats } from '@/api/feedback'
+import { getFeedbackStats, type FeedbackStats, type FeedbackTrendPoint as ApiTrendPoint } from '@/api/feedback'
 
 const days = ref(30)
 const PAGE_SIZES = [10, 50, 100]
@@ -265,13 +270,24 @@ const typeBars = computed(() => {
 
 const trendRows = computed(() => stats.value?.trend ?? [])
 
+/** 粒度提示：让「当天按小时 / 多天按天 / 全部按月」一眼可见 */
+const granularityHint = computed(() => {
+  const g = stats.value?.granularity
+  if (g === 'hour') return '粒度：按小时（00:00 ~ 23:00）'
+  if (g === 'month') return '粒度：按月（最近 12 个月）'
+  if (g === 'day') return `粒度：按天（${stats.value?.range_days ?? days.value} 天）`
+  return ''
+})
+
 const totalHelpful = computed(() => trendRows.value.reduce((sum, r) => sum + r.helpful, 0))
 const totalNotHelpful = computed(() => trendRows.value.reduce((sum, r) => sum + r.not_helpful, 0))
 
 // ── 折线图几何计算（纯 SVG，不引图表依赖） ──
 const svgHeight = 240
-const padLeft = 44
-const padRight = 20
+// 左右不再留白：折线平铺整个显示区域，避免「图表左右空出来」且让悬停位置与
+// 数据点严格对齐（配合 svg 的 preserveAspectRatio="none"）。
+const padLeft = 8
+const padRight = 8
 const padTop = 16
 const padBottom = 30
 
@@ -344,16 +360,28 @@ const notHelpfulLine = computed(() => buildLine('not_helpful'))
 const helpfulArea = computed(() => buildArea('helpful'))
 const notHelpfulArea = computed(() => buildArea('not_helpful'))
 
-/** x 轴标签：最多 6 个，避免密集重叠 */
+/** x 轴标签：最多 8 个，首/尾对齐到图表边缘避免被裁切 */
 const xLabels = computed(() => {
   const rows = trendRows.value
   if (rows.length === 0) return []
-  const step = Math.max(1, Math.ceil(rows.length / 6))
+  const step = Math.max(1, Math.ceil(rows.length / 8))
   return rows
     .map((row, i) => ({ i, row }))
     .filter(({ i }) => i % step === 0 || i === rows.length - 1)
-    .map(({ i, row }) => ({ x: xOf(i), text: row.date.slice(5) }))
+    .map(({ i, row }) => {
+      const anchor = i === 0 ? 'start' : (i === rows.length - 1 ? 'end' : 'middle')
+      return { x: xOf(i), text: axisLabel(row), anchor }
+    })
 })
+
+/** 轴标签：小时用 HH:00，按月用 YYYY-MM，按天用 MM-DD（优先取后端给的 label） */
+function axisLabel(row: ApiTrendPoint): string {
+  if (row.label) return row.label
+  const value = String(row.date || '')
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:00$/.test(value)) return value.slice(11)
+  if (/^\d{4}-\d{2}$/.test(value)) return value
+  return value.slice(5)
+}
 
 // ── 悬浮交互 ──
 const hoverIndex = ref<number | null>(null)
@@ -365,6 +393,8 @@ const hover = computed(() => {
   const row = rows[idx]
   return {
     index: idx,
+    // 提示框用完整桶 key（按小时 `YYYY-MM-DD HH:00`、按天 `YYYY-MM-DD`、按月 `YYYY-MM`），
+    // 横轴才用短标签，两者不会互相误导。
     date: row.date,
     helpful: row.helpful,
     notHelpful: row.not_helpful,
@@ -445,6 +475,7 @@ onBeforeUnmount(() => {
 
 /* 与「运行监控」的 monitor-toolbar 完全一致：标题下方、12px 间距、primary 按钮 */
 .monitor-toolbar { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+.toolbar-hint { font-size: 12px; color: var(--chat-source-muted); }
 .toolbar-updated { font-size: 12px; color: var(--chat-source-muted); }
 
 .stat-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px; margin-bottom: 18px; }

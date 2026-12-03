@@ -18,10 +18,11 @@ const stats = {
   ],
   top_type: { code: 'analysis_wrong', label: '分析错误', count: 3 },
   trend: [
-    { date: '2026-11-01', helpful: 2, not_helpful: 1 },
-    { date: '2026-11-02', helpful: 4, not_helpful: 0 },
-    { date: '2026-11-03', helpful: 2, not_helpful: 3 },
+    { date: '2026-11-01', label: '11-01', helpful: 2, not_helpful: 1 },
+    { date: '2026-11-02', label: '11-02', helpful: 4, not_helpful: 0 },
+    { date: '2026-11-03', label: '11-03', helpful: 2, not_helpful: 3 },
   ],
+  granularity: 'day' as const,
   recent_total: 23,
   recent_page: 1,
   recent_page_size: 10,
@@ -105,6 +106,18 @@ describe('质量统计页工具栏', () => {
     expect(wrapper.findAll('.monitor-toolbar > *').length).toBeGreaterThanOrEqual(2)
   })
 
+  it('时间范围为 当天 / 近 3 天 / 近 7 天 / 近 30 天 / 全部 五档', async () => {
+    const wrapper = mountStats()
+    await flushPromises()
+
+    const html = wrapper.find('.monitor-toolbar').html()
+    for (const label of ['当天', '近 3 天', '近 7 天', '近 30 天', '全部']) {
+      expect(html).toContain(label)
+    }
+    // 旧版的「近 90 天」应当已移除
+    expect(html).not.toContain('近 90 天')
+  })
+
   it('刷新会带当前时间范围与分页参数重新拉取', async () => {
     const wrapper = mountStats()
     await flushPromises()
@@ -181,8 +194,8 @@ describe('趋势图改版', () => {
     }) as DOMRect
 
     const svg = wrapper.find('.trend-svg')
-    // 三个数据点在 padLeft=44 … width-padRight=700 之间等距分布：
-    // i=0 → x=44, i=1 → x=372, i=2 → x=700。
+    // 三个数据点在 padLeft=8 … width-padRight=712 之间等距分布：
+    // i=0 → x=8, i=1 → x=360, i=2 → x=712。
     // 取 x≈700 时应当命中最后一天 2026-11-03（而非按比例四舍五入到别的日期）。
     await svg.trigger('mousemove', { clientX: 700, clientY: 100 })
     await flushPromises()
@@ -191,6 +204,35 @@ describe('趋势图改版', () => {
     await svg.trigger('mousemove', { clientX: 44, clientY: 100 })
     await flushPromises()
     expect(wrapper.find('.chart-tooltip .tooltip-date').text()).toBe('2026-11-01')
+  })
+
+  it('折线平铺整个显示区域，且 viewBox 与容器等比拉伸', async () => {
+    const wrapper = mountStats()
+    await flushPromises()
+
+    const svg = wrapper.find('.trend-svg')
+    // preserveAspectRatio="none"：容器宽高比与 viewBox 不同时不再居中留白
+    expect(svg.attributes('preserveAspectRatio')).toBe('none')
+
+    // 网格线横向铺满，不再从 padLeft 内缩到 width-padRight
+    const grid = svg.findAll('.grid-line')
+    expect(grid.length).toBeGreaterThan(0)
+    expect(grid[0].attributes('x1')).toBe('0')
+    expect(grid[0].attributes('x2')).toBe(svg.attributes('width'))
+  })
+
+  it('工具栏给出当前粒度提示', async () => {
+    const wrapper = mountStats()
+    await flushPromises()
+    expect(wrapper.find('.toolbar-hint').text()).toContain('按天')
+  })
+
+  it('没有数据时提示为空而不是画出空坐标轴', async () => {
+    api.getFeedbackStats.mockResolvedValue({ ...stats, trend: [] })
+    const wrapper = mountStats()
+    await flushPromises()
+    expect(wrapper.find('.empty-hint').text()).toContain('暂无数据')
+    expect(wrapper.find('.trend-svg').exists()).toBe(false)
   })
 })
 

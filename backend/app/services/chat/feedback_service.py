@@ -100,6 +100,75 @@ def _as_naive_utc(dt: Optional[datetime]) -> Optional[datetime]:
     return dt
 
 
+# 质量统计的「全部」时间窗固定展示最近 12 个月
+STATS_MONTH_SPAN = 12
+
+
+def _local_midnight(moment: datetime) -> datetime:
+    """服务器本地时区当天 00:00（带时区），为「当天 / 近 N 天」提供对齐起点。
+
+    时间窗必须对齐自然日，否则滚动窗口会把昨天的数据算进今天，
+    与界面上「当天」「近 N 天」的语义不一致。
+    """
+    local = moment.astimezone()
+    return local.replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def _stats_buckets(days: int, now: datetime) -> Tuple[str, List[Tuple[str, str, datetime]]]:
+    """按时间范围生成 (粒度, [(key, label, bucket 起点 UTC)])。
+
+    - days == 1（当天）：按小时，固定 24 格 00:00~23:00
+    - days == 3/7/30：按天
+    - days == 0（全部）：按月，固定最近 12 个月
+    """
+    if days <= 0:
+        local_now = now.astimezone()
+        total = local_now.year * 12 + (local_now.month - 1)
+        buckets: List[Tuple[str, str, datetime]] = []
+        for offset in range(STATS_MONTH_SPAN - 1, -1, -1):
+            index = total - offset
+            year, month = index // 12, index % 12 + 1
+            start = datetime(year, month, 1, tzinfo=local_now.tzinfo)
+            buckets.append((
+                f"{year:04d}-{month:02d}",
+                f"{year:04d}-{month:02d}",
+                start.astimezone(timezone.utc),
+            ))
+        return "month", buckets
+
+    if days == 1:
+        start_local = _local_midnight(now)
+        hourly: List[Tuple[str, str, datetime]] = []
+        for hour in range(24):
+            begin = start_local + timedelta(hours=hour)
+            hourly.append((
+                begin.strftime("%Y-%m-%d %H:00"),
+                f"{hour:02d}:00",
+                begin.astimezone(timezone.utc),
+            ))
+        return "hour", hourly
+
+    start_local = _local_midnight(now) - timedelta(days=max(1, days) - 1)
+    daily: List[Tuple[str, str, datetime]] = []
+    for offset in range(max(1, days)):
+        begin = start_local + timedelta(days=offset)
+        daily.append((
+            begin.strftime("%Y-%m-%d"),
+            begin.strftime("%m-%d"),
+            begin.astimezone(timezone.utc),
+        ))
+    return "day", daily
+
+
+def _bucket_key_for(moment: datetime, granularity: str) -> str:
+    local = moment.astimezone()
+    if granularity == "hour":
+        return local.strftime("%Y-%m-%d %H:00")
+    if granularity == "month":
+        return local.strftime("%Y-%m")
+    return local.strftime("%Y-%m-%d")
+
+
 class FeedbackService:
     """反馈提交 + 内容审核 + 质量统计。"""
 
@@ -883,12 +952,20 @@ class FeedbackService:
     ) -> Dict[str, Any]:
         """有帮助 / 无帮助两类数据 + 汇总 + 趋势 + 类型分布 + 最近反馈（分页）。
 
+        `days` 同时决定趋势粒度，与运行监控 / 费用页的时间范围选择器一致：
+
+        - `days == 0`：全部时间，按月聚合，固定最近 12 个月；
+        - `days == 1`：当天，按小时聚合，固定 00:00 ~ 23:00 共 24 格；
+        - 其余（近 3 / 7 / 30 天）：按天聚合，窗口对齐到自然日。
+
         「最近反馈」列表单独分页：翻页/切换每页条数只影响 recent，
-        汇总与趋势始终按 days 区间全量计算，页大小上限 100。
+        汇总与趋势始终按时间范围全量计算，页大小上限 100。
         """
-        days = max(1, min(365, int(days or 30)))
+        days = max(0, min(365, int(days if days is not None else 30)))
         now = _utcnow()
-        since = now - timedelta(days=days - 1)
+        granularity, buckets = _stats_buckets(days, now)
+        # 汇总区间：从第一个桶的起点开始，与趋势图横轴严格对齐
+        since = buckets[0][2]
         since_naive = _as_naive_utc(since)
 
         rows = (
@@ -911,15 +988,16 @@ class FeedbackService:
         daily: Dict[str, Dict[str, int]] = defaultdict(
             lambda: {"helpful": 0, "not_helpful": 0}
         )
-        for offset in range(days):
-            key = (since + timedelta(days=offset)).strftime("%Y-%m-%d")
-            daily[key]  # 预置空白日期，趋势图不出现断点
+        for key, _label, _start in buckets:
+            daily[key]  # 预置空白桶，趋势图不出现断点
 
         for record in rows:
             created = _as_naive_utc(record.created_at)
             if created is None:
                 continue
-            key = created.strftime("%Y-%m-%d")
+            key = _bucket_key_for(created.replace(tzinfo=timezone.utc), granularity)
+            if key not in daily:
+                continue
             if record.kind == KIND_HELPFUL:
                 helpful_total += 1
                 daily[key]["helpful"] += 1
@@ -952,10 +1030,11 @@ class FeedbackService:
         trend = [
             {
                 "date": key,
-                "helpful": value["helpful"],
-                "not_helpful": value["not_helpful"],
+                "label": label,
+                "helpful": daily[key]["helpful"],
+                "not_helpful": daily[key]["not_helpful"],
             }
-            for key, value in sorted(daily.items())
+            for key, label, _start in buckets
         ]
 
         recent_page_size = max(1, min(100, int(recent_page_size or 10)))
@@ -976,6 +1055,7 @@ class FeedbackService:
         total = helpful_total + not_helpful_total
         return {
             "range_days": days,
+            "granularity": granularity,
             "since": since.isoformat(),
             "until": now.isoformat(),
             "summary": {

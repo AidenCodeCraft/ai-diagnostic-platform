@@ -19,8 +19,13 @@ const health = vi.hoisted(() => ({
     window_hours: 24,
     count: 10,
     zero_hit_rate: 0.2,
+    ineffective_rate: 0.2,
     latency_ms: { p50: 120, p95: 480, max: 900 },
     conclusions: { answered: 8, ask_slot: 2 },
+    conclusion_breakdown: [
+      { conclusion: 'answered', label: '已回答', count: 8, share: 0.8, ineffective: false },
+      { conclusion: 'ask_slot', label: '需补槽位', count: 2, share: 0.2, ineffective: true },
+    ],
   },
   vector: {
     embedding_provider: 'HashingEmbedder',
@@ -111,5 +116,42 @@ describe('运行监控页', () => {
     const wrapper = mount(Pipeline, { global: { stubs } })
     await flushPromises()
     expect(wrapper.text()).not.toContain('UTC+08:00')
+  })
+
+  it('检索质量给出提问数 / 已回答数 / 有效率', async () => {
+    const wrapper = mount(Pipeline, { global: { stubs } })
+    await flushPromises()
+
+    const text = wrapper.text()
+    expect(text).toContain('提问数')
+    expect(text).toContain('已回答数')
+    expect(text).toContain('有效率')
+    // count=10、answered=8 → 有效率 80.0%
+    expect(text).toContain('80.0%')
+  })
+
+  it('当天无检索记录时，提问数与已回答数为 0、有效率显示「—」', async () => {
+    // 回归用例：此前用滚动 24 小时窗口，会把昨天的记录算进「当天」，
+    // 导致一天没有对话也显示「提问数 1 / 已回答 1 / 有效率 100%」。
+    const empty = JSON.parse(JSON.stringify(health))
+    empty.retrieval.count = 0
+    empty.retrieval.conclusions = {}
+    empty.retrieval.conclusion_breakdown = []
+    empty.retrieval.zero_hit_rate = null
+    empty.retrieval.ineffective_rate = null
+    empty.retrieval.latency_ms = { p50: null, p95: null, p99: null, max: null }
+    const api = await import('@/api/pipeline')
+    ;(api.pipelineApi.health as any).mockResolvedValueOnce({ data: empty })
+
+    const wrapper = mount(Pipeline, { global: { stubs } })
+    await flushPromises()
+
+    const text = wrapper.text()
+    expect(text).toContain('提问数')
+    expect(text).toContain('已回答数')
+    // 两种情况都不允许出现 100.0% 的「有效率」
+    expect(text).not.toContain('100.0%')
+    // 无数据时给出明确说明，而不是静默显示比率
+    expect(text).toContain('没有检索记录')
   })
 })

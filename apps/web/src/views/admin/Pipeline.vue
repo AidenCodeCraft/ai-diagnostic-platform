@@ -148,8 +148,16 @@
           </div>
         </template>
 
-        <div class="metrics metrics-7">
+        <div class="metrics metrics-8">
           <div class="metric"><span class="k">提问数</span><span class="v">{{ health?.retrieval?.count ?? '—' }}</span>
+          </div>
+          <div class="metric">
+            <span class="k">已回答数</span>
+            <span class="v">{{ answeredCount }}</span>
+          </div>
+          <div class="metric">
+            <span class="k">有效率</span>
+            <span class="v" :class="effectiveRateLevel">{{ formatRate(effectiveRate) }}</span>
           </div>
           <div class="metric">
             <span class="k">零命中率</span>
@@ -174,6 +182,11 @@
         <p v-if="health?.retrieval?.sampled" class="inline-note level-warn-text">
           提问数已达采样上限 {{ health?.retrieval?.sample_limit }} 条，以上比率基于最近 {{ health?.retrieval?.sample_limit }} 条样本，
           不是该时间窗的完整总量。
+        </p>
+
+        <!-- 时间窗内没有任何检索时明确说明，避免把「无数据」误读成「100% 有效」 -->
+        <p v-if="retrievalEmpty" class="inline-note">
+          该时间窗内没有检索记录（提问数为 0），有效率与各项比率暂无可比基数，显示为「—」。
         </p>
 
         <el-table :data="conclusionRows" stripe :row-class-name="conclusionRowClass">
@@ -338,6 +351,31 @@ const zeroHitLevel = computed(() => {
   if (rate == null) return ''
   if (rate >= 0.35) return 'level-danger-text'
   if (rate >= 0.2) return 'level-warn-text'
+  return ''
+})
+
+/** 时间窗内一条检索记录都没有：比率没有意义，一律显示「—」而不是 100% */
+const retrievalEmpty = computed(() => (health.value?.retrieval?.count ?? 0) === 0)
+
+/** 已回答数：直接取结论分布里 answered 的次数，没有记录时为 0（不是 1） */
+const answeredCount = computed(() => {
+  const rows = health.value?.retrieval?.conclusion_breakdown || []
+  const hit = rows.find(row => row.conclusion === 'answered')
+  return hit ? hit.count : 0
+})
+
+/** 有效率 = 已回答 / 提问数；提问数为 0 时返回 null → 显示「—」 */
+const effectiveRate = computed(() => {
+  const total = health.value?.retrieval?.count ?? 0
+  if (total <= 0) return null
+  return answeredCount.value / total
+})
+
+const effectiveRateLevel = computed(() => {
+  const rate = effectiveRate.value
+  if (rate == null) return ''
+  if (rate < 0.6) return 'level-danger-text'
+  if (rate < 0.8) return 'level-warn-text'
   return ''
 })
 
@@ -663,6 +701,12 @@ onMounted(load)
 /* 7 项按 4 列排（4 + 3），仍保持列宽均等，避免 7 等分后文字被截断 */
 .metrics-7 {
   grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+/* 9 项（提问数 / 已回答数 / 有效率 / 零命中率 / 未有效回答率 / P50 / P95 / P99 / 最大值）
+   按 5 列排，两行整满，列宽严格均等 */
+.metrics-8 {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 
 .metric {
@@ -1032,7 +1076,8 @@ onMounted(load)
 @media (max-width: 768px) {
 
   .metrics,
-  .metrics-7 {
+  .metrics-7,
+  .metrics-8 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

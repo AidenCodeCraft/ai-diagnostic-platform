@@ -92,6 +92,45 @@ def test_retrieval_stats_respects_window(db_session):
     assert PipelineMetrics(db_session).retrieval_stats(window_hours=72)["count"] == 1
 
 
+def test_day_window_starts_at_local_midnight(db_session):
+    """「当天」对齐本地自然日 00:00：昨天下午的记录不能算进今天。
+
+    回归用例：此前用滚动 24 小时，导致当天一条对话都没有时，检索质量仍显示
+    「提问数 1 / 已回答 1 / 有效率 100%」。
+    """
+    from app.services.diagnostics.pipeline_metrics import _window_since
+
+    since = _window_since(24)
+    assert since is not None
+    # 起点必须落在本地零点（转成 UTC 后时分秒仍为 0 或对应时区偏移后的整点）
+    local = since.astimezone()
+    assert (local.hour, local.minute, local.second) == (0, 0, 0)
+    assert local.date() == datetime.now().astimezone().date()
+
+
+def test_retrieval_stats_today_ignores_yesterday(db_session):
+    """昨天本地下午的记录不计入「当天」窗口。"""
+    yesterday_afternoon = (
+        datetime.now().astimezone().replace(hour=15, minute=0, second=0, microsecond=0)
+        - timedelta(days=1)
+    ).astimezone(timezone.utc)
+    db_session.add(
+        RetrievalTrace(
+            question="昨天的提问",
+            timings={"total_ms": 80},
+            kb_candidates={"candidates": [{"section": "x"}]},
+            conclusion="answered",
+            created_at=yesterday_afternoon,
+        )
+    )
+    db_session.commit()
+
+    stats = PipelineMetrics(db_session).retrieval_stats(window_hours=24)
+    assert stats["count"] == 0
+    assert stats["zero_hit_rate"] is None
+    assert stats["conclusion_breakdown"] == []
+
+
 class FakeEmbedder:
     provider_name = "BGEEmbedder"
     dimension = 1024

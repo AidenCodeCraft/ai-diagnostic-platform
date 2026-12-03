@@ -73,8 +73,19 @@ export interface ApprovalCheck {
   normalized_content?: string | null
 }
 
+export interface FeedbackTrendPoint {
+  /** 桶 key：按小时 `YYYY-MM-DD HH:00` / 按天 `YYYY-MM-DD` / 按月 `YYYY-MM` */
+  date: string
+  /** 轴标签：按小时 `HH:00` / 按天 `MM-DD` / 按月 `YYYY-MM` */
+  label?: string
+  helpful: number
+  not_helpful: number
+}
+
 export interface FeedbackStats {
   range_days: number
+  /** 趋势粒度：hour（当天）/ day（近 3、7、30 天）/ month（全部） */
+  granularity?: 'hour' | 'day' | 'month'
   since: string
   until: string
   summary: {
@@ -88,7 +99,7 @@ export interface FeedbackStats {
   }
   type_breakdown: Array<{ code: string; label: string; count: number }>
   top_type: { code: string; label: string; count: number } | null
-  trend: Array<{ date: string; helpful: number; not_helpful: number }>
+  trend: FeedbackTrendPoint[]
   /** 最近反馈列表的总条数（独立于 days 区间统计） */
   recent_total: number
   recent_page: number

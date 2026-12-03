@@ -81,12 +81,16 @@ def knowledge_paths(db: Session = Depends(get_db_session)) -> Dict[str, Any]:
 
 @router.get("/stats")
 def feedback_stats(
-    days: int = Query(default=30, ge=1, le=365),
+    days: int = Query(default=30, ge=0, le=365),
     recent_page: int = Query(default=1, ge=1),
     recent_page_size: int = Query(default=10, ge=1, le=100),
     db: Session = Depends(get_db_session),
 ) -> Dict[str, Any]:
-    """质量统计：有帮助 / 无帮助的汇总、趋势、类型分布与分页的最近反馈。"""
+    """质量统计：有帮助 / 无帮助的汇总、趋势、类型分布与分页的最近反馈。
+
+    `days` 同时决定趋势粒度：0 = 全部（按月，最近 12 个月）、1 = 当天（按小时，
+    固定 00:00~23:00 共 24 格）、3/7/30 = 按天。
+    """
     return FeedbackService(db).stats(
         days=days,
         recent_page=recent_page,

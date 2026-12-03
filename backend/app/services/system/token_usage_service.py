@@ -48,10 +48,21 @@ SESSION_LIMIT = 10
 # 全部时间趋势的月粒度展示跨度
 MONTH_SPAN = 12
 
+# 「当天」的时间窗取值：与前端下拉框的 24 小时选项一致
+DAY_WINDOW_HOURS = 24
+
 
 def _window_start(window_hours: int) -> Optional[datetime]:
+    """时间窗起点；window_hours <= 0 表示「全部时间」。
+
+    「当天」对齐到服务器本地自然日 00:00（而不是滚动 24 小时），否则昨天
+    下午的消耗会被算进今天的汇总里，与界面上「当天」和 00:00~23:59 的
+    趋势轴语义不一致。
+    """
     if window_hours <= 0:
         return None
+    if window_hours == DAY_WINDOW_HOURS:
+        return _hour_axis_since()
     return datetime.now(timezone.utc) - timedelta(hours=window_hours)
 
 
