@@ -68,6 +68,8 @@ export async function listGoldenSamples(params: {
   status?: string
   category?: string
   device_model?: string
+  /** 按问题文本模糊匹配 */
+  keyword?: string
   mine?: boolean
   page?: number
   page_size?: number
@@ -79,6 +81,8 @@ export async function listGoldenSamples(params: {
 export async function listPendingSamples(params?: {
   page?: number
   page_size?: number
+  /** 按问题文本模糊匹配 */
+  keyword?: string
 }): Promise<Paged<GoldenSample>> {
   const { data } = await client.get('/quality/golden-samples/pending', { params })
   return data

@@ -93,6 +93,7 @@ def list_samples(
     status: Optional[str] = Query(default=None),
     category: Optional[str] = Query(default=None),
     device_model: Optional[str] = Query(default=None),
+    keyword: Optional[str] = Query(default=None, description="按问题文本模糊匹配"),
     mine: bool = Query(default=False),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
@@ -102,6 +103,7 @@ def list_samples(
     result = GoldenSampleService(db).list(
         status=status, category=category, device_model=device_model,
         submitted_by=user.id if mine else None,
+        keyword=keyword,
         page=page, page_size=page_size,
     )
     return {
@@ -115,10 +117,13 @@ def list_samples(
 def pending_for_me(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
+    keyword: Optional[str] = Query(default=None, description="按问题文本模糊匹配"),
     db: Session = Depends(get_db_session),
     user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    result = GoldenSampleService(db).pending_for(user.role, page=page, page_size=page_size)
+    result = GoldenSampleService(db).pending_for(
+        user.role, page=page, page_size=page_size, keyword=keyword,
+    )
     return {
         "items": [_serialize(s) for s in result["items"]],
         "total": result["total"], "page": page, "page_size": page_size,

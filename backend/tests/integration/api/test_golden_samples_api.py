@@ -138,6 +138,64 @@ def test_pending_queue_paginates(client):
     assert second.json()["items"][0]["id"] not in ids
 
 
+def test_list_filters_by_question_keyword(client):
+    """按问题文本模糊搜索：大小写不敏感、部分词命中、无命中返回空。"""
+    admin_headers, _ = _headers_for("admin", "admin_kw")
+
+    _create(client, admin_headers, question="L10 在 2026-08-02 黑屏，GPS 不上报")
+    _create(client, admin_headers, question="M20 蓝牙配对失败")
+    _create(client, admin_headers, question="GPS 定位漂移")
+
+    hit = client.get(BASE, params={"keyword": "gps"}, headers=admin_headers)
+    assert hit.status_code == 200, hit.text
+    body = hit.json()
+    assert body["total"] == 2
+    assert all("GPS" in row["question"] for row in body["items"])
+
+    partial = client.get(BASE, params={"keyword": "黑屏"}, headers=admin_headers)
+    assert partial.status_code == 200
+    assert partial.json()["total"] == 1
+
+    miss = client.get(BASE, params={"keyword": "不存在的关键词"}, headers=admin_headers)
+    assert miss.status_code == 200
+    assert miss.json()["total"] == 0
+    assert miss.json()["items"] == []
+
+
+def test_list_keyword_combines_with_status(client):
+    """关键词与状态筛选是「与」关系，且关键词跨页统计 total。"""
+    admin_headers, _ = _headers_for("admin", "admin_kw_status")
+
+    _create(client, admin_headers, question="L10 黑屏 GPS 不上报")
+    _create(client, admin_headers, question="L10 花屏")
+
+    hit = client.get(BASE, params={"keyword": "L10", "status": "approved"}, headers=admin_headers)
+    assert hit.status_code == 200, hit.text
+    assert hit.json()["total"] == 2
+
+    other_status = client.get(BASE, params={"keyword": "L10", "status": "rejected"}, headers=admin_headers)
+    assert other_status.status_code == 200
+    assert other_status.json()["total"] == 0
+
+
+def test_pending_queue_filters_by_keyword(client):
+    """待我审核队列同样支持关键词过滤，且 total 为过滤后的全量。"""
+    dev_headers, _ = _headers_for("developer", "dev_kw")
+    engineer_headers, _ = _headers_for("engineer", "qa_kw")
+
+    _create(client, engineer_headers, question="L10 黑屏 GPS 不上报")
+    _create(client, engineer_headers, question="M20 蓝牙配对失败")
+
+    filtered = client.get(f"{BASE}/pending", params={"keyword": "蓝牙"}, headers=dev_headers)
+    assert filtered.status_code == 200, filtered.text
+    body = filtered.json()
+    assert body["total"] == 1
+    assert body["items"][0]["question"] == "M20 蓝牙配对失败"
+
+    unfiltered = client.get(f"{BASE}/pending", headers=dev_headers)
+    assert unfiltered.json()["total"] == 2
+
+
 def test_delete_superseded_sample_only(client):
     """只有已失效的样本能物理删除；其它状态 409，非管理员 403。"""
     admin_headers, _ = _headers_for("admin", "admin_del")

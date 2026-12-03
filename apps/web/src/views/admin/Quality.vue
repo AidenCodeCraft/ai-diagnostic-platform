@@ -4,10 +4,34 @@
       <h2 class="page-title">黄金集</h2>
     </div>
 
-    <!-- 工具条：新增在前、刷新在后，同一操作区域内，均为 primary 默认尺寸 -->
+    <!-- 工具条：搜索框 → 状态筛选（仅「全部样本」）→ 刷新 → 新增，均为 primary 默认尺寸 -->
     <div class="quality-toolbar">
-      <el-button type="primary" @click="openCreate">新增</el-button>
+      <el-input
+        v-model="keyword"
+        placeholder="搜索问题文本..."
+        clearable
+        style="width: 240px"
+        @keyup.enter="searchNow"
+        @clear="searchNow"
+      >
+        <template #prefix><el-icon><Search /></el-icon></template>
+      </el-input>
+      <el-select
+        v-if="activeTab === 'all'"
+        v-model="statusFilter"
+        placeholder="状态筛选"
+        clearable
+        style="width: 150px"
+        @change="onStatusChange"
+      >
+        <el-option label="草稿" value="draft" />
+        <el-option label="审核中" value="in_review" />
+        <el-option label="已生效" value="approved" />
+        <el-option label="已驳回" value="rejected" />
+        <el-option label="已失效" value="superseded" />
+      </el-select>
       <el-button type="primary" @click="refresh">刷新</el-button>
+      <el-button type="primary" @click="openCreate">新增</el-button>
     </div>
 
     <el-tabs v-model="activeTab" @tab-change="onTabChange">
@@ -116,16 +140,6 @@
       </el-tab-pane>
 
       <el-tab-pane label="全部样本" name="all">
-        <div class="tab-header">
-          <el-select v-model="statusFilter" placeholder="状态筛选" clearable style="width:150px" @change="onStatusChange">
-            <el-option label="草稿" value="draft" />
-            <el-option label="审核中" value="in_review" />
-            <el-option label="已生效" value="approved" />
-            <el-option label="已驳回" value="rejected" />
-            <el-option label="待复核" value="needs_recheck" />
-            <el-option label="已失效" value="superseded" />
-          </el-select>
-        </div>
         <el-table :data="allItems" stripe v-loading="loading">
           <el-table-column prop="id" label="ID" width="70" />
           <el-table-column prop="question" label="问题" min-width="240" show-overflow-tooltip>
@@ -315,8 +329,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { Search } from '@element-plus/icons-vue'
 import {
   confirmGoldenSample,
   createGoldenSample,
@@ -339,6 +354,8 @@ import { formatUtcDateTime } from '@/utils/format'
 const activeTab = ref<'pending' | 'recheck' | 'all'>('pending')
 const loading = ref(false)
 const statusFilter = ref<string | undefined>(undefined)
+/** 问题文本模糊搜索关键词（与对话内容页搜索框同一套交互） */
+const keyword = ref('')
 
 const pending = ref<GoldenSample[]>([])
 const pendingTotal = ref(0)
@@ -416,7 +433,11 @@ const snapshotAt = ref<string | null>(null)
 const snapshotLabel = computed(() => formatUtcDateTime(snapshotAt.value))
 
 async function loadPending() {
-  const data = await listPendingSamples({ page: pendingPage.value, page_size: pendingSize.value })
+  const data = await listPendingSamples({
+    page: pendingPage.value,
+    page_size: pendingSize.value,
+    keyword: keyword.value.trim() || undefined,
+  })
   pending.value = data.items
   pendingTotal.value = data.total
   if (data.snapshot_at) snapshotAt.value = data.snapshot_at
@@ -425,6 +446,7 @@ async function loadPending() {
 async function loadRecheck() {
   const data = await listGoldenSamples({
     status: 'needs_recheck',
+    keyword: keyword.value.trim() || undefined,
     page: recheckPage.value,
     page_size: recheckSize.value,
   })
@@ -436,6 +458,7 @@ async function loadRecheck() {
 async function loadAll() {
   const data = await listGoldenSamples({
     status: statusFilter.value,
+    keyword: keyword.value.trim() || undefined,
     page: allPage.value,
     page_size: allSize.value,
   })
@@ -452,6 +475,30 @@ function pretty(value: unknown): string {
     return String(value)
   }
 }
+
+/** 搜索：重置三个列表到第 1 页后只重拉当前 tab（关键词对所有 tab 生效）。 */
+async function searchNow() {
+  pendingPage.value = 1
+  recheckPage.value = 1
+  allPage.value = 1
+  loading.value = true
+  try {
+    if (activeTab.value === 'pending') await loadPending()
+    else if (activeTab.value === 'recheck') await loadRecheck()
+    else await loadAll()
+  } catch (error: any) {
+    ElMessage.error('搜索失败：' + (error?.response?.data?.detail || error?.message || '未知错误'))
+  } finally {
+    loading.value = false
+  }
+}
+
+/* 输入即搜：与对话内容页一致，1 秒防抖后在当前 tab 重新查询 */
+let searchTimer: number | undefined
+watch(keyword, () => {
+  if (searchTimer) window.clearTimeout(searchTimer)
+  searchTimer = window.setTimeout(() => searchNow(), 1000)
+})
 
 async function reloadAll() {
   loading.value = true
@@ -734,6 +781,9 @@ async function openDetail(row: GoldenSample) {
 }
 
 onMounted(refresh)
+onBeforeUnmount(() => {
+  if (searchTimer) window.clearTimeout(searchTimer)
+})
 </script>
 
 <style scoped>
@@ -743,12 +793,6 @@ onMounted(refresh)
   align-items: center;
   gap: 12px;
   margin-bottom: 16px;
-}
-
-.tab-header {
-  display: flex;
-  justify-content: flex-end;
-  margin-bottom: 10px;
 }
 
 .tab-tip {

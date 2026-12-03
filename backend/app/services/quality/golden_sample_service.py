@@ -373,6 +373,7 @@ class GoldenSampleService:
         category: Optional[str] = None,
         device_model: Optional[str] = None,
         submitted_by: Optional[int] = None,
+        keyword: Optional[str] = None,
         page: int = 1,
         page_size: int = 20,
     ) -> Dict[str, Any]:
@@ -385,6 +386,8 @@ class GoldenSampleService:
             query = query.filter(GoldenSample.device_model == device_model)
         if submitted_by:
             query = query.filter(GoldenSample.submitted_by == submitted_by)
+        if keyword and keyword.strip():
+            query = query.filter(GoldenSample.question.ilike(f"%{keyword.strip()}%"))
         total = query.count()
         items = (
             query.order_by(GoldenSample.updated_at.desc(), GoldenSample.id.desc())
@@ -394,7 +397,14 @@ class GoldenSampleService:
         )
         return {"items": items, "total": total, "page": page, "page_size": page_size}
 
-    def pending_for(self, actor_role: Optional[str], *, page: int = 1, page_size: int = 20) -> Dict[str, Any]:
+    def pending_for(
+        self,
+        actor_role: Optional[str],
+        *,
+        page: int = 1,
+        page_size: int = 20,
+        keyword: Optional[str] = None,
+    ) -> Dict[str, Any]:
         """待我审核的样本（按当前 review_step 指向的角色过滤）。"""
         role = normalize_role(actor_role)
         query = self.db.query(GoldenSample).filter(GoldenSample.status == STATUS_IN_REVIEW)
@@ -403,6 +413,9 @@ class GoldenSampleService:
             s for s in items
             if next_reviewer(s.review_chain, s.review_step) == role
         ]
+        if keyword and keyword.strip():
+            needle = keyword.strip().lower()
+            mine = [s for s in mine if needle in (s.question or "").lower()]
         total = len(mine)
         start = (page - 1) * page_size
         return {"items": mine[start:start + page_size], "total": total, "page": page, "page_size": page_size}
