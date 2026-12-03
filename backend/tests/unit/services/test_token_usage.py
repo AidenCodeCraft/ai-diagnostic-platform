@@ -332,7 +332,8 @@ def test_summary_exposes_auto_pricing(db_session):
 
     summary = TokenUsageService(db_session).summary(window_hours=24)
 
-    assert summary["price_mode"] in ("auto", "manual")
+    assert "price_mode" not in summary
+    assert "unit_prices" not in summary
     assert isinstance(summary["price_catalog"], list)
     keys = {item["model_key"] for item in summary["price_catalog"]}
     assert "deepseek-v4-flash" in keys
@@ -340,7 +341,7 @@ def test_summary_exposes_auto_pricing(db_session):
 
     provider_row = summary["providers"][0]
     assert "pricing" in provider_row
-    assert provider_row["pricing"]["source"] in ("catalog", "fallback", "default")
+    assert provider_row["pricing"]["source"] in ("catalog", "provider", "default")
     assert provider_row["cost_yuan"] >= 0
     # 记账里 model=deepseek-chat，是 deepseek-v4-flash 的别名 → 命中目录
     assert provider_row["pricing"]["model_key"] == "deepseek-v4-flash"
@@ -352,10 +353,11 @@ def test_token_pricing_endpoint(client, admin_headers):
     resp = client.get("/api/v1/admin/config/token-pricing", headers=admin_headers)
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    assert body["mode"] in ("auto", "manual")
+    assert "mode" not in body
     assert body["peak_windows"] == ["09:00-12:00", "14:00-18:00"]
     assert "周一至周五" in body["peak_rule"]
     assert any(item["model_key"] == "deepseek-v4-flash" for item in body["catalog"])
+    assert "provider" in body["sources"]
     for key in ("source", "update_frequency", "fallback"):
         assert body["notes"][key], f"缺少单价说明：{key}"
 

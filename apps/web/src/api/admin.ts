@@ -37,10 +37,6 @@ export interface SystemConfig {
   max_online_users: number
   /** 是否允许后台管理「日志」页物理删除对话（默认 false，仅置为已弃用） */
   allow_session_hard_delete: boolean
-  /** token 输入估算单价（元 / 百万 token），仅用于运行监控费用估算 */
-  token_price_input_per_million: number
-  /** token 输出估算单价（元 / 百万 token） */
-  token_price_output_per_million: number
 }
 
 /** 用户列表响应（匹配后端 UserListResponse） */

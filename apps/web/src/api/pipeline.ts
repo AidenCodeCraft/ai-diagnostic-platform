@@ -206,7 +206,7 @@ export interface TokenUsageStats {
     /** 费用（按自动匹配的单价估算） */
     cost_yuan?: number
     share: number | null
-    /** 该供应商实际用到的单价与来源（catalog / fallback / default） */
+    /** 该供应商实际用到的单价与来源（catalog / provider / default） */
     pricing?: {
       model_key?: string | null
       input_per_million?: number
@@ -229,9 +229,6 @@ export interface TokenUsageStats {
   session_limit?: number
   trend?: Array<{ bucket: string; tokens: number; calls: number; cost_yuan: number }>
   trend_granularity?: string
-  unit_prices?: { input_per_million: number; output_per_million: number }
-  /** 单价模式：auto 按供应商+模型自动匹配目录，manual 一律用手工单价 */
-  price_mode?: string
   /** 内置价格目录快照 */
   price_catalog?: TokenPriceCatalogEntry[]
   /** 各供应商实际使用的单价来源 */
@@ -254,7 +251,6 @@ export interface TokenPriceCatalogEntry {
 
 /** token 单价目录与规则说明（GET /admin/config/token-pricing） */
 export interface TokenPricingInfo {
-  mode: string
   peak_windows: string[]
   peak_rule: string
   catalog: TokenPriceCatalogEntry[]

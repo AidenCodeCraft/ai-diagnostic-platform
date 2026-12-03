@@ -26,13 +26,8 @@ DEFAULTS: Dict[str, Any] = {
     "max_online_users": 200,
     # 是否允许后台管理「日志」页物理删除对话（默认不支持删除，仅置为已弃用）
     "allow_session_hard_delete": False,
-    # token 估算单价（元 / 百万 token）；仅用于后台费用估算，不影响计费。
-    # 这两个值是「手工单价」，在 auto 模式下只作为目录未收录时的兜底。
-    "token_price_input_per_million": 2.0,
-    "token_price_output_per_million": 8.0,
-    # 单价模式：auto = 按供应商 + 模型自动匹配内置价格目录
-    #           manual = 一律使用上面的手工单价
-    "token_price_mode": "auto",
+    # 注意：token 单价不再由系统参数配置，统一走 services/system/model_pricing.py
+    # 的内置价格目录（按供应商 + 模型自动匹配），随镜像发布更新。
 }
 
 # 兼容旧版 camelCase 键名
@@ -44,9 +39,6 @@ KEY_ALIASES = {
     "maxParallelChats": "max_parallel_chats",
     "maxOnlineUsers": "max_online_users",
     "allowSessionHardDelete": "allow_session_hard_delete",
-    "tokenPriceInputPerMillion": "token_price_input_per_million",
-    "tokenPriceOutputPerMillion": "token_price_output_per_million",
-    "tokenPriceMode": "token_price_mode",
 }
 
 _INT_KEYS = {
@@ -54,8 +46,6 @@ _INT_KEYS = {
     "max_parallel_chats", "max_online_users",
 }
 _BOOL_KEYS = {"parallel_chat_enabled", "allow_session_hard_delete"}
-_FLOAT_KEYS = {"token_price_input_per_million", "token_price_output_per_million"}
-_ENUM_KEYS = {"token_price_mode": ("auto", "manual")}
 
 
 def normalize(raw: Dict[str, Any]) -> Dict[str, Any]:
@@ -73,21 +63,8 @@ def normalize(raw: Dict[str, Any]) -> Dict[str, Any]:
                 continue
             except (TypeError, ValueError):
                 continue
-        if key in _FLOAT_KEYS:
-            try:
-                fvalue = float(value)
-                if fvalue >= 0:
-                    result[key] = round(fvalue, 6)
-                continue
-            except (TypeError, ValueError):
-                continue
         if key in _BOOL_KEYS:
             result[key] = bool(value)
-            continue
-        if key in _ENUM_KEYS:
-            candidate = str(value or "").strip().lower()
-            if candidate in _ENUM_KEYS[key]:
-                result[key] = candidate
             continue
         result[key] = value
     return result

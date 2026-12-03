@@ -22,13 +22,17 @@
 
 目录是随镜像发布的静态常量，**每次构建/升级后台服务时随之更新**（不联网抓取，
 避免运行期依赖外部站点导致计费不可用）。运行期按 `CACHE_TTL_SECONDS`（24 小时）
-缓存解析结果，避免每次统计都重复匹配；手工单价始终实时读取系统参数，改了立即生效。
+缓存解析结果，避免每次统计都重复匹配。
 
 ## 取不到价格时的降级
 
-1. 目录未收录该模型 → 回退系统参数里的手工单价，`source="fallback"`；
-2. 系统参数读取异常 → 回退内置默认单价（输入 2.0 / 输出 8.0），`source="default"`；
+1. 模型标识未命中目录别名 → 用该供应商在目录里的代表档位（同一供应商第一条）；
+2. 供应商也不认识（目录里没有该 provider） → 回退内置默认单价（输入 2.0 / 输出 8.0）；
 3. 接口把 `source` 一并返回，界面据此提示「单价来自兜底」，避免把估算当账单。
+
+单价**不再由系统参数手工配置**：早期版本允许在「系统配置 → 系统参数」里填
+手工单价并切换 auto/manual 模式，但系统配置页从未提供该开关，参数恒为 auto，
+目录又已覆盖 DeepSeek 全系，手工单价实际从未生效，已删除。
 """
 
 from __future__ import annotations
@@ -43,17 +47,17 @@ from typing import Any, Dict, List, Optional, Tuple
 BEIJING_TZ = timezone(timedelta(hours=8))
 PEAK_WINDOWS: Tuple[Tuple[time, time], ...] = ((time(9, 0), time(12, 0)), (time(14, 0), time(18, 0)))
 
-# 内置默认单价（系统参数缺失时的最后兜底）
+# 内置默认单价（目录里完全没有该供应商时的最后兜底）
 DEFAULT_INPUT_PRICE = 2.0
 DEFAULT_OUTPUT_PRICE = 8.0
 
-# 解析结果缓存时间：目录是静态常量，24 小时足够，且不影响手工单价即时生效
+# 解析结果缓存时间：目录是静态常量，24 小时足够
 CACHE_TTL_SECONDS = 24 * 60 * 60
 
 # 价格来源标识（前端据此提示用户）
-SOURCE_CATALOG = "catalog"  # 命中内置目录
-SOURCE_FALLBACK = "fallback"  # 目录未收录，回退系统参数手工单价
-SOURCE_DEFAULT = "default"  # 系统参数读取失败，回退内置默认值
+SOURCE_CATALOG = "catalog"  # 命中内置目录（模型标识或别名）
+SOURCE_PROVIDER = "provider"  # 模型未收录，回退该供应商的代表档位
+SOURCE_DEFAULT = "default"  # 供应商也不认识，回退内置默认值
 
 # ---------------------------------------------------------------------------
 # 内置目录：key 为规范模型标识，aliases 收录同模型的其他写法
@@ -195,61 +199,22 @@ def is_off_peak(moment: Optional[datetime] = None) -> bool:
     return True
 
 
-def _manual_prices() -> Tuple[float, float, str]:
-    """读取系统参数里的手工单价；读取失败回退内置默认值。"""
-    try:
-        from app.services.system.system_config import get_system_config
-
-        cfg = get_system_config()
-        return (
-            float(cfg.get("token_price_input_per_million") or DEFAULT_INPUT_PRICE),
-            float(cfg.get("token_price_output_per_million") or DEFAULT_OUTPUT_PRICE),
-            SOURCE_FALLBACK,
-        )
-    except Exception:  # noqa: BLE001 - 单价读取失败不能影响统计
-        return DEFAULT_INPUT_PRICE, DEFAULT_OUTPUT_PRICE, SOURCE_DEFAULT
-
-
-def price_mode() -> str:
-    """单价模式：auto（按目录自动匹配）/ manual（一律用手工单价）。"""
-    try:
-        from app.services.system.system_config import get_system_config
-
-        mode = str(get_system_config().get("token_price_mode") or "auto").strip().lower()
-    except Exception:  # noqa: BLE001
-        return "auto"
-    return mode if mode in ("auto", "manual") else "auto"
-
-
 def resolve_price(provider: Optional[str], model: Optional[str]) -> Dict[str, Any]:
-    """解析某个供应商/模型的单价。
+    """解析某个供应商/模型的单价（只按内置价格目录匹配）。
 
     返回字段：
     - `model_key`：命中的目录 key（未命中为 None）
     - `input_per_million` / `output_per_million`：高峰时段单价（用于界面展示）
     - `cached_input_per_million`：缓存命中时的输入单价
     - `off_peak_*`：空闲时段单价
-    - `source`：catalog / fallback / default
+    - `source`：catalog（模型命中）/ provider（用供应商代表档位）/ default（内置默认）
     """
-    try:
-        manual_input, manual_output, manual_source = _manual_prices()
-    except Exception:  # noqa: BLE001 - 单价读取异常一律降级，不能影响统计
-        manual_input, manual_output = DEFAULT_INPUT_PRICE, DEFAULT_OUTPUT_PRICE
-        manual_source = SOURCE_DEFAULT
-
-    try:
-        mode = price_mode()
-    except Exception:  # noqa: BLE001
-        mode = "auto"
-
-    if mode == "manual":
-        return _priced(
-            None, manual_input, manual_output, manual_input, manual_source,
-            manual_input, manual_output,
-        )
-
     index = _current_index()
-    key = index.get(_normalize(model)) or _provider_default_key(provider)
+    key = index.get(_normalize(model))
+    source = SOURCE_CATALOG
+    if not key:
+        key = _provider_default_key(provider)
+        source = SOURCE_PROVIDER
     if key:
         entry = MODEL_PRICE_CATALOG[key]
         return _priced(
@@ -257,16 +222,21 @@ def resolve_price(provider: Optional[str], model: Optional[str]) -> Dict[str, An
             float(entry["input_per_million"]),
             float(entry["output_per_million"]),
             float(entry.get("cached_input_per_million") or entry["input_per_million"]),
-            SOURCE_CATALOG,
+            source,
             float(entry.get("off_peak_input_per_million") or entry["input_per_million"]),
             float(entry.get("off_peak_output_per_million") or entry["output_per_million"]),
             float(entry.get("off_peak_cached_input_per_million") or 0.0),
         )
 
-    # 目录未收录：回退手工单价，并标记来源，前端提示「单价来自兜底」
+    # 供应商也不在目录里：回退内置默认值，前端提示「单价来自兜底」
     return _priced(
-        None, manual_input, manual_output, manual_input, manual_source,
-        manual_input, manual_output,
+        None,
+        DEFAULT_INPUT_PRICE,
+        DEFAULT_OUTPUT_PRICE,
+        DEFAULT_INPUT_PRICE,
+        SOURCE_DEFAULT,
+        DEFAULT_INPUT_PRICE,
+        DEFAULT_OUTPUT_PRICE,
     )
 
 
@@ -354,7 +324,7 @@ def catalog_snapshot() -> List[Dict[str, Any]]:
 __all__ = [
     "MODEL_PRICE_CATALOG",
     "SOURCE_CATALOG",
-    "SOURCE_FALLBACK",
+    "SOURCE_PROVIDER",
     "SOURCE_DEFAULT",
     "CACHE_TTL_SECONDS",
     "PEAK_WINDOWS",
@@ -363,7 +333,6 @@ __all__ = [
     "price_at",
     "cost_yuan",
     "is_off_peak",
-    "price_mode",
     "catalog_snapshot",
     "reset_cache",
 ]

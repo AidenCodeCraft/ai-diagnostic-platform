@@ -194,20 +194,10 @@
         </div>
 
         <p class="unit-price">
-          单价来源：<strong>{{ priceModeLabel }}</strong>
-          <template v-if="priceMode === 'auto'">
-            —— 按供应商与模型自动匹配内置价格目录（输入
-            <template v-for="(item, index) in catalogRows" :key="item.model_key">
-              <span v-if="index"> / </span>{{ item.label }} ¥{{ formatPrice(item.input_per_million) }}→¥{{
-                formatPrice(item.output_per_million) }}（输入/输出，元每百万 token）
-            </template>
-            ）
-          </template>
-          <template v-else>
-            —— 手工单价输入 ¥{{ formatPrice(tokenSummary?.unit_prices?.input_per_million) }} / 输出 ¥{{
-              formatPrice(tokenSummary?.unit_prices?.output_per_million) }}（元每百万 token）
-          </template>
-          ·可在「系统配置 → 系统参数」切换
+          单价来源：<strong>自动匹配（按供应商与模型）</strong>
+          —— 内置价格目录：<template v-for="(item, index) in catalogRows" :key="item.model_key"><span
+            v-if="index"> / </span>{{ item.label }} ¥{{ formatPrice(item.input_per_million) }}→¥{{
+              formatPrice(item.output_per_million) }}（输入/输出，元每百万 token）</template>
         </p>
         <p class="price-note">
           价格来源：{{ priceNotes.source }}；更新频率：{{ priceNotes.update_frequency }}；降级方式：{{ priceNotes.fallback }}
@@ -383,20 +373,14 @@ const isImageMonthTrend = computed(
 
 /* ---------------- 单价：按供应商 + 模型自动获取 ---------------- */
 
-const priceMode = computed(() => tokenSummary.value?.price_mode || 'auto')
-const priceModeLabel = computed(() =>
-  priceMode.value === 'manual' ? '手工单价（fixed）' : '自动匹配（按供应商与模型）',
-)
 const priceCatalog = computed(() => tokenSummary.value?.price_catalog || [])
 const catalogRows = computed(() => priceCatalog.value.filter((item) => item.provider === 'deepseek'))
 /** 高峰时段：北京时间周一至周五 09:00-12:00、14:00-18:00，其余（含周末/节假日）为空闲 */
-const peakWindowsLabel = computed(() =>
-  priceMode.value === 'auto' ? '周一至周五 09:00-12:00、14:00-18:00' : '',
-)
+const peakWindowsLabel = computed(() => '周一至周五 09:00-12:00、14:00-18:00')
 const priceNotes = computed(() => ({
   source: 'DeepSeek 官方定价页（api-docs.deepseek.com 价格与模型页）',
-  update_frequency: '随版本发布的静态目录，后台服务升级时同步；运行期按 24 小时缓存，手工单价改动即时生效',
-  fallback: '目录未收录 → 回退系统参数手工单价；参数读取异常 → 回退内置默认（输入 2 / 输出 8 元每百万 token）',
+  update_frequency: '随版本发布的静态目录，后台服务升级时同步；运行期按 24 小时缓存',
+  fallback: '模型未收录 → 用该供应商代表档位；供应商也不认识 → 回退内置默认（输入 2 / 输出 8 元每百万 token）',
 }))
 
 function formatPrice(value: number | null | undefined): string {
@@ -404,17 +388,17 @@ function formatPrice(value: number | null | undefined): string {
   return value >= 1 ? value.toFixed(2) : value.toFixed(3)
 }
 
-/** 单价来源标识：catalog=目录命中，fallback=手工单价，default=内置默认 */
+/** 单价来源标识：catalog=模型命中目录，provider=供应商代表档位，default=内置默认 */
 function priceSourceLabel(source: string | undefined): string {
   if (source === 'catalog') return '目录自动匹配'
-  if (source === 'fallback') return '手工单价兜底'
+  if (source === 'provider') return '供应商代表档位'
   if (source === 'default') return '内置默认兜底'
   return '未知'
 }
 
 function priceSourceType(source: string | undefined): 'success' | 'warning' | 'danger' {
   if (source === 'catalog') return 'success'
-  if (source === 'fallback') return 'warning'
+  if (source === 'provider') return 'warning'
   return 'danger'
 }
 

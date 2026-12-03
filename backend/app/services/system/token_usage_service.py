@@ -138,20 +138,6 @@ def _share(part: int, total: int) -> Optional[float]:
     return round(part / total, 4)
 
 
-def _manual_unit_prices() -> Tuple[float, float]:
-    """系统参数里的手工单价（元 / 百万 token），异常时回退默认。"""
-    try:
-        from app.services.system.system_config import get_system_config
-
-        cfg = get_system_config()
-        return (
-            float(cfg.get("token_price_input_per_million") or model_pricing.DEFAULT_INPUT_PRICE),
-            float(cfg.get("token_price_output_per_million") or model_pricing.DEFAULT_OUTPUT_PRICE),
-        )
-    except Exception:  # noqa: BLE001 - 单价读取失败不能影响统计
-        return model_pricing.DEFAULT_INPUT_PRICE, model_pricing.DEFAULT_OUTPUT_PRICE
-
-
 def _row_cost(row: TokenUsage, resolved: Dict[str, Any]) -> float:
     """按单价与时段算一行记录的费用。"""
     return model_pricing.cost_yuan(
@@ -513,7 +499,6 @@ class TokenUsageService:
             if bucket_labels_entry in trend_buckets
         ]
 
-        manual_input, manual_output = _manual_unit_prices()
         return {
             "window_hours": window_hours,
             "prompt_tokens": prompt_total,
@@ -543,11 +528,6 @@ class TokenUsageService:
             "session_limit": SESSION_LIMIT,
             "trend": trend,
             "trend_granularity": granularity,
-            "unit_prices": {
-                "input_per_million": manual_input,
-                "output_per_million": manual_output,
-            },
-            "price_mode": model_pricing.price_mode(),
             "price_catalog": model_pricing.catalog_snapshot(),
             "price_sources": {
                 item["provider"]: item["pricing"]["source"] for item in providers

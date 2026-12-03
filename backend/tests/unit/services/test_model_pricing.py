@@ -14,11 +14,9 @@ BEIJING_TZ = model_pricing.BEIJING_TZ
 
 
 @pytest.fixture(autouse=True)
-def _reset_pricing_cache(monkeypatch):
-    """每个用例前清缓存，并用空配置隔离系统参数（避免读到真实文件）。"""
+def _reset_pricing_cache():
+    """每个用例前清缓存，避免上一次解析结果串味。"""
     model_pricing.reset_cache()
-    monkeypatch.setattr(model_pricing, "_manual_prices", lambda: (3.0, 9.0, "fallback"))
-    monkeypatch.setattr(model_pricing, "price_mode", lambda: "auto")
     yield
     model_pricing.reset_cache()
 
@@ -40,43 +38,45 @@ def test_catalog_hit_by_alias():
 
 
 def test_catalog_hit_by_provider_only():
-    """只给 provider、给不出模型时，退回 provider 项匹配。"""
+    """只给 provider、给不出模型时，用该供应商的代表档位（source=provider）。"""
     resolved = model_pricing.resolve_price("DeepSeek", None)
-    assert resolved["source"] == model_pricing.SOURCE_CATALOG
+    assert resolved["source"] == model_pricing.SOURCE_PROVIDER
     assert resolved["model_key"] == "deepseek-v4-flash"
 
 
-def test_catalog_miss_falls_back_to_manual_price():
+def test_catalog_miss_falls_back_to_default_price():
+    """供应商不在目录里（openai）→ 用内置默认单价，来源标记 default。"""
     resolved = model_pricing.resolve_price("openai", "gpt-4o")
     assert resolved["model_key"] is None
-    assert resolved["source"] == model_pricing.SOURCE_FALLBACK
-    assert resolved["input_per_million"] == 3.0
-    assert resolved["output_per_million"] == 9.0
+    assert resolved["source"] == model_pricing.SOURCE_DEFAULT
+    assert resolved["input_per_million"] == model_pricing.DEFAULT_INPUT_PRICE
+    assert resolved["output_per_million"] == model_pricing.DEFAULT_OUTPUT_PRICE
 
 
-def test_default_source_when_manual_prices_unavailable(monkeypatch):
-    def boom():
-        raise RuntimeError("config unreadable")
+def test_model_miss_uses_provider_representative():
+    """模型标识不认识、但供应商在目录里 → 用该供应商代表档位（source=provider）。"""
+    resolved = model_pricing.resolve_price("deepseek", "deepseek-unknown-model")
+    assert resolved["model_key"] == "deepseek-v4-flash"
+    assert resolved["source"] == model_pricing.SOURCE_PROVIDER
+    assert resolved["input_per_million"] == 2.0
 
-    monkeypatch.setattr(model_pricing, "_manual_prices", boom)
-    resolved = model_pricing.resolve_price("openai", "unknown-model")
-    # _manual_prices 抛异常时在外层回退，不抛给调用方
-    assert resolved["source"] in (
-        model_pricing.SOURCE_FALLBACK,
-        model_pricing.SOURCE_DEFAULT,
+
+def test_manual_price_settings_are_gone():
+    """手工单价已移除：resolve_price 不再读系统参数，结果只由目录决定。"""
+    from app.services.system import system_config
+
+    config = system_config.get_system_config()
+    assert "token_price_input_per_million" not in config
+    assert "token_price_output_per_million" not in config
+    assert "token_price_mode" not in config
+    # 旧配置里的残留键会被 normalize 丢弃，不会影响解析结果
+    normalized = system_config.normalize(
+        {"token_price_input_per_million": 99, "tokenPriceMode": "manual"}
     )
-
-
-def test_manual_mode_ignores_catalog():
-    original = model_pricing.price_mode
-    try:
-        model_pricing.price_mode = lambda: "manual"
-        resolved = model_pricing.resolve_price("deepseek", "deepseek-v4-flash")
-        assert resolved["model_key"] is None
-        assert resolved["input_per_million"] == 3.0
-        assert resolved["output_per_million"] == 9.0
-    finally:
-        model_pricing.price_mode = original
+    assert "token_price_input_per_million" not in normalized
+    assert "token_price_mode" not in normalized
+    resolved = model_pricing.resolve_price("deepseek", "deepseek-v4-flash")
+    assert resolved["input_per_million"] == 2.0
 
 
 def test_is_off_peak_boundaries():

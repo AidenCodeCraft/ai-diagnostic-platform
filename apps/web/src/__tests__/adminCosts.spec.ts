@@ -67,7 +67,7 @@ const health = vi.hoisted(() => ({
           model_key: null,
           input_per_million: 2,
           output_per_million: 8,
-          source: 'fallback',
+          source: 'provider',
         },
       },
     ],
@@ -77,8 +77,6 @@ const health = vi.hoisted(() => ({
     session_limit: 10,
     trend: [{ bucket: '11-20', tokens: 1600, calls: 4, cost_yuan: 0.005 }],
     trend_granularity: 'day',
-    unit_prices: { input_per_million: 2, output_per_million: 8 },
-    price_mode: 'auto',
     price_catalog: [
       {
         model_key: 'deepseek-v4-flash',
@@ -91,7 +89,7 @@ const health = vi.hoisted(() => ({
         off_peak_output_per_million: 4,
       },
     ],
-    price_sources: { mock: 'fallback' },
+    price_sources: { mock: 'provider' },
     generated_at: '2026-11-20T00:00:00Z',
   },
   generated_at: '2026-11-20T00:00:00Z',
