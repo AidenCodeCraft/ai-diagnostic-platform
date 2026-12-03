@@ -20,7 +20,7 @@ from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db_session, require_admin
+from app.api.deps import get_db_session, require_module_access
 from app.models import ChatImageUpload, ChatMessage, ChatSession, Log, User
 from app.services.chat.chat_service import ChatService
 from app.services.diagnostics.log_storage import LogStorage, LogStorageError
@@ -29,7 +29,9 @@ from app.services.system.system_config import get_system_config
 logger = logging.getLogger(__name__)
 
 router = APIRouter(
-    prefix="/admin/conversations", tags=["admin"], dependencies=[Depends(require_admin)]
+    prefix="/admin/conversations",
+    tags=["admin"],
+    dependencies=[Depends(require_module_access("runtime"))],
 )
 
 _ATTACHMENT_RE = re.compile(r"\[上传文件:\s*(.+?)\]")

@@ -234,3 +234,76 @@ def test_permissions_on_missing_user_is_404(client):
         client.put("/api/v1/users/999999/permissions", json={"permissions": {}}).status_code
         == 404
     )
+
+
+# ── 权限的「保存生效」：配置直接决定接口能不能访问 ──────────
+
+
+def _token_for(client, username: str, password: str) -> dict:
+    """用指定账号登录，返回可直接用于请求的 headers。"""
+    resp = client.post(
+        "/api/v1/auth/login", json={"username": username, "password": password}
+    )
+    assert resp.status_code == 200, resp.text
+    return {"Authorization": f"Bearer {resp.json()['access_token']}"}
+
+
+def test_saved_permissions_control_actual_access(client, managed_user):
+    """核心闭环：加授后能进，收回后进不去 —— 权限配置不是只存不验。"""
+    uid = managed_user["id"]
+    headers = _token_for(client, "perm_target", "Str0ng-Passw0rd!")
+
+    # 初始：用户角色默认没有任何后台权限
+    assert client.get("/api/v1/admin/conversations", headers=headers).status_code == 403
+    assert client.get("/api/v1/users", headers=headers).status_code == 403
+
+    # 加授「诊断运行 → 查看」：对话内容可读，但仍进不了用户管理
+    grant_runtime = {m: dict(role_defaults("user")[m]) for m in MODULE_KEYS}
+    grant_runtime["runtime"]["read"] = True
+    assert (
+        client.put(
+            f"/api/v1/users/{uid}/permissions", json={"permissions": grant_runtime}
+        ).status_code
+        == 200
+    )
+    assert client.get("/api/v1/admin/conversations", headers=headers).status_code == 200
+    assert client.get("/api/v1/admin/conversations/failed-count", headers=headers).status_code == 200
+    assert client.get("/api/v1/users", headers=headers).status_code == 403
+
+    # 再加授「平台运维 → 查看」：用户管理列表可读，但删除（写）仍被拦住
+    grant_ops = {m: dict(grant_runtime[m]) for m in MODULE_KEYS}
+    grant_ops["ops"]["read"] = True
+    assert (
+        client.put(
+            f"/api/v1/users/{uid}/permissions", json={"permissions": grant_ops}
+        ).status_code
+        == 200
+    )
+    assert client.get("/api/v1/users", headers=headers).status_code == 200
+    assert client.post(
+        "/api/v1/users",
+        headers=headers,
+        json={
+            "username": "should_fail",
+            "password": "Str0ng-Passw0rd!",
+            "role": "user",
+        },
+    ).status_code == 403
+
+    # 全部收回：立刻失效
+    assert (
+        client.put(
+            f"/api/v1/users/{uid}/permissions", json={"permissions": {}}
+        ).status_code
+        == 200
+    )
+    assert client.get("/api/v1/admin/conversations", headers=headers).status_code == 403
+    assert client.get("/api/v1/users", headers=headers).status_code == 403
+
+
+def test_developer_and_admin_still_pass_by_role_default(client, admin_headers, engineer_headers):
+    """角色默认档位不受影响：管理员照旧全通，工程师照旧无后台权限。"""
+    assert client.get("/api/v1/admin/conversations", headers=admin_headers).status_code == 200
+    assert client.get("/api/v1/users", headers=admin_headers).status_code == 200
+    assert client.get("/api/v1/admin/conversations", headers=engineer_headers).status_code == 403
+    assert client.get("/api/v1/users", headers=engineer_headers).status_code == 403

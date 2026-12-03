@@ -144,3 +144,48 @@ def require_permission_user(module: str, action: str):
         return user
 
     return dependency
+
+
+# HTTP 方法 → 权限动作的默认映射。用于在路由组级别一次性挂上细粒度权限，
+# 而不必逐个端点写 ``require_permission(...)``。
+_METHOD_ACTIONS = {
+    "GET": "read",
+    "HEAD": "read",
+    "OPTIONS": "read",
+    "POST": "create",
+    "PUT": "update",
+    "PATCH": "update",
+    "DELETE": "delete",
+}
+
+
+def require_module_access(module: str, post_action: str = "create"):
+    """按 HTTP 方法自动推断「模块 × 动作」并校验的依赖。
+
+    替代 ``require_admin`` 挂在后台各路由组上：角色默认权限（admin/developer）
+    照旧全通，而 ``engineer``/``user`` 只有在「用户管理 → 权限」里被单独加授
+    对应格子后才能进入 —— 这就是权限配置的「保存生效」落点。
+
+    ``post_action``：POST 默认视为「新增」，但「通过/驳回」这类动作本质是修改，
+    可在挂载时传 ``post_action="update"``（例如用户反馈的审核端点）。
+    """
+
+    def dependency(
+        request: Request,
+        user_id: int = Depends(require_auth),
+        db: Session = Depends(get_db_session),
+    ) -> int:
+        from app.services.auth.permission_service import has_permission
+
+        action = _METHOD_ACTIONS.get(request.method.upper(), "read")
+        if action == "create" and post_action != "create":
+            action = post_action
+
+        user = db.query(User).filter(User.id == user_id).first()
+        if not user or not user.is_active:
+            raise HTTPException(status_code=401, detail="Authentication required")
+        if not has_permission(user.role, user.permissions, module, action):
+            raise HTTPException(status_code=403, detail="没有该模块的操作权限")
+        return user_id
+
+    return dependency

@@ -60,6 +60,22 @@ async function verifyToken(): Promise<boolean> {
   }
 }
 
+/**
+ * 普通账号是否被单独加授了后台权限。
+ *
+ * 角色只提供默认档位（admin/developer 全通），其余账号的权限来自
+ * 「用户管理 → 权限」里的额外配置 —— 落到 sessionStorage 的 `user.permissions`
+ * 上（只存与角色默认不同的格子）。只要有一格为 true 就放行后台入口；
+ * 具体能看到哪些页面、能调哪些接口，仍由后端逐请求判定。
+ */
+function hasAnyAdminPermission(user: { permissions?: Record<string, Record<string, boolean>> | null } | null): boolean {
+  const perms = user?.permissions
+  if (!perms || typeof perms !== 'object') return false
+  return Object.values(perms).some(
+    (cell) => cell && typeof cell === 'object' && Object.values(cell).some((v) => v === true),
+  )
+}
+
 function clearAuth() {
   clearSessionState()
   tokenVerified = false
@@ -71,7 +87,7 @@ router.beforeEach(async (to, from, next) => {
 
   const token = sessionStorage.getItem('token')
   const userStr = sessionStorage.getItem('user')
-  let user: { role?: string } | null = null
+  let user: { role?: string; permissions?: Record<string, Record<string, boolean>> | null } | null = null
   try { user = userStr ? JSON.parse(userStr) : null } catch { /* ignore */ }
 
   // 0) Verify token on first navigation (prevents auth bypass on browser restart)
@@ -103,8 +119,10 @@ router.beforeEach(async (to, from, next) => {
   }
 
   // 3) Admin route without admin/developer role → redirect to chat
+  //    例外：普通账号若在「用户管理 → 权限」里被单独加授了任意后台权限，
+  //    后端会放行对应模块的接口，前端守卫也要一并放行，否则「保存生效」进不去页面。
   const adminRoles = ['admin', 'developer']
-  if (to.meta.requiresAdmin && !adminRoles.includes(user?.role || '')) {
+  if (to.meta.requiresAdmin && !adminRoles.includes(user?.role || '') && !hasAnyAdminPermission(user)) {
     getLogger().warn('Unauthorized admin access attempt', 'user', {
       url: to.fullPath,
       action: 'navigate',

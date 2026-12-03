@@ -11,7 +11,12 @@ from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.api.deps import require_admin, require_admin_user, require_auth
+from app.api.deps import (
+    require_admin,
+    require_admin_user,
+    require_auth,
+    require_module_access,
+)
 from app.database import session as session_module
 from app.models import User, Log, Analysis, KnowledgeDocument
 from app.services.system.audit_log import record_operation
@@ -73,7 +78,7 @@ def _find_existing_key(old_models: list, index: int, model_name: Any) -> str:
     return ""
 
 
-@router.get("/stats", dependencies=[Depends(require_admin)])
+@router.get("/stats", dependencies=[Depends(require_module_access("ops"))])
 def get_stats(
     db: Session = Depends(get_db_session),
 ) -> Dict[str, Any]:
@@ -115,7 +120,7 @@ def get_stats(
     }
 
 
-@router.get("/audit-logs", dependencies=[Depends(require_admin)])
+@router.get("/audit-logs", dependencies=[Depends(require_module_access("ops"))])
 def list_audit_logs(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
@@ -133,7 +138,7 @@ def list_audit_logs(
     )
 
 
-@router.get("/config/llm", dependencies=[Depends(require_admin)])
+@router.get("/config/llm", dependencies=[Depends(require_module_access("ops"))])
 def get_llm_config():
     """Get saved LLM configuration (supports multiple models).
 
@@ -170,7 +175,7 @@ def get_llm_config():
     return {"models": [default_model]}
 
 
-@router.put("/config/llm", dependencies=[Depends(require_admin)])
+@router.put("/config/llm", dependencies=[Depends(require_module_access("ops"))])
 def save_llm_config(
     body: Dict[str, Any],
     request: Request,
@@ -241,7 +246,7 @@ PROVIDER_MODEL_CATALOG: Dict[str, Dict[str, Any]] = {
 }
 
 
-@router.get("/config/llm/providers", dependencies=[Depends(require_admin)])
+@router.get("/config/llm/providers", dependencies=[Depends(require_module_access("ops"))])
 def get_llm_providers() -> Dict[str, Any]:
     """供应商及其可用模型清单（后台管理「LLM 配置」下拉的数据源）。
 
@@ -294,7 +299,7 @@ def get_system_config():
     return load_system_config()
 
 
-@router.put("/config/system", dependencies=[Depends(require_admin)])
+@router.put("/config/system", dependencies=[Depends(require_module_access("ops"))])
 def save_system_config(
     body: Dict[str, Any],
     request: Request,
@@ -319,7 +324,7 @@ def save_system_config(
     return {"ok": True, "message": "系统参数已保存", "config": config["system"]}
 
 
-@router.get("/config/token-pricing", dependencies=[Depends(require_admin)])
+@router.get("/config/token-pricing", dependencies=[Depends(require_module_access("ops"))])
 def get_token_pricing() -> Dict[str, Any]:
     """token 单价目录与解析规则说明。
 

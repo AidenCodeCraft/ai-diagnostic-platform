@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter, Depends
 
-from app.api.deps import require_admin, require_auth
+from app.api.deps import require_admin, require_auth, require_module_access
 
 # ── Auth ─────────────────────────────────────────────────────
 from app.api.auth import router as auth_router
@@ -50,10 +50,20 @@ api_router.include_router(api_keys_router)
 
 # Admin
 api_router.include_router(admin_router)
-api_router.include_router(users_router)
-api_router.include_router(token_usage_router, dependencies=[Depends(require_admin)])
-api_router.include_router(admin_conversations_router)
-api_router.include_router(feedback_review_router, dependencies=[Depends(require_admin)])
+# 以下三个路由组用细粒度权限取代 require_admin：角色默认档位（admin/developer）照旧全通，
+# 而普通账号只有在「用户管理 → 权限」里被单独加授后才能访问 —— 这就是权限配置的生效点。
+api_router.include_router(users_router, dependencies=[Depends(require_module_access("ops"))])
+api_router.include_router(
+    token_usage_router, dependencies=[Depends(require_module_access("ops"))]
+)
+api_router.include_router(
+    admin_conversations_router, dependencies=[Depends(require_module_access("runtime"))]
+)
+# 反馈审核组里 POST 全是「通过/驳回/校验」这类修改语义，按 update 判权
+api_router.include_router(
+    feedback_review_router,
+    dependencies=[Depends(require_module_access("quality", post_action="update"))],
+)
 
 # Chat
 api_router.include_router(chat_sessions_router)

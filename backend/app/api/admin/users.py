@@ -11,7 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
-    require_admin, require_admin_user, require_developer, require_developer_user,
+    require_admin_user, require_developer, require_developer_user, require_module_access,
 )
 from app.database import session as session_module
 from app.models import (
@@ -43,7 +43,11 @@ def get_db_session():
         db.close()
 
 
-router = APIRouter(prefix="/users", tags=["users"], dependencies=[Depends(require_admin)])
+router = APIRouter(
+    prefix="/users",
+    tags=["users"],
+    dependencies=[Depends(require_module_access("ops"))],
+)
 
 
 def _serialize_user(user: User) -> Dict[str, Any]:
