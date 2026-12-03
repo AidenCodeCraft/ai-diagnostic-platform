@@ -27,7 +27,7 @@ STATUS_TRANSITIONS = {
     "in_review": ("in_review", "approved", "rejected"),
     "approved": ("in_review", "superseded", "needs_recheck"),  # 打回重审 / 文档失效 / 知识条目变更
     "rejected": ("in_review", "superseded"),
-    "superseded": ("in_review",),
+    "superseded": ("in_review", "approved"),  # 失效后重新编辑：有审核链回 in_review，管理员样本直接生效
     "needs_recheck": ("approved", "in_review", "superseded"),
 }
 

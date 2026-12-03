@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
@@ -17,6 +18,14 @@ from app.services.quality import GoldenSampleError, GoldenSampleService
 from app.services.quality.review_policy import next_reviewer
 
 router = APIRouter(prefix="/quality/golden-samples", tags=["quality"])
+
+
+def _snapshot_time() -> str:
+    """列表快照时间：与「运行监控」的 generated_at 同源同格式（UTC ISO 串）。
+
+    每次列表请求现取当前时刻，前端统一按本地时区渲染成 YYYY-MM-DD HH:mm:ss。
+    """
+    return datetime.now(timezone.utc).isoformat()
 
 
 def _serialize(sample) -> Dict[str, Any]:
@@ -98,6 +107,7 @@ def list_samples(
     return {
         "items": [_serialize(s) for s in result["items"]],
         "total": result["total"], "page": page, "page_size": page_size,
+        "snapshot_at": _snapshot_time(),
     }
 
 
@@ -112,6 +122,7 @@ def pending_for_me(
     return {
         "items": [_serialize(s) for s in result["items"]],
         "total": result["total"], "page": page, "page_size": page_size,
+        "snapshot_at": _snapshot_time(),
     }
 
 

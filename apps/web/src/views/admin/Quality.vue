@@ -1,13 +1,13 @@
 <template>
   <div class="admin-page quality-page">
     <div class="page-head">
-      <h2 class="page-title">黄金集回归</h2>
+      <h2 class="page-title">黄金集</h2>
     </div>
 
-    <!-- 工具条：与「对话内容」页的刷新按钮同款（primary、默认尺寸、无额外样式覆盖） -->
+    <!-- 工具条：新增在前、刷新在后，同一操作区域内，均为 primary 默认尺寸 -->
     <div class="quality-toolbar">
+      <el-button type="primary" @click="openCreate">新增</el-button>
       <el-button type="primary" @click="refresh">刷新</el-button>
-      <el-button type="primary" @click="openCreate">新增黄金集</el-button>
     </div>
 
     <el-tabs v-model="activeTab" @tab-change="onTabChange">
@@ -52,6 +52,7 @@
         <div v-if="!loading && pending.length === 0" class="empty-hint">当前没有待你审核的样本</div>
 
         <div class="conv-pager">
+          <span class="snapshot-time">快照时间：{{ snapshotLabel }}</span>
           <el-pagination background layout="slot, prev, pager, sizes, next" :total="pendingTotal"
             :page-size="pendingSize" :page-sizes="PAGE_SIZES" :current-page="pendingPage" :pager-count="7"
             @size-change="onPendingSizeChange" @current-change="onPendingPageChange">
@@ -91,6 +92,7 @@
         <div v-if="!loading && recheck.length === 0" class="empty-hint">没有待复核样本</div>
 
         <div class="conv-pager">
+          <span class="snapshot-time">快照时间：{{ snapshotLabel }}</span>
           <el-pagination background layout="slot, prev, pager, sizes, next" :total="recheckTotal"
             :page-size="recheckSize" :page-sizes="PAGE_SIZES" :current-page="recheckPage" :pager-count="7"
             @size-change="onRecheckSizeChange" @current-change="onRecheckPageChange">
@@ -136,6 +138,9 @@
                 <template #dropdown>
                   <el-dropdown-menu>
                     <el-dropdown-item command="detail">👁️ 详情</el-dropdown-item>
+                    <el-dropdown-item v-if="row.status === 'superseded'" command="edit" divided>
+                      ✏️ 编辑
+                    </el-dropdown-item>
                     <el-dropdown-item v-if="row.status === 'approved'" command="supersede" divided>
                       🚫 标记失效
                     </el-dropdown-item>
@@ -150,6 +155,7 @@
         <div v-if="!loading && allItems.length === 0" class="empty-hint">暂无样本</div>
 
         <div class="conv-pager">
+          <span class="snapshot-time">快照时间：{{ snapshotLabel }}</span>
           <el-pagination background layout="slot, prev, pager, sizes, next" :total="allTotal"
             :page-size="allSize" :page-sizes="PAGE_SIZES" :current-page="allPage" :pager-count="7"
             @size-change="onAllSizeChange" @current-change="onAllPageChange">
@@ -159,8 +165,9 @@
       </el-tab-pane>
     </el-tabs>
 
-    <!-- 新增黄金集 -->
-    <el-dialog v-model="createVisible" class="admin-dialog" title="新增黄金集" width="720px" top="6vh">
+    <!-- 新增 / 编辑黄金集 -->
+    <el-dialog v-model="createVisible" class="admin-dialog"
+      :title="editingId === null ? '新增黄金集' : '编辑黄金集样本'" width="720px" top="6vh">
       <div class="create-form">
         <div class="form-row">
           <label class="form-label">问题 <em>*</em></label>
@@ -206,8 +213,11 @@
           <label class="form-label">备注 note</label>
           <el-input v-model="form.note" type="textarea" :rows="2" placeholder="标注依据、证据链接等" />
         </div>
-        <div class="form-row">
+        <div v-if="editingId === null" class="form-row">
           <el-checkbox v-model="form.submit">直接提交审核（不勾选则存为草稿）</el-checkbox>
+        </div>
+        <div v-else class="form-hint">
+          保存后样本版本号 +1，并重新回到审核链起点等待审核；「已失效」样本不会因编辑而自动复效。
         </div>
         <div class="form-hint form-hint-block">
           提交后按你的角色进入审核链：管理员直接生效；开发 → 管理员终审；
@@ -217,7 +227,9 @@
       </div>
       <template #footer>
         <el-button @click="createVisible = false">取消</el-button>
-        <el-button type="primary" :loading="creating" @click="submitCreate">提交</el-button>
+        <el-button type="primary" :loading="creating" @click="submitCreate">
+          {{ editingId === null ? '提交' : '保存并重新提交审核' }}
+        </el-button>
       </template>
     </el-dialog>
 
@@ -282,7 +294,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   confirmGoldenSample,
@@ -296,10 +308,12 @@ import {
   roleLabel,
   sampleStatusLabel,
   supersedeGoldenSample,
+  updateGoldenSample,
   type GoldenSample,
   type RetrievalTrace,
   type SampleReviewItem,
 } from '@/api/quality'
+import { formatUtcDateTime } from '@/utils/format'
 
 const activeTab = ref<'pending' | 'recheck' | 'all'>('pending')
 const loading = ref(false)
@@ -329,6 +343,8 @@ const trace = ref<RetrievalTrace | null>(null)
 
 const createVisible = ref(false)
 const creating = ref(false)
+/** 非 null 表示当前弹窗处于「编辑已失效样本」模式，值为样本 id。 */
+const editingId = ref<number | null>(null)
 const form = reactive({
   question: '',
   expected_conclusion: 'answered',
@@ -371,19 +387,18 @@ function formatTime(value: string | null): string {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN')
 }
 
-function pretty(value: unknown): string {
-  if (value == null) return '—'
-  try {
-    return JSON.stringify(value, null, 2)
-  } catch {
-    return String(value)
-  }
-}
+/**
+ * 列表快照时间：取后端随列表返回的 snapshot_at（与「运行监控」的 generated_at
+ * 同源同格式），三个页签共用一个取值，切换页签不会跳动。
+ */
+const snapshotAt = ref<string | null>(null)
+const snapshotLabel = computed(() => formatUtcDateTime(snapshotAt.value))
 
 async function loadPending() {
   const data = await listPendingSamples({ page: pendingPage.value, page_size: pendingSize.value })
   pending.value = data.items
   pendingTotal.value = data.total
+  if (data.snapshot_at) snapshotAt.value = data.snapshot_at
 }
 
 async function loadRecheck() {
@@ -394,6 +409,7 @@ async function loadRecheck() {
   })
   recheck.value = data.items
   recheckTotal.value = data.total
+  if (data.snapshot_at) snapshotAt.value = data.snapshot_at
 }
 
 async function loadAll() {
@@ -404,6 +420,16 @@ async function loadAll() {
   })
   allItems.value = data.items
   allTotal.value = data.total
+  if (data.snapshot_at) snapshotAt.value = data.snapshot_at
+}
+
+function pretty(value: unknown): string {
+  if (value == null) return '—'
+  try {
+    return JSON.stringify(value, null, 2)
+  } catch {
+    return String(value)
+  }
 }
 
 async function reloadAll() {
@@ -490,6 +516,7 @@ function onRecheckAction(cmd: string, row: GoldenSample) {
 
 function onAllAction(cmd: string, row: GoldenSample) {
   if (cmd === 'detail') openDetail(row)
+  else if (cmd === 'edit') openEdit(row)
   else if (cmd === 'supersede') doSupersede(row)
   else if (cmd === 'delete') doDelete(row)
 }
@@ -565,6 +592,7 @@ async function doDelete(row: GoldenSample) {
 }
 
 function openCreate() {
+  editingId.value = null
   form.question = ''
   form.expected_conclusion = 'answered'
   form.category = ''
@@ -573,6 +601,36 @@ function openCreate() {
   form.log_expected = ''
   form.slots = ''
   form.note = ''
+  form.submit = true
+  createVisible.value = true
+}
+
+/** 把任意值渲染成 textarea 里的 JSON 文本；空值给空串。 */
+function toJsonText(value: unknown): string {
+  if (value == null) return ''
+  if (typeof value === 'string') return value
+  try {
+    return JSON.stringify(value, null, 2)
+  } catch {
+    return String(value)
+  }
+}
+
+/**
+ * 编辑：仅「已失效」样本可进。
+ * 改写后由后端把样本送回审核链起点（sample_version +1），因此这里要求重新审核，
+ * 不存在「原地复效」。
+ */
+function openEdit(row: GoldenSample) {
+  editingId.value = row.id
+  form.question = row.question || ''
+  form.expected_conclusion = row.expected_conclusion || 'answered'
+  form.category = row.category || ''
+  form.device_model = row.device_model || ''
+  form.kb_expected = toJsonText(row.kb_expected)
+  form.log_expected = toJsonText(row.log_expected)
+  form.slots = toJsonText(row.slots)
+  form.note = row.note || ''
   form.submit = true
   createVisible.value = true
 }
@@ -611,12 +669,24 @@ async function submitCreate() {
   }
   creating.value = true
   try {
-    const sample = await createGoldenSample(payload)
-    ElMessage.success(sample.status === 'approved' ? '已创建并生效' : '已提交，等待审核')
+    if (editingId.value === null) {
+      const sample = await createGoldenSample(payload)
+      ElMessage.success(sample.status === 'approved' ? '已创建并生效' : '已提交，等待审核')
+    } else {
+      const { submit: _submit, ...changes } = payload
+      const sample = await updateGoldenSample(editingId.value, changes)
+      ElMessage.success(
+        sample.status === 'approved' ? '已保存并生效（管理员样本）' : '已保存，重新提交审核',
+      )
+    }
     createVisible.value = false
+    editingId.value = null
     await refresh()
   } catch (error: any) {
-    ElMessage.error('创建失败：' + (error?.response?.data?.detail || error?.message || '未知错误'))
+    ElMessage.error(
+      (editingId.value === null ? '创建失败：' : '保存失败：')
+        + (error?.response?.data?.detail || error?.message || '未知错误'),
+    )
   } finally {
     creating.value = false
   }
@@ -678,8 +748,16 @@ onMounted(refresh)
 /* 分页：位于表格右下角，顺序固定为 共 N 个样本 / 上一页 / 页码 / 每页条数 / 下一页 */
 .conv-pager {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  justify-content: space-between;
   margin-top: 16px;
+}
+
+/* 快照时间：贴左下角，样式与「运行监控」页脚的快照时间保持一致 */
+.snapshot-time {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  line-height: 32px;
 }
 
 .conv-pager .pager-total {

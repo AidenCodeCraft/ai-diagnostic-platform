@@ -178,12 +178,18 @@ class GoldenSampleService:
         sample.sample_version = (sample.sample_version or 1) + 1
 
         # 任何内容变更都使既有审核失效：回到链路起点重审
-        if sample.status in (STATUS_APPROVED, STATUS_IN_REVIEW):
+        # superseded（已失效）同样走这里——失效样本被改写后要重新进入审核链，
+        # 不能原地复效，否则「先标失效、再偷改」就能绕过审核。
+        if sample.status in (STATUS_APPROVED, STATUS_IN_REVIEW, STATUS_SUPERSEDED):
             new_status, new_step = reset_for_revision(sample.review_chain)
+            # 管理员样本没有审核链，reset 后仍是 approved（不算状态迁移，无需校验）
+            if new_status != sample.status:
+                self._assert_transition(sample.status, new_status)
             sample.status = new_status
             sample.review_step = new_step
             sample.approved_by = None
             sample.approved_at = None
+            sample.submitted_at = datetime.now(timezone.utc)
 
         self._audit(sample, actor_id, actor_name, role, "revise", reason=None)
         self.db.commit()
