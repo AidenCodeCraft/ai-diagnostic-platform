@@ -38,7 +38,14 @@
         <el-table-column label="类型" width="130">
           <template #default="{ row }">{{ row.type_label || '—' }}</template>
         </el-table-column>
-        <el-table-column prop="title" label="提问 / 标题" min-width="220" show-overflow-tooltip />
+        <el-table-column prop="title" label="提问 / 标题" min-width="220" show-overflow-tooltip>
+          <template #default="{ row }">
+            <!-- 点文本直接查看：与行内「更多 → 查看」共用 handleRowAction，只有一处实现 -->
+            <span class="cell-link" role="button" tabindex="0" @click="handleRowAction('view', row)"
+              @keydown.enter.prevent="handleRowAction('view', row)"
+              @keydown.space.prevent="handleRowAction('view', row)">{{ row.title }}</span>
+          </template>
+        </el-table-column>
         <el-table-column prop="username" label="提交人" width="110" show-overflow-tooltip />
         <el-table-column prop="session_title" label="会话" width="150" show-overflow-tooltip />
         <el-table-column label="状态" width="100">

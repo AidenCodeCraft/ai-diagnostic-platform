@@ -41,7 +41,14 @@
         <el-table-column type="selection" :width="colWidths.selection" />
         <el-table-column prop="id" label="ID" :width="colWidths.id" />
         <el-table-column prop="username" label="用户名" :width="colWidths.username" show-overflow-tooltip />
-        <el-table-column prop="title" label="对话标题" :width="colWidths.title" show-overflow-tooltip />
+        <el-table-column prop="title" label="对话标题" :width="colWidths.title" show-overflow-tooltip>
+          <template #default="{ row }">
+            <!-- 点标题直接查看：与行内「更多 → 查看」共用 handleRowAction，只有一处实现 -->
+            <span class="cell-link" role="button" tabindex="0" @click="handleRowAction('view', row)"
+              @keydown.enter.prevent="handleRowAction('view', row)"
+              @keydown.space.prevent="handleRowAction('view', row)">{{ row.title }}</span>
+          </template>
+        </el-table-column>
         <el-table-column prop="model" label="LLM模型" :width="colWidths.model" show-overflow-tooltip />
         <el-table-column label="对话状态" :width="colWidths.status">
           <template #default="{ row }">

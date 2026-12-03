@@ -14,7 +14,14 @@
       <el-tab-pane :label="'待我审核 (' + pendingTotal + ')'" name="pending">
         <el-table :data="pending" stripe v-loading="loading">
           <el-table-column prop="id" label="ID" width="70" />
-          <el-table-column prop="question" label="问题" min-width="220" show-overflow-tooltip />
+          <el-table-column prop="question" label="问题" min-width="220" show-overflow-tooltip>
+            <template #default="{ row }">
+              <!-- 点问题直接看详情：与行内「更多 → 详情」共用 onPendingAction，只有一处实现 -->
+              <span class="cell-link" role="button" tabindex="0" @click="onPendingAction('detail', row)"
+                @keydown.enter.prevent="onPendingAction('detail', row)"
+                @keydown.space.prevent="onPendingAction('detail', row)">{{ row.question }}</span>
+            </template>
+          </el-table-column>
           <el-table-column prop="category" label="类别" width="110">
             <template #default="{ row }">{{ row.category || '—' }}</template>
           </el-table-column>
@@ -68,7 +75,14 @@
         </div>
         <el-table :data="recheck" stripe v-loading="loading">
           <el-table-column prop="id" label="ID" width="70" />
-          <el-table-column prop="question" label="问题" min-width="240" show-overflow-tooltip />
+          <el-table-column prop="question" label="问题" min-width="240" show-overflow-tooltip>
+            <template #default="{ row }">
+              <!-- 点问题直接看详情：与行内「更多 → 详情」共用 onRecheckAction，只有一处实现 -->
+              <span class="cell-link" role="button" tabindex="0" @click="onRecheckAction('detail', row)"
+                @keydown.enter.prevent="onRecheckAction('detail', row)"
+                @keydown.space.prevent="onRecheckAction('detail', row)">{{ row.question }}</span>
+            </template>
+          </el-table-column>
           <el-table-column prop="category" label="类别" width="110">
             <template #default="{ row }">{{ row.category || '—' }}</template>
           </el-table-column>
@@ -114,7 +128,14 @@
         </div>
         <el-table :data="allItems" stripe v-loading="loading">
           <el-table-column prop="id" label="ID" width="70" />
-          <el-table-column prop="question" label="问题" min-width="240" show-overflow-tooltip />
+          <el-table-column prop="question" label="问题" min-width="240" show-overflow-tooltip>
+            <template #default="{ row }">
+              <!-- 点问题直接看详情：与行内「更多 → 详情」共用 onAllAction，只有一处实现 -->
+              <span class="cell-link" role="button" tabindex="0" @click="onAllAction('detail', row)"
+                @keydown.enter.prevent="onAllAction('detail', row)"
+                @keydown.space.prevent="onAllAction('detail', row)">{{ row.question }}</span>
+            </template>
+          </el-table-column>
           <el-table-column prop="category" label="类别" width="110">
             <template #default="{ row }">{{ row.category || '—' }}</template>
           </el-table-column>
