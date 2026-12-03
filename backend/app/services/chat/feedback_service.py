@@ -195,6 +195,11 @@ class FeedbackService:
         上仍待审核的旧记录置为已驳回，避免审核队列堆积重复项。
         """
         kind = KIND_HELPFUL if kind == KIND_HELPFUL else KIND_NOT_HELPFUL
+        # message_id 指向 chat_messages.id（数据库主键）。前端曾经把毫秒时间戳
+        # 当 id 传上来，超 int32 会让 INSERT 抛 NumericValueOutOfRange 变成 500，
+        # 这里统一兜成「未关联消息」，反馈照常入库。
+        if message_id is not None and not (-2_147_483_648 <= message_id <= 2_147_483_647):
+            message_id = None
         question, answer = self._snapshot_context(session_id, message_id)
 
         if kind == KIND_HELPFUL:

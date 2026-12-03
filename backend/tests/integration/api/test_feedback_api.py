@@ -131,6 +131,53 @@ def test_feedback_rejects_bad_kind(client, admin_headers):
     assert resp.status_code == 400
 
 
+def test_feedback_ignores_millisecond_timestamp_message_id(client, admin_headers):
+    """前端曾把 `Date.now()` 的 13 位时间戳当消息 ID 传上来。
+
+    `answer_feedbacks.message_id` 是 PostgreSQL INTEGER（上限 2147483647），
+    直接落库会抛 NumericValueOutOfRange，接口变成 500、反馈丢失。
+    修复后越界值按「未关联消息」处理，反馈照常写入并返回 2xx。
+    """
+    session_id, _, _ = _seed_session_with_messages()
+    overflow = 1796265587323  # 13 位毫秒时间戳，必然超出 int32
+
+    resp = client.post(
+        f"{CHAT}",
+        json={
+            "kind": "not_helpful",
+            "session_id": session_id,
+            "message_id": overflow,
+            "type_code": "analysis_wrong",
+        },
+        headers=admin_headers,
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["ok"] is True
+    assert body["kind"] == "not_helpful"
+
+    # 反馈确实落库，且 message_id 被兜成 NULL 而不是溢出值
+    db = session_module.create_session()
+    try:
+        from app.models.chat.feedback import AnswerFeedback
+
+        record = db.query(AnswerFeedback).filter(AnswerFeedback.id == body["id"]).one()
+        assert record.message_id is None
+        assert record.session_id == session_id
+    finally:
+        db.close()
+
+
+def test_feedback_rejects_non_integer_message_id(client, admin_headers):
+    resp = client.post(
+        f"{CHAT}",
+        json={"kind": "helpful", "message_id": "abc"},
+        headers=admin_headers,
+    )
+    assert resp.status_code == 400
+    assert "整数" in resp.json()["detail"]
+
+
 def test_stats_reports_top_type_and_trends(client, admin_headers):
     for index in range(3):
         session_id, _, message_id = _seed_session_with_messages(f"会话 {index}")

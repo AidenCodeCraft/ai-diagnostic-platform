@@ -777,9 +777,30 @@ function likeMessage(msg: any) {
     submitFeedback({
       kind: 'helpful',
       session_id: props.chatId ?? msg.session_id ?? null,
-      message_id: msg._persisted ? msg.id : (msg.id ?? null),
+      message_id: feedbackMessageId(msg),
     }).catch(e => console.warn('[likeMessage] stats persist failed:', e))
   }
+}
+
+/**
+ * 反馈关联的消息主键。
+ *
+ * 优先取后端行 ID（`_dbId`，加载历史或保存成功后才会有）；没有时回退到
+ * `msg.id`，但**只接受 PostgreSQL INTEGER 范围内的值**。
+ *
+ * 为什么必须限幅：前端渲染时用的是 `Date.now()` 生成的 13 位毫秒时间戳，
+ * 直接写进 `answer_feedbacks.message_id`（int4，上限 2147483647）会抛
+ * `NumericValueOutOfRange`，接口 500、反馈丢失。
+ */
+const INT32_MAX = 2_147_483_647
+
+function feedbackMessageId(msg: any): number | null {
+  const raw = msg?._dbId ?? msg?.id
+  if (raw == null) return null
+  const value = Number(raw)
+  if (!Number.isFinite(value)) return null
+  if (!Number.isInteger(value) || value <= 0 || value > INT32_MAX) return null
+  return value
 }
 
 function dislikeMessage(msg: any) {
@@ -842,7 +863,7 @@ async function submitDislikeFeedback() {
     await submitFeedback({
       kind: 'not_helpful',
       session_id: props.chatId ?? msg.session_id ?? null,
-      message_id: msg._persisted ? msg.id : (msg.id ?? null),
+      message_id: feedbackMessageId(msg),
       type_code: feedbackDialog.typeCode,
       content: feedbackDialog.content.trim() || null,
     })

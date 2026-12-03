@@ -15,10 +15,16 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db_session, require_auth
+from app.core.logging_config import get_logger
 from app.models.chat.feedback import KIND_HELPFUL, KIND_NOT_HELPFUL
 from app.services.chat.feedback_service import FeedbackService
 
+logger = get_logger(__name__)
+
 router = APIRouter(prefix="/feedbacks", tags=["feedbacks"])
+
+# PostgreSQL INTEGER 的上限；超出必然被数据库拒绝（NumericValueOutOfRange）
+_INT32_MAX = 2_147_483_647
 
 
 @router.get("/types")
@@ -57,6 +63,16 @@ def submit_feedback(
         raise HTTPException(
             status_code=400, detail="session_id / message_id 必须为整数",
         ) from exc
+
+    # message_id 必须是数据库里的消息主键（PostgreSQL INTEGER，32 位）。
+    # 前端早期会把 `Date.now()` 生成的毫秒时间戳当 id 传上来（13 位），
+    # 直接 INSERT 会触发 `NumericValueOutOfRange` 变成 500；这里统一兜成
+    # 「未关联消息」，让反馈照常入库，由服务层再挡一次（双保险）。
+    if message_id is not None and not (0 < message_id <= _INT32_MAX):
+        logger.warning(
+            "feedback: message_id out of int32 range, ignored (message_id=%s)", message_id,
+        )
+        message_id = None
 
     return FeedbackService(db).submit(
         user_id=user_id,

@@ -132,14 +132,39 @@ describe('质量统计页工具栏', () => {
 })
 
 describe('趋势图改版', () => {
-  it('渲染面积图与折线，不再是旧版虚线网格', async () => {
+  it('改为与运行监控一致的柱列图，每个区间两根柱', async () => {
     const wrapper = mountStats()
     await flushPromises()
 
-    expect(wrapper.findAll('.trend-svg .line').length).toBe(2)
-    expect(wrapper.findAll('.trend-svg .area').length).toBe(2)
-    // 网格线改为极简实线：不再使用 stroke-dasharray 虚线
-    expect(wrapper.find('.trend-svg').html()).not.toContain('stroke-dasharray="3 4"')
+    // 三个区间 → 三列；每列蓝橙各一柱
+    expect(wrapper.findAll('.trend .trend-col').length).toBe(3)
+    expect(wrapper.findAll('.trend .trend-bar.helpful').length).toBe(3)
+    expect(wrapper.findAll('.trend .trend-bar.not-helpful').length).toBe(3)
+    // 不再有 SVG 折线
+    expect(wrapper.find('.trend-svg').exists()).toBe(false)
+  })
+
+  it('横轴刻度和数据点等距，区间与标签一一对应', async () => {
+    const wrapper = mountStats()
+    await flushPromises()
+
+    const cols = wrapper.findAll('.trend .trend-col')
+    // 抽稀步长 = ceil(3/12) = 1，所以三个区间都出标签
+    expect(cols.length).toBe(3)
+    expect(cols[0].find('.trend-label').text()).toBe('11-01')
+    expect(cols[1].find('.trend-label').text()).toBe('11-02')
+    expect(cols[2].find('.trend-label').text()).toBe('11-03')
+  })
+
+  it('柱高按两个系列共用的比例尺计算，0 值保留底线', async () => {
+    const wrapper = mountStats()
+    await flushPromises()
+
+    const cols = wrapper.findAll('.trend .trend-col')
+    // 峰值 4（11-02 有帮助）→ 100%；11-01 有帮助 2 → 50%；11-02 无帮助 0 → 2px
+    expect(cols[1].find('.trend-bar.helpful').attributes('style')).toContain('height: 100%')
+    expect(cols[0].find('.trend-bar.helpful').attributes('style')).toContain('height: 50%')
+    expect(cols[1].find('.trend-bar.not-helpful').attributes('style')).toContain('height: 2px')
   })
 
   it('图例给出两组累计值，便于快速读数', async () => {
@@ -154,77 +179,52 @@ describe('趋势图改版', () => {
     expect(legend.text()).toContain('4')
   })
 
-  it('没有悬浮时隐藏提示，悬浮后展示当日明细', async () => {
+  it('悬浮某列时提示该列区间与数值，移出即隐藏', async () => {
     const wrapper = mountStats()
     await flushPromises()
 
     expect(wrapper.find('.chart-tooltip').exists()).toBe(false)
 
-    // jsdom 的 getBoundingClientRect 恒为 0，这里给出真实尺寸以便反算 hover 索引
-    const wrapEl = wrapper.find('.trend-wrap').element as HTMLElement
-    wrapEl.getBoundingClientRect = () => ({
-      left: 0, top: 0, width: 720, height: 240,
-      right: 720, bottom: 240, x: 0, y: 0,
-      toJSON: () => ({}),
-    }) as DOMRect
-
-    const svg = wrapper.find('.trend-svg')
-    await svg.trigger('mousemove', { clientX: 300, clientY: 100 })
+    const cols = wrapper.findAll('.trend .trend-col')
+    await cols[2].trigger('mouseenter')
     await flushPromises()
 
     const tooltip = wrapper.find('.chart-tooltip')
     expect(tooltip.exists()).toBe(true)
+    expect(tooltip.find('.tooltip-date').text()).toBe('2026-11-03')
     expect(tooltip.text()).toContain('有帮助')
     expect(tooltip.text()).toContain('无帮助')
 
-    await svg.trigger('mouseleave')
+    await cols[2].trigger('mouseleave')
     await flushPromises()
     expect(wrapper.find('.chart-tooltip').exists()).toBe(false)
   })
 
-  it('悬停提示的日期与该位置最近数据点一致', async () => {
+  it('悬停提示跟随被悬停的那一列，不会串到相邻区间', async () => {
     const wrapper = mountStats()
     await flushPromises()
 
-    const wrapEl = wrapper.find('.trend-wrap').element as HTMLElement
-    wrapEl.getBoundingClientRect = () => ({
-      left: 0, top: 0, width: 720, height: 240,
-      right: 720, bottom: 240, x: 0, y: 0,
-      toJSON: () => ({}),
-    }) as DOMRect
-
-    const svg = wrapper.find('.trend-svg')
-    // 三个数据点在 padLeft=8 … width-padRight=712 之间等距分布：
-    // i=0 → x=8, i=1 → x=360, i=2 → x=712。
-    // 取 x≈700 时应当命中最后一天 2026-11-03（而非按比例四舍五入到别的日期）。
-    await svg.trigger('mousemove', { clientX: 700, clientY: 100 })
-    await flushPromises()
-    expect(wrapper.find('.chart-tooltip .tooltip-date').text()).toBe('2026-11-03')
-
-    await svg.trigger('mousemove', { clientX: 44, clientY: 100 })
+    const cols = wrapper.findAll('.trend .trend-col')
+    await cols[0].trigger('mouseenter')
     await flushPromises()
     expect(wrapper.find('.chart-tooltip .tooltip-date').text()).toBe('2026-11-01')
+
+    await cols[0].trigger('mouseleave')
+    await cols[1].trigger('mouseenter')
+    await flushPromises()
+    expect(wrapper.find('.chart-tooltip .tooltip-date').text()).toBe('2026-11-02')
   })
 
-  it('折线平铺整个显示区域，且 viewBox 与容器等比拉伸', async () => {
-    const wrapper = mountStats()
-    await flushPromises()
-
-    const svg = wrapper.find('.trend-svg')
-    // preserveAspectRatio="none"：容器宽高比与 viewBox 不同时不再居中留白
-    expect(svg.attributes('preserveAspectRatio')).toBe('none')
-
-    // 网格线横向铺满，不再从 padLeft 内缩到 width-padRight
-    const grid = svg.findAll('.grid-line')
-    expect(grid.length).toBeGreaterThan(0)
-    expect(grid[0].attributes('x1')).toBe('0')
-    expect(grid[0].attributes('x2')).toBe(svg.attributes('width'))
-  })
-
-  it('工具栏给出当前粒度提示', async () => {
-    const wrapper = mountStats()
-    await flushPromises()
-    expect(wrapper.find('.toolbar-hint').text()).toContain('按天')
+  it('刻度与提示文字不小于 12px，保证可读性', async () => {
+    // scoped 样式在 jsdom 里不参与计算，这里直接约束源码声明
+    const { readFileSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    const src = readFileSync(resolve(process.cwd(), 'src/views/admin/Stats.vue'), 'utf-8')
+    for (const selector of ['\\.trend-label', '\\.chart-tooltip', '\\.legend ']) {
+      const block = new RegExp(`${selector}\\s*\\{[^}]*font-size:\\s*(\\d+)px`).exec(src)
+      expect(block, `${selector} 缺少 font-size 声明`).toBeTruthy()
+      expect(Number(block![1]), `${selector} 字号小于 12px`).toBeGreaterThanOrEqual(12)
+    }
   })
 
   it('没有数据时提示为空而不是画出空坐标轴', async () => {
@@ -232,7 +232,20 @@ describe('趋势图改版', () => {
     const wrapper = mountStats()
     await flushPromises()
     expect(wrapper.find('.empty-hint').text()).toContain('暂无数据')
-    expect(wrapper.find('.trend-svg').exists()).toBe(false)
+    expect(wrapper.find('.trend').exists()).toBe(false)
+  })
+
+  it('页脚快照时间与运行监控同款，且不带时区后缀', async () => {
+    const wrapper = mountStats()
+    await flushPromises()
+
+    const foot = wrapper.find('.foot')
+    expect(foot.exists()).toBe(true)
+    expect(foot.text()).toContain('快照时间：')
+    expect(foot.text()).not.toContain('UTC')
+    // 旧的「粒度：…更新于 …」整段已删除
+    expect(wrapper.find('.monitor-toolbar').text()).not.toContain('粒度')
+    expect(wrapper.find('.monitor-toolbar').text()).not.toContain('更新于')
   })
 })
 
