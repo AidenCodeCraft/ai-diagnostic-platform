@@ -10,12 +10,11 @@
         <template #prefix><el-icon><Search /></el-icon></template>
       </el-input>
       <el-button type="primary" @click="openCreate">新增用户</el-button>
-      <div class="toolbar-total">共 {{ total }} 个用户</div>
     </div>
 
     <!-- 用户表格 -->
     <div class="users-table-wrap">
-      <el-table :data="users" stripe v-loading="loading">
+      <el-table :data="users" stripe v-loading="loading" row-key="id">
         <el-table-column prop="id" label="ID" width="70" />
         <el-table-column prop="username" label="用户名" width="140" />
         <el-table-column prop="organization" label="企业/单位" min-width="160">
@@ -23,6 +22,19 @@
         </el-table-column>
         <el-table-column prop="role" label="角色" width="90">
           <template #default="{ row }">{{ roleLabel(row.role) }}</template>
+        </el-table-column>
+        <!-- 权限列：展示「角色默认 + 额外配置」合并后的摘要，点文字进入该用户的独立权限配置 -->
+        <el-table-column label="权限" width="150" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span
+              class="cell-link"
+              role="button"
+              tabindex="0"
+              @click="handleRowAction('permissions', row)"
+              @keydown.enter.prevent="handleRowAction('permissions', row)"
+              @keydown.space.prevent="handleRowAction('permissions', row)"
+            >{{ permissionLabel(row) }}</span>
+          </template>
         </el-table-column>
         <el-table-column prop="is_active" label="状态" width="80">
           <template #default="{ row }">
@@ -40,8 +52,9 @@
               </button>
               <template #dropdown>
                 <el-dropdown-menu>
-                  <el-dropdown-item command="edit">✏️ 编辑</el-dropdown-item>
-                  <el-dropdown-item v-if="isDeveloper" command="delete" divided style="color:var(--chat-popup-danger-hover-text)">🗑️ 删除</el-dropdown-item>
+                  <el-dropdown-item command="permissions">🔐 权限</el-dropdown-item>
+                  <el-dropdown-item command="edit" divided>✏️ 编辑</el-dropdown-item>
+                  <el-dropdown-item v-if="isDeveloper" command="delete" style="color:var(--chat-popup-danger-hover-text)">🗑️ 删除</el-dropdown-item>
                 </el-dropdown-menu>
               </template>
             </el-dropdown>
@@ -50,14 +63,22 @@
       </el-table>
     </div>
 
-    <!-- 分页 -->
-    <el-pagination
-      v-if="total > pageSize"
-      style="margin-top:16px;justify-content:center"
-      background layout="prev,pager,next"
-      :total="total" :page-size="pageSize"
-      v-model:current-page="page" @change="fetchUsers"
-    />
+    <!-- 分页：与「对话内容」同一版式（总数在分页条左侧，支持每页条数切换） -->
+    <div class="conv-pager">
+      <el-pagination
+        background
+        layout="slot, prev, pager, sizes, next"
+        :total="total"
+        :page-size="pageSize"
+        :page-sizes="PAGE_SIZES"
+        :current-page="page"
+        :pager-count="7"
+        @size-change="onPageSizeChange"
+        @current-change="onPageChange"
+      >
+        <span class="pager-total">共 {{ total }} 个用户</span>
+      </el-pagination>
+    </div>
 
     <!-- 新增 / 编辑 弹窗（共用） -->
     <el-dialog
@@ -99,12 +120,71 @@
         <el-button type="primary" :loading="submitting" @click="handleSubmit">{{ dialogMode === 'create' ? '创建' : '保存' }}</el-button>
       </template>
     </el-dialog>
+
+    <!-- 独立权限配置：页面内侧边详情区（与「对话内容」查看同一交互，不使用弹窗） -->
+    <AdminDetailDrawer
+      v-model="permVisible"
+      title="权限配置"
+      :subtitle="permSubtitle"
+      storage-key="dsh:userPermissionDrawerWidth"
+      :preferred-width="640"
+      :min-width="480"
+      :loading="permLoading"
+      @closed="onPermClosed"
+    >
+      <div v-if="perm" class="perm-body">
+        <p class="perm-hint">
+          角色只提供<strong>默认权限</strong>；下面的勾选可以在此之上单独加授或收回（与角色默认不同的项会单独保存）。
+          保存后立即生效，用户下次请求即按新权限校验。开发者角色默认拥有全部权限，不可单独配置。
+        </p>
+
+        <table class="perm-table">
+          <thead>
+            <tr>
+              <th class="perm-module">模块</th>
+              <th v-for="act in perm.actions" :key="act.key">{{ act.label }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="mod in perm.modules" :key="mod.key">
+              <td class="perm-module">
+                <div class="perm-module-name">{{ mod.label }}</div>
+                <div class="perm-module-desc">{{ mod.description }}</div>
+              </td>
+              <td v-for="act in perm.actions" :key="act.key" class="perm-cell">
+                <el-checkbox
+                  v-model="editMatrix[mod.key][act.key]"
+                  :disabled="!perm.editable || permSaving"
+                />
+                <span v-if="isOverridden(mod.key, act.key)" class="perm-tag" :class="cellSourceClass(mod.key, act.key)">
+                  {{ cellSourceLabel(mod.key, act.key) }}
+                </span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+
+        <div class="perm-foot">
+          <el-button @click="resetToRoleDefault" :disabled="!perm.editable || permSaving">
+            全部恢复角色默认
+          </el-button>
+          <el-button
+            type="primary"
+            :loading="permSaving"
+            :disabled="!perm.editable"
+            @click="savePermissions"
+          >保存</el-button>
+        </div>
+      </div>
+    </AdminDetailDrawer>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, onMounted, computed } from 'vue'
 import { adminApi, UserInfo } from '@/api/admin'
+import type { UserPermissionMatrix } from '@/api/admin'
+import AdminDetailDrawer from '@/components/admin/AdminDetailDrawer.vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
 import { useUserStore } from '@/stores/user'
@@ -115,7 +195,10 @@ const isDeveloper = computed(() => userStore.user?.role === 'developer')
 const users = ref<UserInfo[]>([])
 const loading = ref(false)
 const page = ref(1)
-const pageSize = 20
+/** 默认每页条数（与「对话内容」页一致） */
+const pageSize = ref(10)
+/** 每页条数可选项（与「对话内容」页一致） */
+const PAGE_SIZES = [10, 50, 100]
 const total = ref(0)
 const searchText = ref('')
 
@@ -127,11 +210,47 @@ const submitting = ref(false)
 const generatingPwd = ref(false)
 const form = ref({ username: '', password: '', role: 'user', organization: '', is_active: true })
 
+// ── 权限配置抽屉 ─────────────────────────────────────────────
+const permVisible = ref(false)
+const permLoading = ref(false)
+const permSaving = ref(false)
+const perm = ref<UserPermissionMatrix | null>(null)
+/** 正在编辑的矩阵（模块 → 动作 → 是否勾选）；提交时整体折算成增量 */
+const editMatrix = ref<Record<string, Record<string, boolean>>>({})
+
+const permSubtitle = computed(() => {
+  if (!perm.value) return ''
+  return `${perm.value.username} · ${roleLabel(perm.value.role)} · ${perm.value.summary.label}`
+})
+
 function roleLabel(r: string) {
   if (r === 'developer') return '开发'
   if (r === 'admin') return '管理员'
   if (r === 'user') return '用户'
   return r
+}
+
+/** 「权限」列的展示文本：优先用后端算好的摘要 */
+function permissionLabel(row: UserInfo) {
+  const summary = row.permission_summary
+  if (summary?.label) return summary.label
+  if (row.role === 'developer') return '全部权限'
+  return '角色默认'
+}
+
+/** 该格是否被单独覆盖（与角色默认不同） */
+function isOverridden(module: string, action: string): boolean {
+  const base = perm.value?.role_defaults?.[module]?.[action]
+  return !!editMatrix.value[module]?.[action] !== !!base
+}
+
+/** 覆盖方向：授予（绿）/ 收回（红）—— isOverridden 为真时当前值必与角色默认相反 */
+function cellSourceClass(module: string, action: string): string {
+  return editMatrix.value[module]?.[action] ? 'is-granted' : 'is-revoked'
+}
+
+function cellSourceLabel(_module?: string, _action?: string): string {
+  return '单独设置'
 }
 
 function generatePassword() {
@@ -184,21 +303,104 @@ function formatTime(ts: string) { if (!ts) return ''; try { return _uTimeFmt.for
 async function fetchUsers() {
   loading.value = true
   try {
-    const params: any = { page: page.value, page_size: pageSize }
+    const params: any = { page: page.value, page_size: pageSize.value }
     if (searchText.value) params.search = searchText.value
     const { data } = await adminApi.listUsers(params)
     users.value = data.items
     total.value = data.total
+    page.value = data.page || page.value
   } catch { users.value = []; total.value = 0 } finally { loading.value = false }
 }
 
 function doSearch() { page.value = 1; fetchUsers() }
+
+function onPageChange(next: number) {
+  if (!Number.isFinite(next) || next < 1 || next === page.value) return
+  page.value = next
+  fetchUsers()
+}
+
+function onPageSizeChange(next: number) {
+  const size = PAGE_SIZES.includes(next) ? next : 10
+  if (size === pageSize.value) return
+  pageSize.value = size
+  // 改变每页条数后回到第 1 页，避免落在空页上
+  page.value = 1
+  fetchUsers()
+}
+
+async function openPermissions(row: UserInfo) {
+  permVisible.value = true
+  permLoading.value = true
+  perm.value = null
+  editMatrix.value = {}
+  try {
+    const { data } = await adminApi.getUserPermissions(row.id)
+    perm.value = data
+    const matrix: Record<string, Record<string, boolean>> = {}
+    for (const mod of data.modules) {
+      matrix[mod.key] = {}
+      for (const act of data.actions) {
+        matrix[mod.key][act.key] = !!data.effective?.[mod.key]?.[act.key]
+      }
+    }
+    editMatrix.value = matrix
+  } catch (e: any) {
+    ElMessage.error(e.response?.data?.detail || '读取权限失败')
+    permVisible.value = false
+  } finally {
+    permLoading.value = false
+  }
+}
+
+function onPermClosed() {
+  perm.value = null
+  editMatrix.value = {}
+}
+
+/** 把勾选矩阵整体恢复成角色默认 */
+function resetToRoleDefault() {
+  if (!perm.value) return
+  const matrix: Record<string, Record<string, boolean>> = {}
+  for (const mod of perm.value.modules) {
+    matrix[mod.key] = {}
+    for (const act of perm.value.actions) {
+      matrix[mod.key][act.key] = !!perm.value.role_defaults?.[mod.key]?.[act.key]
+    }
+  }
+  editMatrix.value = matrix
+}
+
+async function savePermissions() {
+  if (!perm.value || !perm.value.editable) return
+  permSaving.value = true
+  try {
+    const { data } = await adminApi.saveUserPermissions(perm.value.user_id, editMatrix.value)
+    perm.value = data
+    const matrix: Record<string, Record<string, boolean>> = {}
+    for (const mod of data.modules) {
+      matrix[mod.key] = {}
+      for (const act of data.actions) {
+        matrix[mod.key][act.key] = !!data.effective?.[mod.key]?.[act.key]
+      }
+    }
+    editMatrix.value = matrix
+    ElMessage.success('权限已保存')
+    fetchUsers()
+  } catch (e: any) {
+    ElMessage.error(e.response?.data?.detail || '保存权限失败')
+  } finally {
+    permSaving.value = false
+  }
+}
 
 function handleRowAction(cmd: string, row: UserInfo) {
   if (cmd === 'edit') {
     openEdit(row)
   } else if (cmd === 'delete') {
     handleDelete(row)
+  } else if (cmd === 'permissions') {
+    openPermissions(row)
   }
 }
 
@@ -276,11 +478,35 @@ onMounted(fetchUsers)
 
 <style scoped>
 .users-toolbar { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
-.toolbar-total { margin-left: auto; font-size: 13px; color: var(--chat-source-muted); }
 
 .users-table-wrap { background: var(--chat-popup-bg); border: 1px solid var(--chat-popup-border); border-radius: 10px; overflow: hidden; }
+
+/* 分页区：与「对话内容」一致（贴右、总数在左侧 slot） */
+.conv-pager { display: flex; justify-content: flex-end; align-items: center; gap: 12px; margin-top: 16px; flex-wrap: wrap; }
+.pager-total { margin-right: 12px; font-size: 13px; color: var(--chat-source-muted); line-height: 32px; }
 
 /* 更多按钮 */
 .row-more-btn { width: 28px; height: 28px; border-radius: 6px; border: none; background: transparent; color: var(--chat-copy-text); cursor: pointer; display: flex; align-items: center; justify-content: center; transition: background 0.12s; }
 .row-more-btn:hover { background: var(--chat-sidebar-icon-hover-bg); color: var(--chat-sidebar-icon-hover); }
+
+/* ── 权限配置抽屉正文 ─────────────────────────────────── */
+.perm-body { display: flex; flex-direction: column; gap: 16px; }
+.perm-hint { margin: 0; font-size: 12px; line-height: 1.7; color: var(--chat-source-muted); }
+
+.perm-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.perm-table th,
+.perm-table td { border-bottom: 1px solid var(--chat-popup-border); padding: 10px 8px; text-align: center; }
+.perm-table thead th { font-weight: 600; color: var(--chat-layout-text); font-size: 12px; }
+.perm-table th.perm-module,
+.perm-table td.perm-module { text-align: left; width: 46%; }
+.perm-module-name { font-weight: 600; color: var(--chat-layout-text); }
+.perm-module-desc { margin-top: 2px; font-size: 11px; color: var(--chat-source-muted); }
+.perm-cell { vertical-align: middle; }
+
+/* 与角色默认不同的格子打标记，避免管理员误以为是角色自带 */
+.perm-tag { display: block; margin-top: 2px; font-size: 10px; line-height: 1.4; }
+.perm-tag.is-granted { color: var(--el-color-success); }
+.perm-tag.is-revoked { color: var(--el-color-danger); }
+
+.perm-foot { display: flex; justify-content: flex-end; gap: 8px; padding-top: 4px; }
 </style>

@@ -73,6 +73,7 @@ def _serialize_session(
     last_message_at,
     has_attachment: bool,
     message_count: int,
+    failed_message_count: int = 0,
 ) -> Dict[str, Any]:
     last_active = last_message_at or session.updated_at or session.created_at
     return {
@@ -86,6 +87,8 @@ def _serialize_session(
         "status_label": "已弃用" if session.is_deleted else "进行中",
         "has_attachment": bool(has_attachment),
         "message_count": message_count,
+        # 该会话中「回答生成失败」的消息数（可与角标口径对齐，便于定位待处理内容）
+        "failed_message_count": int(failed_message_count or 0),
         "last_active_at": _iso_utc(last_active),
         "created_at": _iso_utc(session.created_at),
     }
@@ -165,6 +168,7 @@ def list_conversations(
     last_times: Dict[int, Any] = {}
     attachment_sessions: set = set()
     counts: Dict[int, int] = {}
+    failed_counts: Dict[int, int] = {}
     if session_ids:
         rows = (
             db.query(
@@ -199,6 +203,16 @@ def list_conversations(
             .all()
         ):
             attachment_sessions.add(sid)
+        for sid, cnt in (
+            db.query(ChatMessage.session_id, func.count(ChatMessage.id))
+            .filter(
+                ChatMessage.session_id.in_(session_ids),
+                ChatMessage.status == "failed",
+            )
+            .group_by(ChatMessage.session_id)
+            .all()
+        ):
+            failed_counts[sid] = int(cnt)
 
     items = [
         _serialize_session(
@@ -207,10 +221,48 @@ def list_conversations(
             last_times.get(s.id),
             s.id in attachment_sessions,
             counts.get(s.id, 0),
+            failed_counts.get(s.id, 0),
         )
         for s in sessions
     ]
-    return {"items": items, "total": total, "page": page, "page_size": page_size}
+    return {
+        "items": items,
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        # 本次查询的数据快照时间（UTC ISO 串）。与「运行监控」的 generated_at、
+        # 黄金集的 snapshot_at 同源同格式，前端统一按本地时区格式化为
+        # YYYY-MM-DD HH:mm:ss 展示。
+        "snapshot_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+@router.get("/failed-count")
+def failed_message_count(db: Session = Depends(get_db_session)) -> Dict[str, Any]:
+    """「对话内容」菜单角标的取值来源：失败的消息条数。
+
+    口径说明（与前端角标的触发/消除条件一一对应）：
+
+    * **统计对象**：``chat_messages.status == 'failed'`` 的消息
+      （回答生成失败/超时，用户可在对话界面点重试），且所属会话未被软删除。
+    * **触发**：一旦某条回答落库为 failed，计数 +1，角标在 60 秒轮询内出现。
+    * **消除**：用户在对话界面重试成功（该消息 status 回到 ok）或会话被弃用/删除，
+      计数自动 -1；计数为 0 时角标隐藏（不置灰、不显示 0）。
+    * **不统计**：``analyses`` 里的失败分析任务 —— 那是「运行监控」的预处理链口径，
+      与本页列表（会话维度）无关，历史上误接在本角标上才会出现「有数字但列表里
+      找不到对应内容」。
+    """
+    total = (
+        db.query(func.count(ChatMessage.id))
+        .join(ChatSession, ChatSession.id == ChatMessage.session_id)
+        .filter(
+            ChatMessage.status == "failed",
+            ChatSession.is_deleted.is_(False),
+        )
+        .scalar()
+        or 0
+    )
+    return {"total": int(total)}
 
 
 @router.get("/{session_id}")

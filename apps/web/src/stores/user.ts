@@ -17,6 +17,20 @@ export interface UserInfo {
   is_active: boolean
   organization?: string | null
   created_at?: string | null
+  /** 用户在角色默认之外单独配置的权限增量（只含与角色默认不同的格子） */
+  permissions?: Record<string, Record<string, boolean>> | null
+  /** 权限摘要（后端计算的 granted/total/label 等，用于「权限」列展示） */
+  permission_summary?: PermissionSummary | null
+}
+
+/** 权限摘要（与 api/admin.ts 的 PermissionSummary 同形） */
+export interface PermissionSummary {
+  granted: number
+  total: number
+  added: number
+  removed: number
+  label: string
+  customized: boolean
 }
 
 function loadUserFromStorage(): UserInfo | null {

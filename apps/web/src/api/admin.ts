@@ -64,6 +64,48 @@ export interface UpdateUserParams {
   password?: string
 }
 
+/** 权限模块元数据（后台侧栏三大分组） */
+export interface PermissionModuleInfo {
+  key: string
+  label: string
+  description: string
+}
+
+/** 权限动作元数据（增 / 删 / 改 / 查） */
+export interface PermissionActionInfo {
+  key: string
+  label: string
+  description: string
+}
+
+/** 权限摘要（用于「权限」列的展示与抽屉头部） */
+export interface PermissionSummary {
+  granted: number
+  total: number
+  added: number
+  removed: number
+  label: string
+  customized: boolean
+}
+
+/** 单个用户的权限矩阵（GET /users/{id}/permissions） */
+export interface UserPermissionMatrix {
+  user_id: number
+  username: string
+  role: string
+  modules: PermissionModuleInfo[]
+  actions: PermissionActionInfo[]
+  /** 该角色默认拥有的权限（全量 3×4 布尔网格，便于前端对比来源） */
+  role_defaults: Record<string, Record<string, boolean>>
+  /** 用户单独配置的增量（只含与角色默认不同的格子） */
+  extra: Record<string, Record<string, boolean>>
+  /** 合并后的最终生效权限 */
+  effective: Record<string, Record<string, boolean>>
+  summary: PermissionSummary
+  /** 是否可编辑（开发者角色恒为 false） */
+  editable: boolean
+}
+
 /** 管理员统计信息 */
 export interface AdminStats {
   total_users: number
@@ -180,5 +222,19 @@ export const adminApi = {
   /** 删除用户 */
   deleteUser(userId: number) {
     return client.delete(`/users/${userId}`)
+  },
+
+  // ── 用户权限（角色默认 + 单用户额外配置） ──────────────────
+  /** 读取某用户的权限矩阵（含角色默认、额外配置、最终生效与摘要） */
+  getUserPermissions(userId: number) {
+    return client.get<UserPermissionMatrix>(`/users/${userId}/permissions`)
+  },
+
+  /** 保存某用户的额外权限（只提交与角色默认不同的格子，后端会再折算一次） */
+  saveUserPermissions(
+    userId: number,
+    permissions: Record<string, Record<string, boolean>>,
+  ) {
+    return client.put<UserPermissionMatrix>(`/users/${userId}/permissions`, { permissions })
   },
 }

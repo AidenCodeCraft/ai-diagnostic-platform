@@ -86,10 +86,17 @@
       </el-pagination>
     </div>
 
-    <!-- 查看 -->
-    <el-dialog v-model="viewVisible" class="admin-dialog" title="审核详情" width="760px" top="6vh">
-      <div v-if="viewLoading" class="empty-hint">加载中…</div>
-      <template v-else-if="current">
+    <!-- 查看：与「对话内容」一致，右侧滑出页面内详情区（不使用弹窗） -->
+    <AdminDetailDrawer
+      v-model="viewVisible"
+      title="审核详情"
+      :subtitle="viewSubtitle"
+      storage-key="dsh:auditDetailDrawerWidth"
+      :loading="viewLoading"
+      :preferred-width="720"
+      @closed="onViewClosed"
+    >
+      <template v-if="current">
         <div class="detail-meta">
           <span>类型：{{ current.type_label || '—' }}</span>
           <span>提交人：{{ current.username }}</span>
@@ -117,10 +124,7 @@
           <div class="detail-text">{{ current.knowledge_path_label }}</div>
         </div>
       </template>
-      <template #footer>
-        <el-button @click="viewVisible = false">关闭</el-button>
-      </template>
-    </el-dialog>
+    </AdminDetailDrawer>
 
     <!-- 编辑 -->
     <el-dialog v-model="editVisible" class="admin-dialog" title="编辑审核内容" width="680px" top="6vh">
@@ -217,6 +221,7 @@ import {
   type ApprovalCheck, type FeedbackType, type KnowledgePathNode, type ReviewItem,
 } from '@/api/feedback'
 import { renderMarkdown } from '@/utils/markdown'
+import AdminDetailDrawer from '@/components/admin/AdminDetailDrawer.vue'
 
 const items = ref<ReviewItem[]>([])
 const total = ref(0)
@@ -329,10 +334,17 @@ function handleRowAction(cmd: string, row: ReviewItem) {
   else if (cmd === 'reject') openReject(row)
 }
 
-// ── 查看 ───────────────────────────────────────────
+// ── 查看（右侧页面内详情区，与「对话内容」同一交互）─────
 const viewVisible = ref(false)
 const viewLoading = ref(false)
 const current = ref<ReviewItem | null>(null)
+
+/** 详情区副标题：类型 · 提交人 · 状态，一眼可见当前查看的是哪一条 */
+const viewSubtitle = computed(() => {
+  const row = current.value
+  if (!row) return ''
+  return [row.type_label || '—', row.username || '—', row.status_label || '—'].join(' · ')
+})
 
 async function openView(row: ReviewItem) {
   viewVisible.value = true
@@ -345,6 +357,12 @@ async function openView(row: ReviewItem) {
   } finally {
     viewLoading.value = false
   }
+}
+
+/** 详情区关闭后清空，避免下次打开先闪上一份内容 */
+function onViewClosed() {
+  current.value = null
+  viewLoading.value = false
 }
 
 // ── 编辑 ───────────────────────────────────────────

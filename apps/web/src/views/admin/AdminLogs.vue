@@ -2,7 +2,17 @@
   <div class="admin-page admin-conversations">
     <div class="page-head">
       <h2 class="page-title">对话内容</h2>
+      <div v-if="failedTotal > 0" class="head-actions">
+        <el-tag type="danger" effect="plain" size="small">
+          {{ failedTotal }} 条回答生成失败
+        </el-tag>
+      </div>
     </div>
+    <p class="page-hint">
+      左侧菜单上的数字角标表示<strong>回答生成失败的消息条数</strong>（对话状态无误、但该轮回答没生成成功）。
+      这类消息在下方列表里以「失败消息」列标出，打开对应会话即可看到并重试；重试成功或会话被弃用后角标自动减少，
+      计数为 0 时角标隐藏。
+    </p>
 
     <div class="conv-toolbar">
       <el-select
@@ -65,6 +75,14 @@
         <el-table-column label="附件" :width="colWidths.attach">
           <template #default="{ row }">{{ row.has_attachment ? '是' : '否' }}</template>
         </el-table-column>
+        <el-table-column label="失败消息" :width="colWidths.failed" align="center">
+          <template #default="{ row }">
+            <el-tag v-if="row.failed_message_count > 0" type="danger" size="small" effect="plain">
+              {{ row.failed_message_count }} 条
+            </el-tag>
+            <span v-else class="muted-cell">—</span>
+          </template>
+        </el-table-column>
         <el-table-column label="操作" :width="colWidths.action" fixed="right" align="center">
           <template #default="{ row }">
             <el-dropdown trigger="click" @command="(cmd: string) => handleRowAction(cmd, row)">
@@ -91,6 +109,7 @@
     <div v-if="!loading && items.length === 0" class="empty-hint">暂无对话记录</div>
 
     <div class="conv-pager">
+      <span class="snapshot-time">快照时间：{{ formatUtcDateTime(snapshotAt) }}</span>
       <el-pagination
         background
         layout="slot, prev, pager, sizes, next"
@@ -161,6 +180,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
 import ConversationPreview from '@/components/admin/ConversationPreview.vue'
 import { adminApi } from '@/api/admin'
+import { formatUtcDateTime } from '@/utils/format'
 import {
   adminConversationApi,
   type AdminConversationDetail,
@@ -173,6 +193,12 @@ const total = ref(0)
 const page = ref(1)
 const pageSize = ref(10)
 const PAGE_SIZES = [10, 50, 100]
+/** 本次列表查询的数据快照时间（后端返回的 UTC ISO 串） */
+const snapshotAt = ref<string | null>(null)
+/** 当前筛选结果里的失败消息总数（仅用于页头提示条） */
+const failedTotal = computed(() =>
+  items.value.reduce((sum, row) => sum + (Number(row.failed_message_count) || 0), 0),
+)
 const loading = ref(false)
 const keyword = ref('')
 const statusFilter = ref<'active' | 'deleted' | ''>('')
@@ -255,16 +281,17 @@ const colWidths = computed(() => {
   const id = 64
   const status = 104
   const attach = 72
+  const failed = 84
   const action = 64
   const time = 168
-  const fixed = selection + id + status + attach + action + time
+  const fixed = selection + id + status + attach + failed + action + time
   const remaining = total - fixed
   /* 标题列：总宽 26%，限制 220~300；同时给用户名与模型列留出下限，避免模型名被挤没 */
   const title = Math.min(Math.max(Math.round(total * 0.26), 220), 300, remaining - 310)
   const rest = remaining - title
   const username = Math.max(120, Math.round(rest * 0.34))
   const model = rest - username
-  return { selection, id, username, title, model, status, time, attach, action }
+  return { selection, id, username, title, model, status, time, attach, failed, action }
 })
 
 let tableResizeObserver: ResizeObserver | null = null
@@ -302,6 +329,7 @@ async function fetchList(targetPage = page.value) {
     items.value = data?.items || []
     total.value = data?.total || 0
     page.value = data?.page || targetPage
+    snapshotAt.value = (data as any)?.snapshot_at || null
     lastRequest = { page: page.value, size: pageSize.value }
     selectedRows.value = []
     tableRef.value?.clearSelection?.()
@@ -529,11 +557,21 @@ onUnmounted(() => {
   margin-bottom: 16px;
 }
 
-/* 分页：贴在表格右下角，顺序为「共 N 个对话 / 上一页 / 页码 / 每页条数 / 下一页」 */
+/* 分页区：左侧快照时间、右侧分页控件（与「运行监控」「黄金集」同一版式） */
 .conv-pager {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   margin-top: 16px;
+  flex-wrap: wrap;
+}
+
+/* 快照时间：数据查询时刻，格式与「运行监控」一致（YYYY-MM-DD HH:mm:ss，无时区后缀） */
+.snapshot-time {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  line-height: 32px;
 }
 
 .pager-total {
@@ -541,6 +579,11 @@ onUnmounted(() => {
   font-size: 13px;
   color: var(--chat-source-muted);
   line-height: 32px;
+}
+
+/* 「失败消息」列的空值占位 */
+.muted-cell {
+  color: var(--chat-source-muted);
 }
 
 .conv-table-wrap {

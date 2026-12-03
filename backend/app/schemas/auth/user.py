@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 import re
@@ -48,6 +48,10 @@ class UserResponse(BaseModel):
     is_active: bool
     organization: Optional[str] = None
     created_at: Optional[datetime] = None
+    # 角色默认之外的额外权限（只含与角色默认不同的格子，空 = 完全跟随角色默认）
+    permissions: Optional[Dict[str, Dict[str, bool]]] = None
+    # 「权限」列的摘要（角色默认 + 额外配置合并后的可读描述），由接口层计算填充
+    permission_summary: Optional[Dict[str, Any]] = None
 
 
 class UserListResponse(BaseModel):
@@ -61,3 +65,48 @@ class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
     user: UserResponse
+
+
+class UserPermissionsUpdate(BaseModel):
+    """更新单用户的额外权限矩阵。
+
+    传入的是**完整生效矩阵**（``模块 → 动作 → bool``）；服务端与角色默认比对后，
+    只把不同的格子落进 ``users.permissions``，其余沿用角色默认。缺省的格子按
+    「沿用角色默认」处理，因此前端可以只提交有改动的部分。
+    """
+
+    permissions: Dict[str, Dict[str, bool]] = Field(default_factory=dict)
+
+    @field_validator("permissions")
+    @classmethod
+    def validate_shape(cls, v: Dict[str, Dict[str, bool]]) -> Dict[str, Dict[str, bool]]:
+        from app.services.auth.permission_service import ACTION_KEYS, MODULE_KEYS
+
+        if not isinstance(v, dict):
+            raise ValueError("permissions 必须是对象")
+        for module, cell in v.items():
+            if module not in MODULE_KEYS:
+                raise ValueError(f"未知模块：{module}")
+            if not isinstance(cell, dict):
+                raise ValueError(f"模块 {module} 必须是对象")
+            for action in cell:
+                if action not in ACTION_KEYS:
+                    raise ValueError(f"未知动作：{module}.{action}")
+        return v
+
+
+class UserPermissionsResponse(BaseModel):
+    """权限配置界面所需的完整载荷（角色默认 + 额外配置 + 最终生效）。"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    user_id: Optional[int] = None
+    username: Optional[str] = None
+    role: str = ""
+    modules: List[Dict[str, str]] = Field(default_factory=list)
+    actions: List[Dict[str, str]] = Field(default_factory=list)
+    role_defaults: Dict[str, Dict[str, bool]] = Field(default_factory=dict)
+    extra: Dict[str, Dict[str, bool]] = Field(default_factory=dict)
+    effective: Dict[str, Dict[str, bool]] = Field(default_factory=dict)
+    summary: Dict[str, Any] = Field(default_factory=dict)
+    editable: bool = True

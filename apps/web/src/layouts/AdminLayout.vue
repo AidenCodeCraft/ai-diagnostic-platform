@@ -44,7 +44,11 @@
               >
                 <svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" v-html="icons[item.icon]" />
                 <span class="menu-text">{{ item.title }}</span>
-                <span v-if="badgeOf(item.badge)" class="menu-badge">{{ badgeText(item.badge) }}</span>
+                <span
+                  v-if="badgeOf(item.badge)"
+                  class="menu-badge"
+                  :title="badgeTitle(item.badge)"
+                >{{ badgeText(item.badge) }}</span>
               </router-link>
             </div>
           </div>
@@ -88,7 +92,7 @@ const icons: Record<string, string> = {
   about: '<circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>',
 }
 
-/** 待办角标来源：logs=失败分析任务，audit=待审核的用户反馈，quality=待我审核样本 */
+/** 待办角标来源：logs=失败回答消息，audit=待审核的用户反馈，quality=待我审核样本 */
 type BadgeKey = 'logs' | 'audit' | 'quality'
 
 interface MenuItem {
@@ -165,7 +169,10 @@ let badgeTimer: number | undefined
 
 async function fetchBadges(): Promise<void> {
   const [failed, drafts, pending] = await Promise.allSettled([
-    client.get('/analyses', { params: { status: 'failed', page_size: 1 } }),
+    // 「对话内容」角标统计的是失败回答消息（列表里点开对应会话即可看到并处理），
+    // 不是 analyses 里失败的预处理任务 —— 后者属于「运行监控」口径，接在这里会
+    // 出现「有 1 条提示但列表里没有任何待处理内容」的错位。
+    client.get('/admin/conversations/failed-count'),
     client.get('/admin/feedbacks', { params: { status: 'pending', page_size: 1 } }),
     client.get('/quality/golden-samples/pending', { params: { page_size: 1 } }),
   ])
@@ -188,6 +195,22 @@ function badgeOf(key?: BadgeKey): number {
 function badgeText(key?: BadgeKey): string {
   const count = badgeOf(key)
   return count > 99 ? '99+' : String(count)
+}
+
+/**
+ * 角标的悬停说明：把「统计的是什么、怎么消掉」直接写在提示里，
+ * 免得出现「有 1 条数字但列表里找不到对应内容」的困惑。
+ */
+function badgeTitle(key?: BadgeKey): string {
+  const count = badgeOf(key)
+  if (!key || count <= 0) return ''
+  if (key === 'logs') {
+    return `${count} 条回答生成失败，在「对话内容」中打开对应会话即可查看并重试`
+  }
+  if (key === 'audit') {
+    return `${count} 条用户反馈待审核`
+  }
+  return `${count} 条黄金集样本待你审核`
 }
 
 // 进入页面时刷新一次，之后每 60 秒刷新，切换路由也刷新（刚操作完返回即更新）

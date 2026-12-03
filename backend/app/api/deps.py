@@ -98,3 +98,49 @@ def _require_role_user(*roles: str):
 
 require_admin_user = _require_role_user("admin", "developer")
 require_developer_user = _require_role_user("developer")
+
+
+def require_permission(module: str, action: str):
+    """FastAPI dependency factory — 按「模块 × 动作」判定细粒度权限。
+
+    权限来源是「角色默认档位 + 用户额外配置」的合并结果（见
+    ``app.services.auth.permission_service``），不是只看角色名。
+    ``admin``/``developer`` 默认即在各模块有权限，普通账号需由管理员在
+    「用户管理 → 权限」里逐项加授。
+
+    用法：``@router.get("", dependencies=[Depends(require_permission("runtime", "read"))])``
+    """
+
+    def dependency(
+        user_id: int = Depends(require_auth),
+        db: Session = Depends(get_db_session),
+    ) -> int:
+        from app.services.auth.permission_service import has_permission
+
+        user = db.query(User).filter(User.id == user_id).first()
+        if not user or not user.is_active:
+            raise HTTPException(status_code=401, detail="Authentication required")
+        if not has_permission(user.role, user.permissions, module, action):
+            raise HTTPException(status_code=403, detail="没有该模块的操作权限")
+        return user_id
+
+    return dependency
+
+
+def require_permission_user(module: str, action: str):
+    """同 ``require_permission``，但返回 User 对象（供审计记录操作人使用）。"""
+
+    def dependency(
+        user_id: int = Depends(require_auth),
+        db: Session = Depends(get_db_session),
+    ) -> User:
+        from app.services.auth.permission_service import has_permission
+
+        user = db.query(User).filter(User.id == user_id).first()
+        if not user or not user.is_active:
+            raise HTTPException(status_code=401, detail="Authentication required")
+        if not has_permission(user.role, user.permissions, module, action):
+            raise HTTPException(status_code=403, detail="没有该模块的操作权限")
+        return user
+
+    return dependency

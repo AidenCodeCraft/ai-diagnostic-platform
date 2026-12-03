@@ -239,3 +239,88 @@ def test_system_config_exposes_flag(client, admin_headers):
     resp = client.get("/api/v1/admin/config/system", headers=admin_headers)
     assert resp.status_code == 200
     assert resp.json()["allow_session_hard_delete"] is False
+
+
+# ── 列表快照时间与「失败消息」角标 ───────────────────────────
+
+
+def test_list_returns_snapshot_at(client, admin_headers, conversation_data):
+    """列表响应带 UTC 快照时间（左下角「快照时间」与运行监控同格式）。"""
+    resp = client.get("/api/v1/admin/conversations", headers=admin_headers)
+    body = resp.json()
+    snapshot = body.get("snapshot_at")
+    assert snapshot, "列表响应必须带 snapshot_at"
+    assert snapshot.endswith("+00:00")
+    # 可被前端 formatUtcDateTime 正常解析
+    datetime.fromisoformat(snapshot)
+
+
+def test_failed_message_count_counts_only_failed_messages(client, admin_headers, conversation_data):
+    """角标统计的是失败的回答消息，而不是 analyses 里的失败任务。"""
+    from app.database import session as session_module
+    from app.models import ChatMessage
+
+    base = client.get("/api/v1/admin/conversations/failed-count", headers=admin_headers)
+    assert base.status_code == 200
+    baseline = base.json()["total"]
+
+    session_id = conversation_data["session_id"]
+    db = session_module.SessionLocal()
+    try:
+        db.add(
+            ChatMessage(
+                session_id=session_id,
+                role="assistant",
+                content="",
+                status="failed",
+                error_message="模型调用超时",
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+
+    after = client.get("/api/v1/admin/conversations/failed-count", headers=admin_headers)
+    assert after.json()["total"] == baseline + 1
+
+    # 会话列表里该会话的失败数同步为 1，供「失败消息」列展示
+    items = client.get("/api/v1/admin/conversations", headers=admin_headers).json()["items"]
+    target = next(it for it in items if it["id"] == session_id)
+    assert target["failed_message_count"] == 1
+
+
+def test_failed_message_count_ignores_deprecated_sessions(
+    client, admin_headers, conversation_data
+):
+    """会话被弃用（软删除）后不再计入角标，这就是角标的「消除条件」之一。"""
+    from app.database import session as session_module
+    from app.models import ChatMessage
+
+    session_id = conversation_data["session_id"]
+    db = session_module.SessionLocal()
+    try:
+        db.add(
+            ChatMessage(
+                session_id=session_id,
+                role="assistant",
+                content="",
+                status="failed",
+                error_message="模型调用超时",
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+
+    before = client.get("/api/v1/admin/conversations/failed-count", headers=admin_headers)
+    assert before.json()["total"] >= 1
+
+    _mark_deleted(session_id)
+
+    after = client.get("/api/v1/admin/conversations/failed-count", headers=admin_headers)
+    assert after.json()["total"] == before.json()["total"] - 1
+
+
+def test_failed_count_requires_admin(client, engineer_headers):
+    resp = client.get("/api/v1/admin/conversations/failed-count", headers=engineer_headers)
+    assert resp.status_code == 403

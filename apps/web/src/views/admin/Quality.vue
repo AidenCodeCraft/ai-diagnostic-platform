@@ -268,7 +268,15 @@
       </template>
     </el-dialog>
 
-    <el-drawer v-model="detailVisible" title="样本详情" size="560px">
+    <!-- 查看：与「对话内容」一致，右侧滑出页面内详情区（不使用弹窗） -->
+    <AdminDetailDrawer
+      v-model="detailVisible"
+      title="样本详情"
+      :subtitle="detailSubtitle"
+      storage-key="dsh:qualityDetailDrawerWidth"
+      :preferred-width="620"
+      @closed="onDetailClosed"
+    >
       <div v-if="current">
         <el-descriptions :column="1" border size="small">
           <el-descriptions-item label="问题">{{ current.question }}</el-descriptions-item>
@@ -324,7 +332,7 @@
           <div v-else class="empty-hint">加载中…</div>
         </template>
       </div>
-    </el-drawer>
+    </AdminDetailDrawer>
   </div>
 </template>
 
@@ -350,6 +358,7 @@ import {
   type SampleReviewItem,
 } from '@/api/quality'
 import { formatUtcDateTime } from '@/utils/format'
+import AdminDetailDrawer from '@/components/admin/AdminDetailDrawer.vue'
 
 const activeTab = ref<'pending' | 'recheck' | 'all'>('pending')
 const loading = ref(false)
@@ -778,6 +787,22 @@ async function openDetail(row: GoldenSample) {
       trace.value = null
     }
   }
+}
+
+/** 详情区副标题：状态 · 类别，与标题同处一行便于确认当前查看的是哪条样本 */
+const detailSubtitle = computed(() => {
+  const row = current.value
+  if (!row) return ''
+  const parts = [sampleStatusLabel(row.status).text]
+  if (row.category) parts.push(row.category)
+  return parts.join(' · ')
+})
+
+/** 详情区关闭后清空，避免下次打开先闪上一份内容 */
+function onDetailClosed() {
+  current.value = null
+  reviews.value = []
+  trace.value = null
 }
 
 onMounted(refresh)

@@ -1,5 +1,6 @@
 from app.schemas.auth import (
     UserRegister, UserCreate, UserLogin, UserResponse, UserListResponse, TokenResponse,
+    UserPermissionsUpdate, UserPermissionsResponse,
     ApiKeyCreate, ApiKeyResponse, ApiKeyCreatedResponse, ApiKeyListResponse,
 )
 from app.schemas.chat import (
@@ -23,6 +24,7 @@ from app.schemas.system import (
 
 __all__ = [
     "UserRegister", "UserCreate", "UserLogin", "UserResponse", "UserListResponse", "TokenResponse",
+    "UserPermissionsUpdate", "UserPermissionsResponse",
     "ApiKeyCreate", "ApiKeyResponse", "ApiKeyCreatedResponse", "ApiKeyListResponse",
     "ChatSessionCreate", "ChatSessionUpdate", "ChatSessionResponse", "ChatSessionListResponse",
     "ChatMessageCreate", "ChatMessageResponse",

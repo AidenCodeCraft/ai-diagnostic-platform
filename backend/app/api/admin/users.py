@@ -18,8 +18,18 @@ from app.models import (
     ApiKey, ChatImageUpload, ChatSession, ClientLogEntry, GoldenSample, Log,
     SampleReview, User,
 )
-from app.schemas import UserCreate, UserResponse, UserListResponse
+from app.schemas import (
+    UserCreate, UserResponse, UserListResponse,
+    UserPermissionsUpdate, UserPermissionsResponse,
+)
 from app.services import AuthService
+from app.services.auth.permission_service import (
+    diff_from_role,
+    matrix_payload,
+    normalize_extra,
+    role_defaults,
+    summarize,
+)
 from app.services.system.audit_log import record_operation
 
 logger = logging.getLogger(__name__)
@@ -34,6 +44,26 @@ def get_db_session():
 
 
 router = APIRouter(prefix="/users", tags=["users"], dependencies=[Depends(require_admin)])
+
+
+def _serialize_user(user: User) -> Dict[str, Any]:
+    """ORM → 响应字典，附带「权限」列所需的摘要。
+
+    额外权限只存与角色默认不同的格子；摘要（``permission_summary``）给出
+    已授权格数、加授/收回格数与一句可读文案，前端「权限」列直接渲染即可。
+    """
+    extra = normalize_extra(getattr(user, "permissions", None))
+    return {
+        "id": user.id,
+        "username": user.username,
+        "email": user.email,
+        "role": user.role,
+        "is_active": user.is_active,
+        "organization": user.organization,
+        "created_at": user.created_at,
+        "permissions": extra or None,
+        "permission_summary": summarize(user.role, extra),
+    }
 
 
 WEAK_PASSWORDS = {
@@ -78,7 +108,7 @@ def create_user(
         db, operator, "user.create", target_type="user", target_id=user.id,
         detail={"username": user.username, "role": user.role}, request=request,
     )
-    return user
+    return _serialize_user(user)
 
 
 @router.get("", response_model=UserListResponse)
@@ -109,7 +139,12 @@ def list_users(
         .all()
     )
 
-    return {"items": items, "total": total, "page": page, "page_size": page_size}
+    return {
+        "items": [_serialize_user(u) for u in items],
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+    }
 
 
 @router.put("/{user_id}", response_model=UserResponse)
@@ -155,7 +190,70 @@ def update_user(
         },
         request=request,
     )
-    return user
+    return _serialize_user(user)
+
+
+@router.get("/{user_id}/permissions", response_model=UserPermissionsResponse)
+def get_user_permissions(
+    user_id: int,
+    db: Session = Depends(get_db_session),
+) -> Any:
+    """读取某用户的权限配置（角色默认 + 额外配置 + 最终生效矩阵）。"""
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="用户不存在")
+    payload = matrix_payload(user.role, getattr(user, "permissions", None))
+    payload["user_id"] = user.id
+    payload["username"] = user.username
+    return payload
+
+
+@router.put("/{user_id}/permissions", response_model=UserPermissionsResponse)
+def update_user_permissions(
+    user_id: int,
+    body: UserPermissionsUpdate,
+    request: Request,
+    db: Session = Depends(get_db_session),
+    operator: User = Depends(require_admin_user),
+) -> Any:
+    """保存某用户的额外权限。
+
+    规则：
+    * 提交的是**完整生效矩阵**；服务端与角色默认逐格比对，只把不同的格子写进
+      ``users.permissions``，因此改角色后未被显式覆盖的格子会自动跟随新角色；
+    * ``developer`` 是超级角色，始终全权，不接受额外配置（400）；
+    * 只保留已知模块/动作，未提交的格子按「沿用角色默认」处理。
+    """
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="用户不存在")
+    if (user.role or "").strip().lower() == "developer":
+        raise HTTPException(status_code=400, detail="开发角色默认拥有全部权限，无需单独配置")
+
+    submitted = body.permissions or {}
+    # 以角色默认为底，把提交值逐格覆盖上去 → 得到目标生效矩阵
+    target = role_defaults(user.role)
+    for module, actions in normalize_extra(submitted).items():
+        target[module].update(actions)
+    extra = diff_from_role(user.role, target)
+
+    user.permissions = extra or None  # type: ignore[assignment]
+    db.commit()
+    db.refresh(user)
+    record_operation(
+        db, operator, "user.permissions", target_type="user", target_id=user.id,
+        detail={
+            "username": user.username,
+            "role": user.role,
+            "granted": summarize(user.role, extra)["granted"],
+            "extra": extra,
+        },
+        request=request,
+    )
+    payload = matrix_payload(user.role, extra)
+    payload["user_id"] = user.id
+    payload["username"] = user.username
+    return payload
 
 
 @router.delete("/{user_id}", status_code=204, dependencies=[Depends(require_developer)])

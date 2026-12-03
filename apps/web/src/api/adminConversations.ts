@@ -12,6 +12,8 @@ export interface AdminConversationItem {
   status_label: string
   has_attachment: boolean
   message_count: number
+  /** 该会话中「回答生成失败」的消息数（与左侧菜单角标同口径） */
+  failed_message_count?: number
   last_active_at: string | null
   created_at: string | null
 }
@@ -69,6 +71,8 @@ export const adminConversationApi = {
       total: number
       page: number
       page_size: number
+      /** 本次查询的数据快照时间（UTC ISO 串），与「运行监控」generated_at 同源同格式 */
+      snapshot_at?: string | null
     }>('/admin/conversations', { params })
   },
   detail(sessionId: number) {
