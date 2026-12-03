@@ -1,4 +1,4 @@
-"""内容审核 —— 通过 / 驳回 / 格式校验 / 批量（API 层）。
+"""用户反馈审核 —— 通过 / 驳回 / 格式校验 / 批量（API 层）。
 
 核心规则（用户明确要求）：点「通过」所选的知识库路径决定了目标文件类型，
 内容必须符合该类型的格式才能通过；不符合就回传问题清单并拒绝通过。
@@ -9,7 +9,6 @@ from app.models import (
     AnswerFeedback,
     ChatMessage,
     ChatSession,
-    KnowledgeDiagnosisProfile,
     KnowledgeDocument,
 )
 
@@ -194,48 +193,6 @@ def test_edit_feedback_item_updates_type_and_content(client, admin_headers):
     assert resp.json()["content"] == "设备型号识别错了"
 
 
-def test_distill_candidate_shares_review_queue(client, admin_headers):
-    db = session_module.create_session()
-    try:
-        doc = KnowledgeDocument(
-            title="[自进化候选] GPS 不上报",
-            content=(
-                "## 现象\n\nGPS 不上报\n\n## 特征点\n\n- 定位异常\n\n"
-                "## 原因\n\n天线接触不良\n\n## 处理结果\n\n重新插拔天线并重启\n"
-            ),
-            doc_type="case",
-            status="draft",
-        )
-        db.add(doc)
-        db.commit()
-        db.refresh(doc)
-        profile = KnowledgeDiagnosisProfile(
-            doc_id=doc.id, symptom="GPS 不上报", status="draft",
-            source="ai_candidate", log_keywords=["NMEA"], confidence=0.4,
-        )
-        db.add(profile)
-        db.commit()
-        db.refresh(profile)
-        profile_id = profile.id
-    finally:
-        db.close()
-
-    queue = client.get(ADMIN, headers=admin_headers).json()
-    ids = [item["id"] for item in queue["items"]]
-    assert f"kp-{profile_id}" in ids
-    sources = {item["source"] for item in queue["items"]}
-    assert sources == {"distill"}
-
-    folder_id = _seed_folder()
-    approved = client.post(
-        f"{ADMIN}/kp-{profile_id}/approve",
-        json={"parent_id": folder_id, "path_label": "GPS"},
-        headers=admin_headers,
-    )
-    assert approved.status_code == 200, approved.text
-    assert approved.json()["ok"] is True
-
-
 def test_batch_approve_reports_partial_failures(client, admin_headers):
     good_id = _seed_feedback()
     bad_id = _seed_feedback(content="", answer="")
@@ -272,110 +229,6 @@ def test_batch_reject_all(client, admin_headers):
     assert len(resp.json()["succeeded"]) == 2
 
 
-def _seed_distill_candidate(symptom="GPS 不上报"):
-    db = session_module.create_session()
-    try:
-        doc = KnowledgeDocument(
-            title=f"[自进化候选] {symptom}",
-            content="## 现象\n\nGPS 不上报\n\n## 原因\n\n天线接触不良\n\n## 处理结果\n\n重新插拔天线\n",
-            doc_type="case",
-            status="draft",
-        )
-        db.add(doc)
-        db.commit()
-        db.refresh(doc)
-        profile = KnowledgeDiagnosisProfile(
-            doc_id=doc.id, symptom=symptom, status="draft",
-            source="ai_candidate", log_keywords=["NMEA"], confidence=0.4,
-        )
-        db.add(profile)
-        db.commit()
-        db.refresh(profile)
-        return profile.id, doc.id
-    finally:
-        db.close()
-
-
-def test_distill_reject_keeps_item_visible_as_rejected(client, admin_headers):
-    """驳回不得让记录从审核列表消失：状态转 rejected，原因落库。"""
-    profile_id, doc_id = _seed_distill_candidate()
-
-    resp = client.post(
-        f"{ADMIN}/kp-{profile_id}/reject",
-        json={"reason": "证据不足"},
-        headers=admin_headers,
-    )
-    assert resp.status_code == 200, resp.text
-    assert resp.json()["ok"] is True
-
-    # 默认（不带 status）应能看到这条已驳回记录
-    queue = client.get(ADMIN, headers=admin_headers, params={"source": "distill"}).json()
-    row = next(item for item in queue["items"] if item["id"] == f"kp-{profile_id}")
-    assert row["status"] == "rejected"
-    assert row["status_label"] == "已驳回"
-    assert row["reject_reason"] == "证据不足"
-
-    # 按状态筛选也能取到，待审筛选则取不到
-    rejected = client.get(
-        ADMIN, headers=admin_headers,
-        params={"source": "distill", "status": "rejected"},
-    ).json()
-    assert f"kp-{profile_id}" in [item["id"] for item in rejected["items"]]
-    pending = client.get(
-        ADMIN, headers=admin_headers,
-        params={"source": "distill", "status": "pending"},
-    ).json()
-    assert f"kp-{profile_id}" not in [item["id"] for item in pending["items"]]
-
-    # 详情同样回传已驳回状态
-    detail = client.get(f"{ADMIN}/kp-{profile_id}", headers=admin_headers).json()
-    assert detail["status"] == "rejected"
-    assert detail["reject_reason"] == "证据不足"
-
-    # 软删除：知识条目仍在库里，只是归档，且退出检索
-    db = session_module.create_session()
-    try:
-        doc = db.query(KnowledgeDocument).filter(KnowledgeDocument.id == doc_id).first()
-        assert doc is not None
-        assert doc.status == "archived"
-    finally:
-        db.close()
-
-
-def test_rejected_distill_candidate_can_be_approved_again(client, admin_headers):
-    """已驳回候选仍可二次通过（误驳回可纠正）。"""
-    profile_id, doc_id = _seed_distill_candidate(symptom="蓝牙断连")
-    client.post(
-        f"{ADMIN}/kp-{profile_id}/reject",
-        json={"reason": "先驳回"},
-        headers=admin_headers,
-    )
-    folder_id = _seed_folder()
-    resp = client.post(
-        f"{ADMIN}/kp-{profile_id}/approve",
-        json={"parent_id": folder_id, "path_label": "蓝牙"},
-        headers=admin_headers,
-    )
-    assert resp.status_code == 200, resp.text
-    assert resp.json()["ok"] is True
-
-    db = session_module.create_session()
-    try:
-        doc = db.query(KnowledgeDocument).filter(KnowledgeDocument.id == doc_id).first()
-        assert doc.status == "active"
-        profile = (
-            db.query(KnowledgeDiagnosisProfile)
-            .filter(KnowledgeDiagnosisProfile.id == profile_id)
-            .first()
-        )
-        # 再次通过需清除驳回痕迹，状态回到「已通过」
-        assert profile.status == "active"
-        assert profile.reject_reason is None
-        assert profile.rejected_at is None
-    finally:
-        db.close()
-
-
 def test_list_status_pending_excludes_rejected_feedback(client, admin_headers):
     """反馈侧驳回后默认列表（不传 status）仍可见，状态为已驳回。"""
     record_id = _seed_feedback()
@@ -384,7 +237,7 @@ def test_list_status_pending_excludes_rejected_feedback(client, admin_headers):
         json={"reason": "内容重复"},
         headers=admin_headers,
     )
-    queue = client.get(ADMIN, headers=admin_headers, params={"source": "feedback"}).json()
+    queue = client.get(ADMIN, headers=admin_headers).json()
     row = next(item for item in queue["items"] if item["id"] == f"fb-{record_id}")
     assert row["status"] == "rejected"
     assert row["status_label"] == "已驳回"

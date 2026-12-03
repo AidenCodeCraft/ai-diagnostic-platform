@@ -6,7 +6,7 @@
   「无帮助」并提交了反馈内容（类型 + 可选文本）。
 - 反馈类型用 `type_code` 存储、`type_label` 留快照：枚举后续新增或改名
   都不会让历史数据变成无法解释的孤儿值。
-- 「无帮助」反馈进入内容审核队列（`status='pending'`），审核通过时记录
+- 「无帮助」反馈进入用户反馈列表（`status='pending'`），审核通过时记录
   用户所选的知识库路径（`knowledge_parent_id` / `knowledge_path_label`）。
 - 提问与回答内容在提交时快照一份：会话被软删除或消息被编辑重发后，
   审核页与统计页仍然拿得到当时的上下文。
@@ -25,7 +25,7 @@ from app.database.base import Base
 KIND_HELPFUL = "helpful"
 KIND_NOT_HELPFUL = "not_helpful"
 
-# 内容审核状态（仅「无帮助」反馈流转）
+# 反馈审核状态（仅「无帮助」反馈流转）
 STATUS_PENDING = "pending"
 STATUS_APPROVED = "approved"
 STATUS_REJECTED = "rejected"

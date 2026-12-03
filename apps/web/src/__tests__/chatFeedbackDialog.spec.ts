@@ -13,7 +13,6 @@ vi.mock('@/composables/useFormat', () => ({
 }))
 vi.mock('@/api/chat', () => ({
   chatApi: {
-    resolveMessage: vi.fn().mockResolvedValue({}),
     updateFeedback: vi.fn().mockResolvedValue({}),
   },
 }))

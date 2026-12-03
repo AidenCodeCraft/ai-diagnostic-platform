@@ -1,7 +1,7 @@
 <template>
   <div class="admin-page audit-page">
     <div class="page-head">
-      <h2 class="page-title">内容审核</h2>
+      <h2 class="page-title">用户反馈</h2>
     </div>
 
     <!-- 工具栏 -->
@@ -10,10 +10,6 @@
         <el-option label="待审核" value="pending" />
         <el-option label="已通过" value="approved" />
         <el-option label="已驳回" value="rejected" />
-      </el-select>
-      <el-select v-model="filters.source" placeholder="全部来源" clearable style="width:140px" @change="reload">
-        <el-option label="用户反馈" value="feedback" />
-        <el-option label="自进化候选" value="distill" />
       </el-select>
       <el-select v-model="filters.type_code" placeholder="全部类型" clearable style="width:150px" @change="reload">
         <el-option v-for="t in typeOptions" :key="t.code" :label="t.label" :value="t.code" />
@@ -34,17 +30,10 @@
 
     <!-- 审核队列 -->
     <div class="audit-table-wrap">
-      <el-table :data="items" stripe v-loading="loading" @selection-change="onSelectionChange">
+      <el-table :data="items" row-key="id" stripe v-loading="loading" @selection-change="onSelectionChange">
         <el-table-column type="selection" width="46" reserve-selection />
         <el-table-column label="ID" width="90">
           <template #default="{ row }">{{ row.id }}</template>
-        </el-table-column>
-        <el-table-column label="来源" width="110">
-          <template #default="{ row }">
-            <el-tag :type="row.source === 'feedback' ? 'warning' : 'success'" size="small">
-              {{ row.source_label }}
-            </el-tag>
-          </template>
         </el-table-column>
         <el-table-column label="类型" width="130">
           <template #default="{ row }">{{ row.type_label || '—' }}</template>
@@ -95,7 +84,6 @@
       <div v-if="viewLoading" class="empty-hint">加载中…</div>
       <template v-else-if="current">
         <div class="detail-meta">
-          <span>来源：{{ current.source_label }}</span>
           <span>类型：{{ current.type_label || '—' }}</span>
           <span>提交人：{{ current.username }}</span>
           <span>状态：{{ current.status_label }}</span>
@@ -131,28 +119,17 @@
     <el-dialog v-model="editVisible" class="admin-dialog" title="编辑审核内容" width="680px" top="6vh">
       <el-form label-width="90px" v-if="editForm">
         <el-form-item label="反馈类型">
-          <el-select v-model="editForm.type_code" placeholder="选择类型" :disabled="editForm.source !== 'feedback'" style="width:100%">
+          <el-select v-model="editForm.type_code" placeholder="选择类型" style="width:100%">
             <el-option v-for="t in typeOptions" :key="t.code" :label="t.label" :value="t.code" />
           </el-select>
         </el-form-item>
         <el-form-item label="用户提问">
           <el-input v-model="editForm.question" type="textarea" :rows="3" />
         </el-form-item>
-        <template v-if="editForm.source === 'feedback'">
-          <el-form-item label="补充说明">
-            <el-input v-model="editForm.content" type="textarea" :rows="6"
-              placeholder="用户反馈的问题说明，会作为「原因」章节参与入库校验" />
-          </el-form-item>
-        </template>
-        <template v-else>
-          <el-form-item label="标题">
-            <el-input v-model="editForm.title" />
-          </el-form-item>
-          <el-form-item label="正文">
-            <el-input v-model="editForm.content" type="textarea" :rows="10"
-              placeholder="需符合该知识条目类型的模板格式，通过时按此正文校验" />
-          </el-form-item>
-        </template>
+        <el-form-item label="补充说明">
+          <el-input v-model="editForm.content" type="textarea" :rows="6"
+            placeholder="用户反馈的问题说明，会作为「原因」章节参与入库校验" />
+        </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="editVisible = false">取消</el-button>
@@ -245,8 +222,7 @@ const typeOptions = ref<FeedbackType[]>([])
 const selection = ref<ReviewItem[]>([])
 
 const filters = reactive({
-  status: 'pending',
-  source: '',
+  status: '',
   type_code: '',
   keyword: '',
 })
@@ -280,7 +256,6 @@ async function fetchItems() {
       page: page.value,
       page_size: pageSize.value,
       status: filters.status || undefined,
-      source: filters.source || undefined,
       type_code: filters.type_code || undefined,
       keyword: filters.keyword || undefined,
     })
@@ -372,11 +347,9 @@ const editForm = ref<any>(null)
 function openEdit(row: ReviewItem) {
   editForm.value = {
     id: row.id,
-    source: row.source,
     type_code: row.type_code || 'not_helpful',
     question: row.question || '',
     content: row.content || '',
-    title: row.title || '',
   }
   editVisible.value = true
 }
@@ -385,7 +358,7 @@ async function submitEdit() {
   if (!editForm.value) return
   saving.value = true
   try {
-    const { id, source, ...rest } = editForm.value
+    const { id, ...rest } = editForm.value
     await updateReviewItem(id, rest)
     ElMessage.success('已保存')
     editVisible.value = false
@@ -546,12 +519,15 @@ async function submitReject() {
       ElMessage.success('已驳回')
     }
     rejectVisible.value = false
-    // 驳回后记录仍留在列表（软删除，状态转「已驳回」）：
-    // 若继续沿用「待审核」筛选行会立刻消失，因此这里切到「已驳回」视图。
-    filters.status = 'rejected'
-    page.value = 1
+    // 驳回是软状态变更（记录保留在列表，状态转「已驳回」）。
+    // 若当前正处于「待审核」筛选下，切到「已驳回」视图以便立即看到结果；
+    // 默认「全部状态」下记录本就不会消失，只刷新当前页。
+    if (filters.status === 'pending') {
+      filters.status = 'rejected'
+      page.value = 1
+    }
     await fetchItems()
-    ElMessage.info('已切换到「已驳回」列表，可在此查看或重新通过')
+    ElMessage.info('已驳回，记录保留在列表中（状态：已驳回）')
   } catch (e: any) {
     ElMessage.error(e?.response?.data?.detail || '操作失败')
   } finally {

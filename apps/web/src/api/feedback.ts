@@ -10,14 +10,9 @@ export interface FeedbackType {
 
 export type FeedbackKind = 'helpful' | 'not_helpful'
 
-/** 审核队列来源：用户反馈 / 自进化候选 */
-export type ReviewSource = 'feedback' | 'distill'
-
 export interface ReviewItem {
   id: string
   raw_id: number
-  source: ReviewSource
-  source_label: string
   session_id: number | null
   message_id: number | null
   session_title: string
@@ -38,8 +33,6 @@ export interface ReviewItem {
   quality_score: number | null
   issues: FormatIssue[]
   created_at: string | null
-  profile_id?: number | null
-  doc_id?: number | null
 }
 
 export interface FormatIssue {
@@ -122,7 +115,7 @@ export async function listFeedbackTypes(): Promise<{ items: FeedbackType[] }> {
   return data
 }
 
-/** 对话侧：提交反馈（有帮助直接计入统计；无帮助进入内容审核队列） */
+/** 对话侧：提交反馈（有帮助直接计入统计；无帮助进入用户反馈队列） */
 export async function submitFeedback(payload: {
   kind: FeedbackKind
   session_id?: number | null
@@ -134,12 +127,11 @@ export async function submitFeedback(payload: {
   return data
 }
 
-/** 管理侧：审核队列（用户反馈 + 自进化候选合并，按来源列区分） */
+/** 管理侧：用户反馈列表（仅「无帮助」反馈，按提交时间倒序） */
 export async function listReviewItems(params: {
   page?: number
   page_size?: number
   status?: string
-  source?: string
   type_code?: string
   keyword?: string
 }): Promise<ReviewListResponse> {

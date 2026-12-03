@@ -760,13 +760,8 @@ function likeMessage(msg: any) {
   const newLiked = !msg._liked
   msg._liked = newLiked
   if (newLiked) {
+    // 「有帮助」只记认可标记与质量统计，不触发任何知识库自进化/沉淀流程
     msg._disliked = false
-    // 「有帮助」即认可答案：同时标记已解决并沉淀到知识库候选（合并原独立功能）
-    if (props.chatId && msg._persisted) {
-      chatApi.resolveMessage(props.chatId, msg.id, true)
-        .then(() => { msg._resolved = true })
-        .catch(e => console.warn('[likeMessage] resolve failed:', e))
-    }
   }
   if (props.chatId) {
     chatApi.updateFeedback(props.chatId, msg.id, newLiked ? 'like' : null)
@@ -804,7 +799,7 @@ function feedbackMessageId(msg: any): number | null {
 }
 
 function dislikeMessage(msg: any) {
-  // 「无帮助」收集原因：弹框选类型 + 可选说明，提交后写入内容审核列表
+  // 「无帮助」收集原因：弹框选类型 + 可选说明，提交后写入用户反馈列表
   if (msg._disliked) {
     // 再次点击 = 取消该标记（但不撤回已提交的审核记录，需审核侧驳回）
     msg._disliked = false

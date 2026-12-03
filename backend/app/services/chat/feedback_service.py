@@ -1,20 +1,18 @@
-"""回答反馈服务 — 提交、内容审核队列、质量统计。
+"""回答反馈服务 — 提交、用户反馈列表、质量统计。
 
 一张表（`answer_feedbacks`）承载两类数据，质量统计才能在同一口径下对比：
 
-- `kind='helpful'`     用户点了「有帮助」，直接计入统计，不进入审核队列。
+- `kind='helpful'`     用户点了「有帮助」，直接计入统计，不进入反馈列表。
 - `kind='not_helpful'` 用户点了「无帮助」并提交了类型（+ 可选文本），
-  同时以 `status='pending'` 进入内容审核队列。
+  同时以 `status='pending'` 进入用户反馈列表。
 
-审核队列把两类待审内容合并在同一列表里，用 `source` 字段区分：
+反馈列表只展示用户「无帮助」提交的反馈，按提交时间倒序；不包含任何
+自动生成的知识候选（自进化链路已移除）。
 
-- `source='feedback'` 用户「无帮助」反馈。
-- `source='distill'`  用户点「已解决」后蒸馏出的知识候选
-  （即原「知识自进化审核」tab，`knowledge_diagnosis_profiles.status='draft'`）。
-
-审核通过的要求是「符合目标知识条目类型的格式」：先用
+通过的要求是「符合目标知识条目类型的格式」：先用
 `KnowledgeFormatService.preview()` 按目标 doc_type 的模板校验，存在
 `level='error'` 的 issue 就拒绝通过并回传问题清单，符合的才落库成知识条目。
+驳回只是把状态置为 `rejected` 并记录原因，记录始终保留在列表中。
 """
 
 from __future__ import annotations
@@ -30,7 +28,6 @@ from app.models import (
     AnswerFeedback,
     ChatMessage,
     ChatSession,
-    KnowledgeDocument,
     User,
 )
 from app.models.chat.feedback import (
@@ -45,23 +42,12 @@ from app.models.chat.feedback import (
 )
 from app.services.knowledge.format_service import KnowledgeFormatService
 from app.services.knowledge.knowledge_service import KnowledgeService
-from app.services.knowledge.profile_service import KnowledgeProfileService
 from app.services.knowledge.validator import ERROR
 
 logger = get_logger(__name__)
 
-# 审核队列来源
+# 反馈来源标识（保留字段值，前端与历史数据兼容）
 SOURCE_FEEDBACK = "feedback"
-SOURCE_DISTILL = "distill"
-
-# 审核状态 ↔ 自进化剧本状态。审核页统一用 pending/approved/rejected
-# 表达，剧本侧落在 draft/active/archived，两者互查时依赖下面两张表。
-_REVIEW_TO_PROFILE_STATUS = {
-    STATUS_PENDING: "draft",
-    STATUS_APPROVED: "active",
-    STATUS_REJECTED: "archived",
-}
-_PROFILE_TO_REVIEW_STATUS = {v: k for k, v in _REVIEW_TO_PROFILE_STATUS.items()}
 
 
 class ReviewNotFound(ValueError):
@@ -170,7 +156,7 @@ def _bucket_key_for(moment: datetime, granularity: str) -> str:
 
 
 class FeedbackService:
-    """反馈提交 + 内容审核 + 质量统计。"""
+    """反馈提交 + 用户反馈审核 + 质量统计。"""
 
     def __init__(self, db: Session) -> None:
         self.db = db
@@ -330,7 +316,7 @@ class FeedbackService:
         return _truncate(question.content if question else None, _QUESTION_MAX), answer
 
     # ------------------------------------------------------------------
-    # 管理侧：审核队列（反馈 + 蒸馏候选合并）
+    # 管理侧：用户反馈列表
     # ------------------------------------------------------------------
 
     def list_review_items(
@@ -338,24 +324,17 @@ class FeedbackService:
         page: int = 1,
         page_size: int = 20,
         status: Optional[str] = None,
-        source: Optional[str] = None,
         type_code: Optional[str] = None,
         keyword: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """合并两类内容，按创建时间倒序分页。
+        """列出用户「无帮助」反馈，按提交时间倒序分页。
 
-        `status` 是审核页的展示状态（pending / approved / rejected），
-        对反馈记录是表字段直比，对自进化候选映射为剧本状态
-        （pending→draft、approved→active、rejected→archived）。
+        `status` 是展示状态（pending / approved / rejected），直接比对表字段。
         不传 `status` 时返回全部状态：已驳回的行不会因为默认过滤而消失。
         """
-        rows: List[Dict[str, Any]] = []
-        if source in (None, "", SOURCE_FEEDBACK):
-            rows.extend(self._feedback_rows(status, type_code, keyword))
-        if source in (None, "", SOURCE_DISTILL):
-            rows.extend(self._distill_rows(keyword, status))
+        rows = self._feedback_rows(status, type_code, keyword)
 
-        # 合并后统一排序：时间倒序，时间缺失的排最后
+        # 统一排序：时间倒序，时间缺失的排最后
         rows.sort(key=lambda r: r.get("created_at") or "", reverse=True)
         total = len(rows)
         start = max(0, (page - 1) * page_size)
@@ -422,63 +401,6 @@ class FeedbackService:
             })
         return items
 
-    def _distill_rows(
-        self, keyword: Optional[str], status: Optional[str] = None,
-    ) -> List[Dict[str, Any]]:
-        """自进化候选映射到审核队列。
-
-        剧本状态与审核状态一一映射：draft→pending、active→approved、
-        archived→rejected。`status` 过滤在查询层完成，未命中映射的
-        取值（如非法值）按「无匹配」处理。
-        """
-        wanted_profile_status = _REVIEW_TO_PROFILE_STATUS.get(str(status or "").strip())
-        if status and wanted_profile_status is None:
-            return []
-        statuses = [wanted_profile_status] if wanted_profile_status else ["draft", "archived"]
-        rows = KnowledgeProfileService(self.db).list_drafts_with_docs(statuses=statuses)
-        items: List[Dict[str, Any]] = []
-        for row in rows:
-            if keyword:
-                haystack = " ".join(
-                    str(row.get(key) or "")
-                    for key in ("title", "symptom", "content", "root_cause", "solution")
-                )
-                if keyword.lower() not in haystack.lower():
-                    continue
-            created = row.get("created_at")
-            review_status = _PROFILE_TO_REVIEW_STATUS.get(
-                str(row.get("status") or "draft"), STATUS_PENDING,
-            )
-            items.append({
-                "id": f"kp-{row.get('id')}",
-                "raw_id": row.get("id"),
-                "source": SOURCE_DISTILL,
-                "source_label": "自进化候选",
-                "session_id": None,
-                "message_id": None,
-                "session_title": "—",
-                "username": "system",
-                "type_code": None,
-                "type_label": "—",
-                "kind": KIND_NOT_HELPFUL,
-                "content": row.get("root_cause") or row.get("solution"),
-                "question": row.get("symptom"),
-                "answer_excerpt": _truncate(row.get("content"), _ANSWER_MAX),
-                "status": review_status,
-                "status_label": self._status_label(review_status),
-                "reject_reason": row.get("reject_reason"),
-                "knowledge_parent_id": None,
-                "knowledge_path_label": None,
-                "title": row.get("title") or "（无标题）",
-                "doc_type": row.get("doc_type"),
-                "quality_score": row.get("quality_score"),
-                "issues": [],
-                "profile_id": row.get("id"),
-                "doc_id": row.get("doc_id"),
-                "created_at": created,
-            })
-        return items
-
     @staticmethod
     def _status_label(status: Optional[str]) -> str:
         return {
@@ -492,99 +414,35 @@ class FeedbackService:
     # ------------------------------------------------------------------
 
     def get_item(self, item_id: str) -> Dict[str, Any]:
-        source, raw_id = self._parse_item_id(item_id)
-        if source == SOURCE_FEEDBACK:
-            record = self._get_feedback(raw_id)
-            return self._feedback_detail(record)
-        profile = self._get_profile(raw_id)
-        doc = self.db.query(KnowledgeDocument).filter(
-            KnowledgeDocument.id == profile.doc_id
-        ).first()
-        payload = KnowledgeProfileService.to_dict(profile)
-        review_status = _PROFILE_TO_REVIEW_STATUS.get(
-            str(profile.status or "draft"), STATUS_PENDING,
-        )
-        payload.update({
-            "id": f"kp-{profile.id}",
-            "raw_id": profile.id,
-            "source": SOURCE_DISTILL,
-            "source_label": "自进化候选",
-            "title": doc.title if doc else None,
-            "content": doc.content if doc else None,
-            "doc_type": doc.doc_type if doc else None,
-            "status": review_status,
-            "status_label": self._status_label(review_status),
-            "reject_reason": profile.reject_reason,
-            "rejected_at": (
-                profile.rejected_at.isoformat() if profile.rejected_at else None
-            ),
-        })
-        return payload
+        _, raw_id = self._parse_item_id(item_id)
+        record = self._get_feedback(raw_id)
+        return self._feedback_detail(record)
 
     def update_item(self, item_id: str, data: Dict[str, Any]) -> Dict[str, Any]:
-        """编辑待审内容。
-
-        反馈类条目允许改类型、说明与（可选的）待入库正文；蒸馏候选改的是
-        其知识条目正文与诊断剧本字段。改完仍留在待审核状态。
-        """
-        source, raw_id = self._parse_item_id(item_id)
-        if source == SOURCE_FEEDBACK:
-            record = self._get_feedback(raw_id)
-            if "type_code" in data and data["type_code"]:
-                code = normalize_feedback_type(data["type_code"])
-                record.type_code = code
-                record.type_label = feedback_type_label(code)
-            if "content" in data:
-                record.content = _truncate(data["content"], 2000)
-            if "question" in data and data["question"] is not None:
-                record.question = _truncate(data["question"], _QUESTION_MAX)
-            record.updated_at = _utcnow()
-            self.db.commit()
-            self.db.refresh(record)
-            return self._feedback_detail(record)
-
-        profile = self._get_profile(raw_id)
-        doc = self.db.query(KnowledgeDocument).filter(
-            KnowledgeDocument.id == profile.doc_id
-        ).first()
-        if doc is not None:
-            if data.get("title"):
-                doc.title = str(data["title"])[:200]
-            if data.get("content") is not None:
-                doc.content = str(data["content"])
-            if data.get("doc_type"):
-                doc.doc_type = str(data["doc_type"])
-            doc.updated_at = _utcnow()
-        profile_fields = {
-            key: data[key]
-            for key in (
-                "symptom", "environment", "expected", "root_cause", "solution",
-                "log_keywords", "log_patterns", "negative_patterns",
-            )
-            if key in data and data[key] is not None
-        }
-        if profile_fields:
-            KnowledgeProfileService(self.db).upsert(profile.doc_id, profile_fields)
+        """编辑反馈内容：可改类型、用户提问与补充说明。改完仍保留原状态。"""
+        _, raw_id = self._parse_item_id(item_id)
+        record = self._get_feedback(raw_id)
+        if "type_code" in data and data["type_code"]:
+            code = normalize_feedback_type(data["type_code"])
+            record.type_code = code
+            record.type_label = feedback_type_label(code)
+        if "content" in data:
+            record.content = _truncate(data["content"], 2000)
+        if "question" in data and data["question"] is not None:
+            record.question = _truncate(data["question"], _QUESTION_MAX)
+        record.updated_at = _utcnow()
         self.db.commit()
-        return self.get_item(item_id)
+        self.db.refresh(record)
+        return self._feedback_detail(record)
 
     @staticmethod
     def _parse_item_id(item_id: str) -> Tuple[str, int]:
         text = str(item_id or "").strip()
         try:
-            if text.startswith("kb-") or text.startswith("kp-"):
-                return SOURCE_DISTILL, int(text.split("-", 1)[1])
             if text.startswith("fb-"):
                 return SOURCE_FEEDBACK, int(text.split("-", 1)[1])
             return SOURCE_FEEDBACK, int(text)
         except (TypeError, ValueError) as exc:
-            raise ReviewNotFound("审核项不存在") from exc
-
-    def _get_profile(self, raw_id: int):
-        """取诊断剧本候选；不存在统一抛 ReviewNotFound（API 层映射 404）。"""
-        try:
-            return KnowledgeProfileService(self.db).get_by_id(raw_id)
-        except ValueError as exc:
             raise ReviewNotFound("审核项不存在") from exc
 
     def _get_feedback(self, raw_id: int) -> AnswerFeedback:
@@ -676,10 +534,7 @@ class FeedbackService:
         path_label: Optional[str] = None,
     ) -> Dict[str, Any]:
         """通过审核：先校验格式，符合才写入所选知识库路径。"""
-        source, raw_id = self._parse_item_id(item_id)
-
-        if source == SOURCE_DISTILL:
-            return self._approve_distill(raw_id, parent_id, path_label)
+        _, raw_id = self._parse_item_id(item_id)
         return self._approve_feedback(
             raw_id, parent_id, doc_type, reviewer_id, path_label,
         )
@@ -740,57 +595,14 @@ class FeedbackService:
             "issues": fmt["issues"],
         }
 
-    def _approve_distill(
-        self,
-        raw_id: int,
-        parent_id: Optional[int],
-        path_label: Optional[str],
-    ) -> Dict[str, Any]:
-        service = KnowledgeProfileService(self.db)
-        profile = self._get_profile(raw_id)
-        doc = self.db.query(KnowledgeDocument).filter(
-            KnowledgeDocument.id == profile.doc_id
-        ).first()
-        if doc is None:
-            raise ReviewNotFound("候选对应的知识条目不存在")
-
-        fmt = KnowledgeFormatService().preview(doc.content or "", doc.doc_type, doc.title)
-        errors = [i for i in fmt["issues"] if i.get("level") == ERROR]
-        if errors:
-            return {
-                "ok": False,
-                "reason": "format_invalid",
-                "message": "内容不符合目标知识条目类型的格式要求，不能通过",
-                "doc_type": doc.doc_type,
-                "issues": fmt["issues"],
-                "errors": errors,
-            }
-
-        doc.content = fmt["normalized_content"] or doc.content
-        if parent_id is not None:
-            doc.parent_id = parent_id
-        service.approve(profile.id)
-        self._standardize_document(int(doc.id))
-        self.db.commit()
-        return {
-            "ok": True,
-            "id": raw_id,
-            "doc_id": doc.id,
-            "quality_score": fmt.get("quality_score"),
-            "issues": fmt["issues"],
-        }
-
     def reject(
         self,
         item_id: str,
         reason: Optional[str] = None,
         reviewer_id: Optional[int] = None,
     ) -> Dict[str, Any]:
-        source, raw_id = self._parse_item_id(item_id)
-        if source == SOURCE_DISTILL:
-            self._get_profile(raw_id)
-            KnowledgeProfileService(self.db).reject(raw_id, reason=reason)
-            return {"ok": True, "id": item_id}
+        """驳回：只把状态置为 rejected 并记录原因，记录保留在列表中。"""
+        _, raw_id = self._parse_item_id(item_id)
         record = self._get_feedback(raw_id)
         record.status = STATUS_REJECTED
         record.reject_reason = _truncate(reason, 500)
@@ -849,17 +661,8 @@ class FeedbackService:
         self, item_id: str, doc_type: Optional[str] = None,
     ) -> Tuple[str, str]:
         """按目标 doc_type 的模板骨架生成待校验正文。"""
-        source, raw_id = self._parse_item_id(item_id)
+        _, raw_id = self._parse_item_id(item_id)
         target = (doc_type or "").strip() or "case"
-
-        if source == SOURCE_DISTILL:
-            profile = self._get_profile(raw_id)
-            doc = self.db.query(KnowledgeDocument).filter(
-                KnowledgeDocument.id == profile.doc_id
-            ).first()
-            if doc is None:
-                raise ReviewNotFound("候选对应的知识条目不存在")
-            return (doc.content or ""), (doc.doc_type or target)
 
         record = self._get_feedback(raw_id)
         return self._compose_case_content(record, target), target

@@ -90,7 +90,7 @@ const icons: Record<string, string> = {
   about: '<circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>',
 }
 
-/** 待办角标来源：logs=失败分析任务，audit=待审核内容（反馈+自进化候选），quality=待我审核样本 */
+/** 待办角标来源：logs=失败分析任务，audit=待审核的用户反馈，quality=待我审核样本 */
 type BadgeKey = 'logs' | 'audit' | 'quality'
 
 interface MenuItem {
@@ -120,7 +120,7 @@ const groups: MenuGroup[] = [
     key: 'quality',
     title: '内容与质量',
     items: [
-      { title: '内容审核', to: '/admin/audit', icon: 'audit', badge: 'audit' },
+      { title: '用户反馈', to: '/admin/audit', icon: 'audit', badge: 'audit' },
       { title: '质量统计', to: '/admin/stats', icon: 'stats' },
       { title: '黄金集回归', to: '/admin/quality', icon: 'quality', badge: 'quality' },
     ],
