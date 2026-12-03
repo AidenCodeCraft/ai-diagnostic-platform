@@ -10,8 +10,13 @@
 | deepseek-v4-flash | 空闲 0.02 / 高峰 0.04 | 空闲 1 / 高峰 2 | 空闲 4 / 高峰 8 |
 | deepseek-v4-pro | 空闲 0.15 / 高峰 0.30 | 空闲 4.5 / 高峰 9 | 空闲 13.5 / 高峰 27 |
 
-空闲时段为北京时间 00:30 ~ 08:30，其余为高峰时段。目录里同时保留两个时段
-的单价，计费时按每条记录自身的时间戳落到对应时段。
+官方时段口径（2026-12 核对）：**高峰时段为北京时间周一至周五（不含中国法定节假日）
+9:00-12:00、14:00-18:00**；其余时段——包括工作日其余小时、周末与法定节假日全天——
+均为空闲时段，价格为高峰的一半。目录里同时保留两个时段的单价，计费时按每条记录
+自身的时间戳落到对应时段。
+
+> 法定节假日无法在不联网的前提下精确判定，当前实现只按「周一到周五」判断工作日，
+> 因此法定节假日当天会按高峰价估算（略高估，不会低估）。
 
 ## 更新频率
 
@@ -32,12 +37,11 @@ import threading
 from datetime import datetime, time, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
-# 空闲时段（**北京时间** 00:30 ~ 08:30），其余为高峰时段。
+# 高峰时段（**北京时间**）：周一至周五的 09:00-12:00 与 14:00-18:00，其余全为空闲。
 # 官方价格表按北京时间划分时段，因此这里固定用 UTC+8 判定，
 # 不依赖服务器本地时区（容器默认跑 UTC，用本地时区会整体错 8 小时）。
 BEIJING_TZ = timezone(timedelta(hours=8))
-OFF_PEAK_START = time(0, 30)
-OFF_PEAK_END = time(8, 30)
+PEAK_WINDOWS: Tuple[Tuple[time, time], ...] = ((time(9, 0), time(12, 0)), (time(14, 0), time(18, 0)))
 
 # 内置默认单价（系统参数缺失时的最后兜底）
 DEFAULT_INPUT_PRICE = 2.0
@@ -160,11 +164,20 @@ def reset_cache() -> None:
         _cache_index = {}
 
 
+def peak_windows_text() -> List[str]:
+    """高峰时段文案（供后台展示）：按 09:00-12:00 / 14:00-18:00 返回。"""
+    return [f"{start.strftime('%H:%M')}-{end.strftime('%H:%M')}" for start, end in PEAK_WINDOWS]
+
+
 def is_off_peak(moment: Optional[datetime] = None) -> bool:
-    """判断某一时刻是否落在空闲时段（北京时间 00:30 ~ 08:30）。
+    """判断某一时刻是否落在空闲时段。
+
+    官方口径：北京时间**周一至周五**的 09:00-12:00、14:00-18:00 为高峰，
+    其余时段（工作日其余小时、周末、法定节假日全天）均为空闲，空闲价为高峰的一半。
 
     官方价格表按北京时间划分，因此这里统一换算到 UTC+8 再比较，
     不受服务器本地时区影响（容器通常跑 UTC）。
+    法定节假日无法离线判定，按工作日处理（结果略偏向高峰价，不会低估费用）。
     """
     if moment is None:
         instant = datetime.now(timezone.utc)
@@ -173,7 +186,13 @@ def is_off_peak(moment: Optional[datetime] = None) -> bool:
     else:
         instant = moment
     local = instant.astimezone(BEIJING_TZ)
-    return OFF_PEAK_START <= local.time() < OFF_PEAK_END
+    if local.weekday() >= 5:  # 5=周六、6=周日 → 全天空闲
+        return True
+    current = local.time()
+    for start, end in PEAK_WINDOWS:
+        if start <= current < end:
+            return False
+    return True
 
 
 def _manual_prices() -> Tuple[float, float, str]:
@@ -338,8 +357,8 @@ __all__ = [
     "SOURCE_FALLBACK",
     "SOURCE_DEFAULT",
     "CACHE_TTL_SECONDS",
-    "OFF_PEAK_START",
-    "OFF_PEAK_END",
+    "PEAK_WINDOWS",
+    "peak_windows_text",
     "resolve_price",
     "price_at",
     "cost_yuan",

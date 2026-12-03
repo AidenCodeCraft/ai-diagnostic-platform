@@ -138,10 +138,12 @@ describe('费用页', () => {
     expect(text).toContain('1600')          // 视觉 tokens 合计（输入 1300 + 输出 300）
     expect(text).toContain('¥0.0079')       // 估算费用
     // Token 消耗
-    expect(text).toContain('Token 消耗统计')
+    expect(text).toContain('Token 消耗')
     expect(text).toContain('缓存命中率')
     expect(text).toContain('供应商分布')
     expect(text).toContain('消耗最高的会话')
+    // 扁平结构：tab 之下不再重复同名卡片标题
+    expect(text).not.toContain('Token 消耗统计')
   })
 
   it('title 为「费用」并带时间窗选择', async () => {

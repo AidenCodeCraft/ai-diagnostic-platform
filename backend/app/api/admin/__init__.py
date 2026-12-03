@@ -333,10 +333,11 @@ def get_token_pricing() -> Dict[str, Any]:
     catalog = model_pricing.catalog_snapshot()
     return {
         "mode": model_pricing.price_mode(),
-        "off_peak": {
-            "start": model_pricing.OFF_PEAK_START.strftime("%H:%M"),
-            "end": model_pricing.OFF_PEAK_END.strftime("%H:%M"),
-        },
+        "peak_windows": model_pricing.peak_windows_text(),
+        "peak_rule": (
+            "北京时间周一至周五 09:00-12:00、14:00-18:00 为高峰时段；其余时段"
+            "（工作日其余小时、周末及法定节假日全天）为空闲时段，空闲价为高峰价的一半。"
+        ),
         "catalog": catalog,
         "sources": {
             "catalog": "内置价格目录（命中模型标识或别名时使用）",

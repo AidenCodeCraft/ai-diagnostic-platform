@@ -80,26 +80,40 @@ def test_manual_mode_ignores_catalog():
 
 
 def test_is_off_peak_boundaries():
-    """时段按北京时间判定，与服务器本地时区无关。"""
+    """时段按北京时间判定，与服务器本地时区无关。
 
-    def beijing(hour, minute):
-        return datetime(2026, 12, 2, hour, minute, tzinfo=BEIJING_TZ)
+    官方口径：周一至周五 09:00-12:00、14:00-18:00 为高峰，其余为空闲。
+    2026-12-02 是周三（工作日），2026-12-05 是周六。
+    """
 
-    # 空闲时段 00:30 ~ 08:30（左闭右开）
-    assert model_pricing.is_off_peak(beijing(0, 30)) is True
-    assert model_pricing.is_off_peak(beijing(8, 29)) is True
-    assert model_pricing.is_off_peak(beijing(0, 29)) is False
-    assert model_pricing.is_off_peak(beijing(8, 30)) is False
-    assert model_pricing.is_off_peak(beijing(15, 0)) is False
+    def beijing(day, hour, minute):
+        return datetime(2026, 12, day, hour, minute, tzinfo=BEIJING_TZ)
+
+    # 工作日高峰窗口（左闭右开）
+    assert model_pricing.is_off_peak(beijing(2, 9, 0)) is False
+    assert model_pricing.is_off_peak(beijing(2, 11, 59)) is False
+    assert model_pricing.is_off_peak(beijing(2, 14, 0)) is False
+    assert model_pricing.is_off_peak(beijing(2, 17, 59)) is False
+    # 工作日高峰之外（早间、午休、晚间、深夜）全部空闲
+    assert model_pricing.is_off_peak(beijing(2, 8, 59)) is True
+    assert model_pricing.is_off_peak(beijing(2, 12, 0)) is True
+    assert model_pricing.is_off_peak(beijing(2, 13, 59)) is True
+    assert model_pricing.is_off_peak(beijing(2, 18, 0)) is True
+    assert model_pricing.is_off_peak(beijing(2, 23, 0)) is True
+    assert model_pricing.is_off_peak(beijing(2, 3, 0)) is True
+    # 周末全天空闲（即使落在工作日的高峰时刻）
+    assert model_pricing.is_off_peak(beijing(5, 10, 0)) is True
+    assert model_pricing.is_off_peak(beijing(6, 15, 0)) is True
 
 
 def test_is_off_peak_independent_of_server_timezone():
     """同一 UTC 时刻，判定结果不随本地时区变化。"""
-    # 2026-12-02T16:30Z = 北京时间 2026-12-03 00:30（空闲）
-    instant = datetime(2026, 12, 2, 16, 30, tzinfo=timezone.utc)
-    assert model_pricing.is_off_peak(instant) is True
-    # 2026-12-02T08:00Z = 北京时间 16:00（高峰）
+    # 2026-12-02T16:30Z = 北京时间 2026-12-03 00:30（周四深夜 → 空闲）
+    assert model_pricing.is_off_peak(datetime(2026, 12, 2, 16, 30, tzinfo=timezone.utc)) is True
+    # 2026-12-02T08:00Z = 北京时间 16:00（周三工作日下午高峰）
     assert model_pricing.is_off_peak(datetime(2026, 12, 2, 8, 0, tzinfo=timezone.utc)) is False
+    # 2026-12-05T02:00Z = 北京时间 2026-12-05 10:00（周六上午 → 空闲）
+    assert model_pricing.is_off_peak(datetime(2026, 12, 5, 2, 0, tzinfo=timezone.utc)) is True
 
 
 def test_cost_yuan_uses_off_peak_and_cached_price():

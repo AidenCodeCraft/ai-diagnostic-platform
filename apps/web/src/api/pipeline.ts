@@ -255,7 +255,8 @@ export interface TokenPriceCatalogEntry {
 /** token 单价目录与规则说明（GET /admin/config/token-pricing） */
 export interface TokenPricingInfo {
   mode: string
-  off_peak: { start: string; end: string }
+  peak_windows: string[]
+  peak_rule: string
   catalog: TokenPriceCatalogEntry[]
   sources: Record<string, string>
   notes: Record<string, string>

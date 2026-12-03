@@ -353,8 +353,8 @@ def test_token_pricing_endpoint(client, admin_headers):
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["mode"] in ("auto", "manual")
-    assert body["off_peak"]["start"] == "00:30"
-    assert body["off_peak"]["end"] == "08:30"
+    assert body["peak_windows"] == ["09:00-12:00", "14:00-18:00"]
+    assert "周一至周五" in body["peak_rule"]
     assert any(item["model_key"] == "deepseek-v4-flash" for item in body["catalog"])
     for key in ("source", "update_frequency", "fallback"):
         assert body["notes"][key], f"缺少单价说明：{key}"
