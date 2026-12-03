@@ -54,3 +54,33 @@
   line-height: 1.6;
   color: var(--chat-source-muted);
 }
+
+/* ------------------------------------------------------------------
+ * 表格内可点击文本
+ *
+ * 用于「点标题直接查看」这类入口：点击行为与行内「更多 → 查看」共用同一
+ * 处理函数，这里只负责给出可点击态（手型指针 + hover 变色 + 键盘可达），
+ * 不改动行的其它列与其它操作。
+ *
+ * 刻意不加 overflow / text-overflow：列上已有 show-overflow-tooltip，
+ * 由 el-table 的 .cell 负责截断并判定是否弹悬浮提示；这里一旦自己裁字，
+ * 单元格 scrollWidth 就不再大于 offsetWidth，长文本的悬浮提示会失效。
+ * ------------------------------------------------------------------ */
+.admin-page .cell-link {
+  cursor: pointer;
+  color: var(--chat-layout-text);
+  border-radius: 4px;
+  transition: color 0.15s ease;
+}
+
+.admin-page .cell-link:hover,
+.admin-page .cell-link:focus-visible {
+  color: var(--el-color-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  outline: none;
+}
+
+.admin-page .cell-link:focus-visible {
+  box-shadow: 0 0 0 2px var(--el-color-primary-light-7);
+}
