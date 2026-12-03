@@ -4,7 +4,7 @@
 
 - 点「有帮助」→ `POST /feedbacks` {kind: "helpful"}，直接计入质量统计。
 - 点「无帮助」→ 弹框选类型（可选填文本）→ `POST /feedbacks`
-  {kind: "not_helpful", type_code, content}，写入内容审核队列。
+  {kind: "not_helpful", type_code, content}，写入用户反馈列表。
 """
 
 from __future__ import annotations

@@ -4,14 +4,9 @@ Revision ID: b2c3d4e5f6a7
 Revises: a1b2c3d4e5f6
 Create Date: 2026-12-02
 
-审核驳回从「物理删除」改为「软删除留痕」：
-
-- `status='archived'` 表示该诊断剧本（自进化候选）已被驳回，
-  行保留在库中，审核队列里仍以「已驳回」状态展示。
-- `reject_reason` / `rejected_at` 记录驳回原因与时间，供审核页回显。
-
-对应业务改动见 `KnowledgeProfileService.reject()` 与
-`FeedbackService._distill_rows()`。
+为诊断剧本保留「驳回留痕」用的两列（历史迁移，当前业务已不再使用：
+自进化候选审核按产品决策下线，反馈驳回状态落在 answer_feedbacks 表）：
+`reject_reason` 记录驳回原因，`rejected_at` 记录驳回时间。
 """
 
 from typing import Sequence, Union

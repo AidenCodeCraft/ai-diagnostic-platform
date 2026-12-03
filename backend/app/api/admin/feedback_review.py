@@ -1,8 +1,7 @@
-"""Admin 内容审核 API —— 反馈与自进化候选的统一审核队列。
+"""Admin 用户反馈 API —— 对话界面「无帮助」提交的反馈审核。
 
-两类待审内容合并成一个列表（`source` 区分）：
-- `feedback`：用户在对话界面点「无帮助」提交的反馈。
-- `distill` ：用户点「已解决」后蒸馏出的知识候选。
+列表只承载用户反馈（`AnswerFeedback` 中 `kind=not_helpful` 的记录），
+自进化候选（AI 蒸馏生成的待审剧本）已按产品决策下线，不再进入本列表。
 
 审核通过前必须先过「目标知识条目类型」的格式校验：`/check` 用于前端
 选完路径即刻预检，`/approve` 与 `/batch` 在服务端再校验一次，不符合
@@ -51,17 +50,15 @@ def list_review_items(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
     status: Optional[str] = Query(default=None),
-    source: Optional[str] = Query(default=None),
     type_code: Optional[str] = Query(default=None),
     keyword: Optional[str] = Query(default=None),
     db: Session = Depends(get_db_session),
 ) -> Dict[str, Any]:
-    """内容审核列表：反馈 + 自进化候选，按时间倒序。"""
+    """用户反馈列表：按提交时间倒序分页。"""
     return FeedbackService(db).list_review_items(
         page=page,
         page_size=page_size,
         status=status,
-        source=source,
         type_code=type_code,
         keyword=keyword,
     )
@@ -107,7 +104,7 @@ def batch_review(
 ) -> Dict[str, Any]:
     """批量通过 / 驳回。
 
-    body: { "ids": ["fb-1", "kp-2"], "parent_id": 3, "doc_type": "case",
+    body: { "ids": ["fb-1", "fb-2"], "parent_id": 3, "doc_type": "case",
             "path_label": "设备诊断 / USB", "reason": "..." }
     """
     if action not in ("approve", "reject"):
@@ -149,7 +146,7 @@ def update_review_item(
     body: Dict[str, Any],
     db: Session = Depends(get_db_session),
 ) -> Dict[str, Any]:
-    """编辑待审内容（类型 / 说明 / 正文 / 诊断剧本字段）。"""
+    """编辑反馈内容（类型 / 用户提问 / 补充说明）。"""
     try:
         return FeedbackService(db).update_item(item_id, body or {})
     except ReviewNotFound as exc:
@@ -208,7 +205,7 @@ def reject_review_item(
     db: Session = Depends(get_db_session),
     operator: User = Depends(require_admin_user),
 ) -> Dict[str, Any]:
-    """驳回：反馈置为已驳回并留原因；自进化候选连同草稿条目一并删除。"""
+    """驳回：反馈置为「已驳回」并记录原因，记录保留在列表中。"""
     payload = body or {}
     try:
         return FeedbackService(db).reject(

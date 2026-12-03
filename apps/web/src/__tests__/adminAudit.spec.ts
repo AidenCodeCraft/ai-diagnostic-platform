@@ -27,8 +27,6 @@ import Audit from '@/views/admin/Audit.vue'
 
 const sampleRow = {
   id: 'fb-1',
-  source: 'feedback',
-  source_label: '用户反馈',
   type_label: '分析错误',
   title: '示例提问',
   username: 'tester',
@@ -51,9 +49,13 @@ const stubs = {
   },
   'el-icon': { template: '<i><slot /></i>' },
   'el-tag': { template: '<span class="el-tag"><slot /></span>' },
-  'el-table': { template: '<div class="el-table"><slot /></div>' },
+  'el-table': {
+    props: ['data', 'rowKey'],
+    template: '<div class="el-table" :data-row-key="rowKey"><slot /></div>',
+  },
   'el-table-column': {
-    template: '<div class="el-table-column"><slot :row="{}" /></div>',
+    props: ['label'],
+    template: '<div class="el-table-column" :data-label="label"><slot :row="{}" /></div>',
   },
   'el-pagination': true,
   'el-dialog': true,
@@ -91,12 +93,12 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-describe('内容审核页工具栏', () => {
-  it('刷新按钮不再位于页面标题栏', async () => {
+describe('用户反馈页工具栏', () => {
+  it('标题为「用户反馈」，且刷新按钮不在标题栏', async () => {
     const wrapper = mountAudit()
     await flushPromises()
     const head = wrapper.find('.page-head')
-    expect(head.text()).toContain('内容审核')
+    expect(head.text()).toContain('用户反馈')
     expect(head.text()).not.toContain('刷新')
   })
 
@@ -133,5 +135,28 @@ describe('内容审核页工具栏', () => {
     const wrapper = mountAudit()
     await flushPromises()
     expect(wrapper.text()).toContain('已驳回')
+  })
+
+  it('表格带 row-key，避免 ElTable 的 row-key 断言报错', async () => {
+    const wrapper = mountAudit()
+    await flushPromises()
+    expect(wrapper.find('.el-table').attributes('data-row-key')).toBe('id')
+  })
+
+  it('不再提供来源筛选与来源列', async () => {
+    const wrapper = mountAudit()
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('全部来源')
+    expect(wrapper.text()).not.toContain('自进化候选')
+    const labels = wrapper.findAll('.el-table-column').map(col => col.attributes('data-label'))
+    expect(labels).not.toContain('来源')
+  })
+
+  it('状态筛选默认全部：首次请求不带 status', async () => {
+    const wrapper = mountAudit()
+    await flushPromises()
+    void wrapper
+    const params = api.listReviewItems.mock.calls[0][0]
+    expect(params.status).toBeUndefined()
   })
 })

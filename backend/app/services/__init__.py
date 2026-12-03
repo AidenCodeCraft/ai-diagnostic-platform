@@ -6,7 +6,7 @@ from app.services.diagnostics import LogService, LogParserService, ParsingServic
 from app.services.knowledge import (
     KnowledgeService, DocumentImporter,
     KnowledgeImageService, KnowledgeImageStorage,
-    KnowledgeProfileService, KnowledgeDistiller,
+    KnowledgeProfileService,
     KnowledgeSectionService, KnowledgeDocumentMetaService,
     SectionParser, ParsedSection, get_template, list_templates,
     Normalizer, Validator, KnowledgeFormatService,
@@ -22,7 +22,7 @@ __all__ = [
     "LogService", "LogParserService", "ParsingService", "AnalysisTaskService", "DiagnosisPipeline",
     "KnowledgeService", "DocumentImporter",
     "KnowledgeImageService", "KnowledgeImageStorage",
-    "KnowledgeProfileService", "KnowledgeDistiller",
+    "KnowledgeProfileService",
     "KnowledgeSectionService", "KnowledgeDocumentMetaService",
     "SectionParser", "ParsedSection", "get_template", "list_templates",
     "Normalizer", "Validator", "KnowledgeFormatService",
