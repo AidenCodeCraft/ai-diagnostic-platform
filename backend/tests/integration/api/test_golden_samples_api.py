@@ -65,10 +65,6 @@ def test_full_review_flow_over_api(client):
     assert second.json()["status"] == "approved"
     assert second.json()["approved_by"] is not None
 
-    exported = client.get(f"{BASE}/export", headers=admin_headers)
-    assert exported.status_code == 200
-    assert [row["id"] for row in exported.json()["items"]] == [sample_id]
-
     trail = client.get(f"{BASE}/{sample_id}/reviews", headers=admin_headers)
     assert [row["action"] for row in trail.json()["items"]] == ["submit", "approve", "approve"]
 
@@ -120,3 +116,75 @@ def test_pending_queue_returns_only_my_turn(client):
 def test_unauthenticated_is_rejected(anon_client):
     resp = anon_client.get(BASE)
     assert resp.status_code == 401
+
+
+def test_pending_queue_paginates(client):
+    """待我审核列表支持 page/page_size，翻页返回不同样本且 total 为全量。"""
+    dev_headers, _ = _headers_for("developer", "dev_page")
+    engineer_headers, _ = _headers_for("engineer", "qa_page")
+
+    for idx in range(3):
+        _create(client, engineer_headers, question=f"翻页样本 {idx}")
+
+    first = client.get(f"{BASE}/pending", params={"page": 1, "page_size": 2}, headers=dev_headers)
+    assert first.status_code == 200
+    assert first.json()["total"] == 3
+    assert len(first.json()["items"]) == 2
+
+    second = client.get(f"{BASE}/pending", params={"page": 2, "page_size": 2}, headers=dev_headers)
+    assert second.status_code == 200
+    assert len(second.json()["items"]) == 1
+    ids = {row["id"] for row in first.json()["items"]}
+    assert second.json()["items"][0]["id"] not in ids
+
+
+def test_delete_superseded_sample_only(client):
+    """只有已失效的样本能物理删除；其它状态 409，非管理员 403。"""
+    admin_headers, _ = _headers_for("admin", "admin_del")
+    dev_headers, _ = _headers_for("developer", "dev_del")
+
+    approved_id = _create(client, admin_headers).json()["id"]
+
+    blocked = client.delete(f"{BASE}/{approved_id}", headers=admin_headers)
+    assert blocked.status_code == 409, blocked.text
+    assert "已失效" in blocked.json()["detail"]
+
+    # 标记失效后即可删除
+    superseded = client.post(
+        f"{BASE}/{approved_id}/supersede", json={"reason": "知识库已改版"}, headers=admin_headers,
+    )
+    assert superseded.status_code == 200, superseded.text
+    assert superseded.json()["status"] == "superseded"
+
+    forbidden = client.delete(f"{BASE}/{approved_id}", headers=dev_headers)
+    assert forbidden.status_code == 403
+
+    deleted = client.delete(f"{BASE}/{approved_id}", headers=admin_headers)
+    assert deleted.status_code == 204, deleted.text
+
+    gone = client.get(f"{BASE}/{approved_id}", headers=admin_headers)
+    assert gone.status_code == 404
+
+
+def test_delete_clears_review_trail(client):
+    """删除样本时连带清理审核轨迹，避免 sample_reviews 外键挡住删除。"""
+    admin_headers, _ = _headers_for("admin", "admin_del_trail")
+
+    sample_id = _create(client, admin_headers).json()["id"]
+    trail_before = client.get(f"{BASE}/{sample_id}/reviews", headers=admin_headers)
+    assert len(trail_before.json()["items"]) >= 1
+
+    client.post(
+        f"{BASE}/{sample_id}/supersede", json={"reason": "过期"}, headers=admin_headers,
+    )
+    assert client.delete(f"{BASE}/{sample_id}", headers=admin_headers).status_code == 204
+
+    from app.database import session as session_module
+    from app.models import SampleReview
+
+    db = session_module.create_session()
+    try:
+        assert db.query(SampleReview).filter(SampleReview.sample_id == sample_id).count() == 0
+    finally:
+        db.close()
+

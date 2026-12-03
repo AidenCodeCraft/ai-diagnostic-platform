@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db_session
@@ -113,17 +113,6 @@ def pending_for_me(
         "items": [_serialize(s) for s in result["items"]],
         "total": result["total"], "page": page, "page_size": page_size,
     }
-
-
-@router.get("/export")
-def export_approved(
-    db: Session = Depends(get_db_session),
-    user: User = Depends(get_current_user),
-) -> Dict[str, Any]:
-    if user.role not in ("admin", "developer", "engineer"):
-        raise HTTPException(status_code=403, detail="无权导出黄金集")
-    rows = GoldenSampleService(db).export_approved()
-    return {"total": len(rows), "items": rows}
 
 
 @router.post("/recheck")
@@ -281,3 +270,17 @@ def supersede_sample(
     except GoldenSampleError as exc:
         raise _handle(exc) from exc
     return _serialize(sample)
+
+
+@router.delete("/{sample_id}", status_code=204, response_class=Response)
+def delete_sample(
+    sample_id: int,
+    db: Session = Depends(get_db_session),
+    user: User = Depends(get_current_user),
+) -> Response:
+    """物理删除样本 —— 只允许删除已失效（superseded）的样本，由服务层校验。"""
+    try:
+        GoldenSampleService(db).delete(sample_id, actor_role=user.role)
+    except GoldenSampleError as exc:
+        raise _handle(exc) from exc
+    return Response(status_code=204)

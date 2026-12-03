@@ -18,7 +18,13 @@ MILVUS_ENABLED=true python -m pytest tests/regression -m golden -q
 
 ## 数据来源
 
-`GET /api/v1/quality/golden-samples/export` 导出的 JSON（`{"items":[...]}`）。
+`GoldenSampleService.export_approved()` 的输出结构（`{"items":[...]}`）。导出命令：
+
+```bash
+cd backend
+python -c "import json; from app.database import session as s; from app.services.quality import GoldenSampleService; db=s.create_session(); print(json.dumps({'items': GoldenSampleService(db).export_approved()}, ensure_ascii=False))" > golden_export.json
+```
+
 样本由对话界面「标注为回归样本」提交，经测试/开发/管理员按角色链审核后进入本回归。
 
 ## 输出

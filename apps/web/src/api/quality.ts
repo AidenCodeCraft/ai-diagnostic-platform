@@ -74,9 +74,31 @@ export async function listGoldenSamples(params: {
   return data
 }
 
-export async function listPendingSamples(): Promise<Paged<GoldenSample>> {
-  const { data } = await client.get('/quality/golden-samples/pending')
+export async function listPendingSamples(params?: {
+  page?: number
+  page_size?: number
+}): Promise<Paged<GoldenSample>> {
+  const { data } = await client.get('/quality/golden-samples/pending', { params })
   return data
+}
+
+export async function createGoldenSample(payload: {
+  question: string
+  slots?: Record<string, unknown> | null
+  kb_expected?: Array<{ doc_id?: number; section?: string; pk?: string }> | null
+  log_expected?: Record<string, unknown> | null
+  expected_conclusion?: string
+  category?: string | null
+  device_model?: string | null
+  note?: string | null
+  submit?: boolean
+}): Promise<GoldenSample> {
+  const { data } = await client.post('/quality/golden-samples', payload)
+  return data
+}
+
+export async function deleteGoldenSample(id: number): Promise<void> {
+  await client.delete(`/quality/golden-samples/${id}`)
 }
 
 export async function reviewGoldenSample(
@@ -98,11 +120,6 @@ export async function supersedeGoldenSample(id: number, reason: string): Promise
 
 export async function listSampleReviews(id: number): Promise<{ items: SampleReviewItem[] }> {
   const { data } = await client.get(`/quality/golden-samples/${id}/reviews`)
-  return data
-}
-
-export async function exportGoldenSamples(): Promise<{ total: number; items: GoldenSample[] }> {
-  const { data } = await client.get('/quality/golden-samples/export')
   return data
 }
 

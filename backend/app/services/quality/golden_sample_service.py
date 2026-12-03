@@ -259,6 +259,30 @@ class GoldenSampleService:
         self.db.refresh(sample)
         return sample
 
+    def delete(self, sample_id: int, *, actor_role: Optional[str]) -> None:
+        """物理删除已失效样本。
+
+        为什么只允许删 superseded：
+          - approved / in_review 的样本是标尺本身，删掉等于让回归悄悄变宽松；
+          - draft / rejected 只是草稿，没有评测价值，但删了也丢了「为什么被驳回」的线索，
+            统一要求先走「标记失效」再由管理员清理，保证每次移除都留痕。
+        """
+        if normalize_role(actor_role) != "admin":
+            raise GoldenSampleError("只有管理员可以删除样本", status_code=403)
+
+        sample = self.get(sample_id)
+        if sample.status != STATUS_SUPERSEDED:
+            raise GoldenSampleError(
+                f"只有已失效的样本可以删除，当前状态：{sample.status}", status_code=409,
+            )
+
+        # 审核轨迹带 sample_id 外键，先清子表再删主表，避免历史库无 ON DELETE 规则时报 500
+        self.db.query(SampleReview).filter(SampleReview.sample_id == sample.id).delete(
+            synchronize_session=False,
+        )
+        self.db.delete(sample)
+        self.db.commit()
+
     def flag_documents_changed(
         self,
         doc_ids: List[int],

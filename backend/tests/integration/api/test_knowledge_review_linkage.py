@@ -56,10 +56,6 @@ def test_approve_candidate_flags_dependent_sample(client, admin_headers):
     assert after.status_code == 200
     assert after.json()["status"] == "needs_recheck"
 
-    # 待复核样本不进入 CI 导出
-    exported = client.get(f"{BASE}/export", headers=admin_headers)
-    assert exported.json()["total"] == 0
-
 
 def test_knowledge_review_requires_admin(client, engineer_headers):
     resp = client.get(f"{REVIEW}/drafts", headers=engineer_headers)

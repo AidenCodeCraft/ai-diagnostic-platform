@@ -1,7 +1,7 @@
 """黄金集检索回归的共享夹具。
 
 数据来源（按优先级）：
-  1. 环境变量 GOLDEN_SAMPLES_FILE 指向的 JSON（由 GET /api/v1/quality/golden-samples/export 导出）；
+  1. 环境变量 GOLDEN_SAMPLES_FILE 指向的 JSON（结构同 GoldenSampleService.export_approved() 的输出）；
   2. 数据库里 status=approved 的样本（本地/预发环境）；
   3. 都没有 → 整个目录 skip，CI 不会因为「还没标样本」而变红。
 

@@ -2,14 +2,16 @@
   <div class="admin-page quality-page">
     <div class="page-head">
       <h2 class="page-title">黄金集回归</h2>
-      <div class="head-actions">
-        <el-button size="small" @click="downloadExport">导出 CI 样本</el-button>
-        <el-button size="small" @click="reloadAll">刷新</el-button>
-      </div>
+    </div>
+
+    <!-- 工具条：与「对话内容」页的刷新按钮同款（primary、默认尺寸、无额外样式覆盖） -->
+    <div class="quality-toolbar">
+      <el-button type="primary" @click="refresh">刷新</el-button>
+      <el-button type="primary" @click="openCreate">新增黄金集</el-button>
     </div>
 
     <el-tabs v-model="activeTab" @tab-change="onTabChange">
-      <el-tab-pane :label="`待我审核 (${pendingTotal})`" name="pending">
+      <el-tab-pane :label="'待我审核 (' + pendingTotal + ')'" name="pending">
         <el-table :data="pending" stripe v-loading="loading">
           <el-table-column prop="id" label="ID" width="70" />
           <el-table-column prop="question" label="问题" min-width="220" show-overflow-tooltip />
@@ -30,15 +32,32 @@
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="220" fixed="right">
+          <el-table-column label="操作" width="72" fixed="right" align="center">
             <template #default="{ row }">
-              <el-button size="small" type="primary" @click="doReview(row, true)">通过</el-button>
-              <el-button size="small" type="danger" plain @click="doReject(row)">驳回</el-button>
-              <el-button size="small" text @click="openDetail(row)">详情</el-button>
+              <el-dropdown trigger="click" @command="(cmd: string) => onPendingAction(cmd, row)">
+                <button class="row-more-btn">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>
+                </button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item command="detail">👁️ 详情</el-dropdown-item>
+                    <el-dropdown-item command="approve" divided>✅ 通过</el-dropdown-item>
+                    <el-dropdown-item command="reject" style="color:var(--chat-popup-danger-hover-text)">🚫 驳回</el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
             </template>
           </el-table-column>
         </el-table>
         <div v-if="!loading && pending.length === 0" class="empty-hint">当前没有待你审核的样本</div>
+
+        <div class="conv-pager">
+          <el-pagination background layout="slot, prev, pager, sizes, next" :total="pendingTotal"
+            :page-size="pendingSize" :page-sizes="PAGE_SIZES" :current-page="pendingPage" :pager-count="7"
+            @size-change="onPendingSizeChange" @current-change="onPendingPageChange">
+            <span class="pager-total">共 {{ pendingTotal }} 个样本</span>
+          </el-pagination>
+        </div>
       </el-tab-pane>
 
       <el-tab-pane label="待复核" name="recheck">
@@ -52,20 +71,37 @@
           <el-table-column prop="category" label="类别" width="110">
             <template #default="{ row }">{{ row.category || '—' }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="260" fixed="right">
+          <el-table-column label="操作" width="72" fixed="right" align="center">
             <template #default="{ row }">
-              <el-button size="small" type="primary" @click="doConfirm(row)">确认仍有效</el-button>
-              <el-button size="small" type="danger" plain @click="doSupersede(row)">标记失效</el-button>
-              <el-button size="small" text @click="openDetail(row)">详情</el-button>
+              <el-dropdown trigger="click" @command="(cmd: string) => onRecheckAction(cmd, row)">
+                <button class="row-more-btn">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>
+                </button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item command="detail">👁️ 详情</el-dropdown-item>
+                    <el-dropdown-item command="confirm" divided>✅ 确认仍有效</el-dropdown-item>
+                    <el-dropdown-item command="supersede" style="color:var(--chat-popup-danger-hover-text)">🚫 标记失效</el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
             </template>
           </el-table-column>
         </el-table>
         <div v-if="!loading && recheck.length === 0" class="empty-hint">没有待复核样本</div>
+
+        <div class="conv-pager">
+          <el-pagination background layout="slot, prev, pager, sizes, next" :total="recheckTotal"
+            :page-size="recheckSize" :page-sizes="PAGE_SIZES" :current-page="recheckPage" :pager-count="7"
+            @size-change="onRecheckSizeChange" @current-change="onRecheckPageChange">
+            <span class="pager-total">共 {{ recheckTotal }} 个样本</span>
+          </el-pagination>
+        </div>
       </el-tab-pane>
 
       <el-tab-pane label="全部样本" name="all">
         <div class="tab-header">
-          <el-select v-model="statusFilter" placeholder="状态筛选" clearable style="width:150px" @change="loadAll">
+          <el-select v-model="statusFilter" placeholder="状态筛选" clearable style="width:150px" @change="onStatusChange">
             <el-option label="草稿" value="draft" />
             <el-option label="审核中" value="in_review" />
             <el-option label="已生效" value="approved" />
@@ -91,17 +127,99 @@
           <el-table-column label="更新时间" width="170">
             <template #default="{ row }">{{ formatTime(row.updated_at) }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="140" fixed="right">
+          <el-table-column label="操作" width="72" fixed="right" align="center">
             <template #default="{ row }">
-              <el-button size="small" text @click="openDetail(row)">详情</el-button>
-              <el-button v-if="row.status === 'approved'" size="small" text type="danger"
-                @click="doSupersede(row)">失效</el-button>
+              <el-dropdown trigger="click" @command="(cmd: string) => onAllAction(cmd, row)">
+                <button class="row-more-btn">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>
+                </button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item command="detail">👁️ 详情</el-dropdown-item>
+                    <el-dropdown-item v-if="row.status === 'approved'" command="supersede" divided>
+                      🚫 标记失效
+                    </el-dropdown-item>
+                    <el-dropdown-item v-if="row.status === 'superseded'" command="delete"
+                      style="color:var(--chat-popup-danger-hover-text)">🗑️ 删除</el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
             </template>
           </el-table-column>
         </el-table>
         <div v-if="!loading && allItems.length === 0" class="empty-hint">暂无样本</div>
+
+        <div class="conv-pager">
+          <el-pagination background layout="slot, prev, pager, sizes, next" :total="allTotal"
+            :page-size="allSize" :page-sizes="PAGE_SIZES" :current-page="allPage" :pager-count="7"
+            @size-change="onAllSizeChange" @current-change="onAllPageChange">
+            <span class="pager-total">共 {{ allTotal }} 个样本</span>
+          </el-pagination>
+        </div>
       </el-tab-pane>
     </el-tabs>
+
+    <!-- 新增黄金集 -->
+    <el-dialog v-model="createVisible" class="admin-dialog" title="新增黄金集" width="720px" top="6vh">
+      <div class="create-form">
+        <div class="form-row">
+          <label class="form-label">问题 <em>*</em></label>
+          <el-input v-model="form.question" type="textarea" :rows="2"
+            placeholder="用户会怎么问，原样写下来，不要改写成语义等价句" />
+        </div>
+        <div class="form-row form-row-inline">
+          <div class="form-col">
+            <label class="form-label">期望结论 <em>*</em></label>
+            <el-select v-model="form.expected_conclusion" style="width:100%">
+              <el-option label="answered（应作答）" value="answered" />
+              <el-option label="refused（应拒答）" value="refused" />
+              <el-option label="ask_slot（应追问）" value="ask_slot" />
+              <el-option label="time_mismatch（时间不符）" value="time_mismatch" />
+            </el-select>
+          </div>
+          <div class="form-col">
+            <label class="form-label">类别</label>
+            <el-input v-model="form.category" placeholder="如：显示异常" />
+          </div>
+          <div class="form-col">
+            <label class="form-label">设备型号</label>
+            <el-input v-model="form.device_model" placeholder="如：L10" />
+          </div>
+        </div>
+        <div class="form-row">
+          <label class="form-label">期望章节 kb_expected</label>
+          <el-input v-model="form.kb_expected" type="textarea" :rows="3"
+            placeholder='[{"doc_id": 17, "section": "日志搜索版本号"}]' />
+          <div class="form-hint">JSON 数组；每项至少含 <code>doc_id</code>，可选 <code>section</code>、<code>pk</code>。</div>
+        </div>
+        <div class="form-row">
+          <label class="form-label">期望日志 log_expected</label>
+          <el-input v-model="form.log_expected" type="textarea" :rows="3"
+            placeholder='{"time_range": ["2026-11-26 11:00", "2026-11-26 11:10"], "must_hit_patterns": ["MASTER_Start"]}' />
+        </div>
+        <div class="form-row">
+          <label class="form-label">槽位 slots</label>
+          <el-input v-model="form.slots" type="textarea" :rows="3"
+            placeholder='{"city": "深圳", "device": "L10", "phenomenon": "黑屏", "time_beijing": "2026-11-26 11:05", "has_attachment": true}' />
+        </div>
+        <div class="form-row">
+          <label class="form-label">备注 note</label>
+          <el-input v-model="form.note" type="textarea" :rows="2" placeholder="标注依据、证据链接等" />
+        </div>
+        <div class="form-row">
+          <el-checkbox v-model="form.submit">直接提交审核（不勾选则存为草稿）</el-checkbox>
+        </div>
+        <div class="form-hint form-hint-block">
+          提交后按你的角色进入审核链：管理员直接生效；开发 → 管理员终审；
+          测试 → 开发 → 管理员；普通用户 → 测试 → 开发 → 管理员。只有
+          <strong>已生效</strong> 的样本参与 CI 回归。
+        </div>
+      </div>
+      <template #footer>
+        <el-button @click="createVisible = false">取消</el-button>
+        <el-button type="primary" :loading="creating" @click="submitCreate">提交</el-button>
+      </template>
+    </el-dialog>
 
     <el-drawer v-model="detailVisible" title="样本详情" size="560px">
       <div v-if="current">
@@ -164,11 +282,12 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   confirmGoldenSample,
-  exportGoldenSamples,
+  createGoldenSample,
+  deleteGoldenSample,
   getRetrievalTrace,
   listGoldenSamples,
   listPendingSamples,
@@ -188,13 +307,39 @@ const statusFilter = ref<string | undefined>(undefined)
 
 const pending = ref<GoldenSample[]>([])
 const pendingTotal = ref(0)
+const pendingPage = ref(1)
+const pendingSize = ref(10)
+
 const recheck = ref<GoldenSample[]>([])
+const recheckTotal = ref(0)
+const recheckPage = ref(1)
+const recheckSize = ref(10)
+
 const allItems = ref<GoldenSample[]>([])
+const allTotal = ref(0)
+const allPage = ref(1)
+const allSize = ref(10)
+
+const PAGE_SIZES = [10, 50, 100]
 
 const detailVisible = ref(false)
 const current = ref<GoldenSample | null>(null)
 const reviews = ref<SampleReviewItem[]>([])
 const trace = ref<RetrievalTrace | null>(null)
+
+const createVisible = ref(false)
+const creating = ref(false)
+const form = reactive({
+  question: '',
+  expected_conclusion: 'answered',
+  category: '',
+  device_model: '',
+  kb_expected: '',
+  log_expected: '',
+  slots: '',
+  note: '',
+  submit: true,
+})
 
 function conclusionLabel(value: string): string {
   switch (value) {
@@ -236,19 +381,29 @@ function pretty(value: unknown): string {
 }
 
 async function loadPending() {
-  const data = await listPendingSamples()
+  const data = await listPendingSamples({ page: pendingPage.value, page_size: pendingSize.value })
   pending.value = data.items
   pendingTotal.value = data.total
 }
 
 async function loadRecheck() {
-  const data = await listGoldenSamples({ status: 'needs_recheck', page_size: 100 })
+  const data = await listGoldenSamples({
+    status: 'needs_recheck',
+    page: recheckPage.value,
+    page_size: recheckSize.value,
+  })
   recheck.value = data.items
+  recheckTotal.value = data.total
 }
 
 async function loadAll() {
-  const data = await listGoldenSamples({ status: statusFilter.value, page_size: 100 })
+  const data = await listGoldenSamples({
+    status: statusFilter.value,
+    page: allPage.value,
+    page_size: allSize.value,
+  })
   allItems.value = data.items
+  allTotal.value = data.total
 }
 
 async function reloadAll() {
@@ -263,15 +418,87 @@ async function reloadAll() {
   }
 }
 
+/** 刷新：保留三个列表各自的页码、每页条数与状态筛选，只重拉数据。 */
+async function refresh() {
+  loading.value = true
+  try {
+    await Promise.all([loadPending(), loadRecheck(), loadAll()])
+  } catch (error: any) {
+    ElMessage.error('刷新失败：' + (error?.response?.data?.detail || error?.message || '未知错误'))
+  } finally {
+    loading.value = false
+  }
+}
+
 function onTabChange(name: string) {
-  if (name === 'all') loadAll()
+  if (name === 'pending') loadPending()
+  else if (name === 'recheck') loadRecheck()
+  else loadAll()
+}
+
+function onStatusChange() {
+  allPage.value = 1
+  loadAll()
+}
+
+/** 分页：与对话内容页一致，翻页保留筛选条件；条数变化回到第 1 页。 */
+function onPendingPageChange(next: number) {
+  if (next === pendingPage.value) return
+  pendingPage.value = next
+  loadPending()
+}
+function onPendingSizeChange(next: number) {
+  if (next === pendingSize.value) return
+  pendingSize.value = next
+  pendingPage.value = 1
+  loadPending()
+}
+function onRecheckPageChange(next: number) {
+  if (next === recheckPage.value) return
+  recheckPage.value = next
+  loadRecheck()
+}
+function onRecheckSizeChange(next: number) {
+  if (next === recheckSize.value) return
+  recheckSize.value = next
+  recheckPage.value = 1
+  loadRecheck()
+}
+function onAllPageChange(next: number) {
+  if (next === allPage.value) return
+  allPage.value = next
+  loadAll()
+}
+function onAllSizeChange(next: number) {
+  if (next === allSize.value) return
+  allSize.value = next
+  allPage.value = 1
+  loadAll()
+}
+
+function onPendingAction(cmd: string, row: GoldenSample) {
+  if (cmd === 'detail') openDetail(row)
+  else if (cmd === 'approve') doReview(row, true)
+  else if (cmd === 'reject') doReject(row)
+}
+
+function onRecheckAction(cmd: string, row: GoldenSample) {
+  if (cmd === 'detail') openDetail(row)
+  else if (cmd === 'confirm') doConfirm(row)
+  else if (cmd === 'supersede') doSupersede(row)
+}
+
+function onAllAction(cmd: string, row: GoldenSample) {
+  if (cmd === 'detail') openDetail(row)
+  else if (cmd === 'supersede') doSupersede(row)
+  else if (cmd === 'delete') doDelete(row)
 }
 
 async function doReview(row: GoldenSample, approve: boolean) {
   try {
     await reviewGoldenSample(row.id, approve)
     ElMessage.success(approve ? '已通过' : '已驳回')
-    await reloadAll()
+    await refresh()
   } catch (error: any) {
     ElMessage.error(error?.response?.data?.detail || '操作失败')
   }
@@ -284,7 +511,7 @@ async function doReject(row: GoldenSample) {
     })
     await reviewGoldenSample(row.id, false, value)
     ElMessage.success('已驳回')
-    await reloadAll()
+    await refresh()
   } catch (error: any) {
     if (error === 'cancel' || error === 'close') return
     ElMessage.error(error?.response?.data?.detail || '驳回失败')
@@ -295,7 +522,7 @@ async function doConfirm(row: GoldenSample) {
   try {
     await confirmGoldenSample(row.id, '复核确认期望仍成立')
     ElMessage.success('已恢复生效')
-    await reloadAll()
+    await refresh()
   } catch (error: any) {
     ElMessage.error(error?.response?.data?.detail || '操作失败')
   }
@@ -308,10 +535,90 @@ async function doSupersede(row: GoldenSample) {
     })
     await supersedeGoldenSample(row.id, value)
     ElMessage.success('已标记失效')
-    await reloadAll()
+    await refresh()
   } catch (error: any) {
     if (error === 'cancel' || error === 'close') return
     ElMessage.error(error?.response?.data?.detail || '操作失败')
+  }
+}
+
+/** 删除：仅「已失效」样本可删，二次确认后执行。 */
+async function doDelete(row: GoldenSample) {
+  try {
+    await ElMessageBox.confirm(
+      '确定删除样本 #' + row.id + '「' + row.question + '」？删除后不可恢复。',
+      '删除黄金集样本',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+  try {
+    await deleteGoldenSample(row.id)
+    ElMessage.success('已删除')
+    /* 删除后当前页可能为空，回退一页再刷新 */
+    if (allItems.value.length === 1 && allPage.value > 1) allPage.value -= 1
+    await refresh()
+  } catch (error: any) {
+    ElMessage.error('删除失败：' + (error?.response?.data?.detail || error?.message || '未知错误'))
+  }
+}
+
+function openCreate() {
+  form.question = ''
+  form.expected_conclusion = 'answered'
+  form.category = ''
+  form.device_model = ''
+  form.kb_expected = ''
+  form.log_expected = ''
+  form.slots = ''
+  form.note = ''
+  form.submit = true
+  createVisible.value = true
+}
+
+function parseJsonField(label: string, raw: string): unknown {
+  const text = (raw || '').trim()
+  if (!text) return null
+  try {
+    return JSON.parse(text)
+  } catch {
+    throw new Error(label + ' 不是合法 JSON')
+  }
+}
+
+async function submitCreate() {
+  if (!form.question.trim()) {
+    ElMessage.warning('问题不能为空')
+    return
+  }
+  let payload: Parameters<typeof createGoldenSample>[0]
+  try {
+    payload = {
+      question: form.question.trim(),
+      expected_conclusion: form.expected_conclusion,
+      category: form.category.trim() || null,
+      device_model: form.device_model.trim() || null,
+      kb_expected: parseJsonField('期望章节', form.kb_expected) as any,
+      log_expected: parseJsonField('期望日志', form.log_expected) as any,
+      slots: parseJsonField('槽位', form.slots) as any,
+      note: form.note.trim() || null,
+      submit: form.submit,
+    }
+  } catch (error: any) {
+    ElMessage.error(error?.message || 'JSON 格式有误')
+    return
+  }
+  creating.value = true
+  try {
+    const sample = await createGoldenSample(payload)
+    ElMessage.success(sample.status === 'approved' ? '已创建并生效' : '已提交，等待审核')
+    createVisible.value = false
+    await refresh()
+  } catch (error: any) {
+    ElMessage.error('创建失败：' + (error?.response?.data?.detail || error?.message || '未知错误'))
+  } finally {
+    creating.value = false
   }
 }
 
@@ -335,26 +642,18 @@ async function openDetail(row: GoldenSample) {
   }
 }
 
-async function downloadExport() {
-  try {
-    const data = await exportGoldenSamples()
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `golden-samples-${Date.now()}.json`
-    link.click()
-    URL.revokeObjectURL(url)
-    ElMessage.success(`已导出 ${data.total} 条 approved 样本`)
-  } catch {
-    ElMessage.error('导出失败')
-  }
-}
-
-onMounted(reloadAll)
+onMounted(refresh)
 </script>
 
 <style scoped>
+/* 工具条：紧贴标题下方，与对话内容页的按钮同样的 primary 默认尺寸 */
+.quality-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
 .tab-header {
   display: flex;
   justify-content: flex-end;
@@ -374,6 +673,40 @@ onMounted(reloadAll)
   text-align: center;
   font-size: 13px;
   color: #909399;
+}
+
+/* 分页：位于表格右下角，顺序固定为 共 N 个样本 / 上一页 / 页码 / 每页条数 / 下一页 */
+.conv-pager {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+
+.conv-pager .pager-total {
+  margin-right: 12px;
+  font-size: 13px;
+  color: var(--chat-source-muted);
+  line-height: 32px;
+}
+
+/* 「更多」按钮：与内容审核模块完全一致 */
+.row-more-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--chat-copy-text);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.12s;
+}
+
+.row-more-btn:hover {
+  background: var(--chat-sidebar-icon-hover-bg);
+  color: var(--chat-sidebar-icon-hover);
 }
 
 .json-block {
@@ -403,5 +736,43 @@ onMounted(reloadAll)
 .trace-list {
   margin: 4px 0 0;
   padding-left: 18px;
+}
+
+/* 新增表单 */
+.form-row {
+  margin-bottom: 14px;
+}
+
+.form-row-inline {
+  display: flex;
+  gap: 12px;
+}
+
+.form-col {
+  flex: 1;
+  min-width: 0;
+}
+
+.form-label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 13px;
+  color: var(--chat-popup-text, #303133);
+}
+
+.form-label em {
+  color: #f56c6c;
+  font-style: normal;
+}
+
+.form-hint {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--chat-source-muted, #909399);
+}
+
+.form-hint-block {
+  margin-top: 10px;
+  line-height: 1.7;
 }
 </style>
