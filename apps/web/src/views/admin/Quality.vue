@@ -4,7 +4,7 @@
       <h2 class="page-title">黄金集</h2>
     </div>
 
-    <!-- 工具条：搜索框 → 状态筛选（仅「全部样本」）→ 刷新 → 新增，均为 primary 默认尺寸 -->
+    <!-- 工具条：搜索框 →（仅「全部样本」时）状态筛选 → 新增 → 刷新，按钮均为 primary 默认尺寸 -->
     <div class="quality-toolbar">
       <el-input
         v-model="keyword"
@@ -30,8 +30,8 @@
         <el-option label="已驳回" value="rejected" />
         <el-option label="已失效" value="superseded" />
       </el-select>
-      <el-button type="primary" @click="refresh">刷新</el-button>
       <el-button type="primary" @click="openCreate">新增</el-button>
+      <el-button type="primary" @click="refresh">刷新</el-button>
     </div>
 
     <el-tabs v-model="activeTab" @tab-change="onTabChange">
