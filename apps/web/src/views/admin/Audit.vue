@@ -14,9 +14,11 @@
       <el-select v-model="filters.type_code" placeholder="全部类型" clearable style="width:150px" @change="reload">
         <el-option v-for="t in typeOptions" :key="t.code" :label="t.label" :value="t.code" />
       </el-select>
-      <el-input v-model="filters.keyword" placeholder="搜索提问或内容..." clearable style="width:240px"
-        @clear="reload" @keyup.enter="reload">
-        <template #prefix><el-icon><Search /></el-icon></template>
+      <el-input v-model="filters.keyword" placeholder="搜索提问或内容..." clearable style="width:240px" @clear="reload"
+        @keyup.enter="reload">
+        <template #prefix><el-icon>
+            <Search />
+          </el-icon></template>
       </el-input>
       <!-- 与「用户管理」的「新建用户」按钮同款：primary + 默认尺寸 -->
       <el-button type="primary" :loading="loading" @click="fetchItems">刷新</el-button>
@@ -29,16 +31,16 @@
     </div>
 
     <!-- 审核队列 -->
-    <div class="audit-table-wrap">
+    <div ref="tableWrapRef" class="audit-table-wrap">
       <el-table :data="items" row-key="id" stripe v-loading="loading" @selection-change="onSelectionChange">
-        <el-table-column type="selection" width="46" reserve-selection />
-        <el-table-column label="ID" width="90">
+        <el-table-column type="selection" :width="colWidths.selection" reserve-selection />
+        <el-table-column label="ID" :width="colWidths.id">
           <template #default="{ row }">{{ row.id }}</template>
         </el-table-column>
-        <el-table-column label="类型" width="130">
+        <el-table-column label="类型" :width="colWidths.type">
           <template #default="{ row }">{{ row.type_label || '—' }}</template>
         </el-table-column>
-        <el-table-column prop="title" label="提问 / 标题" min-width="220" show-overflow-tooltip>
+        <el-table-column prop="title" label="会话" :width="colWidths.title" show-overflow-tooltip>
           <template #default="{ row }">
             <!-- 点文本直接查看：与行内「更多 → 查看」共用 handleRowAction，只有一处实现 -->
             <span class="cell-link" role="button" tabindex="0" @click="handleRowAction('view', row)"
@@ -46,28 +48,32 @@
               @keydown.space.prevent="handleRowAction('view', row)">{{ row.title }}</span>
           </template>
         </el-table-column>
-        <el-table-column prop="username" label="提交人" width="110" show-overflow-tooltip />
-        <el-table-column prop="session_title" label="会话" width="150" show-overflow-tooltip />
-        <el-table-column label="状态" width="100">
+        <el-table-column prop="username" label="提交人" :width="colWidths.username" show-overflow-tooltip />
+        <el-table-column label="状态" :width="colWidths.status">
           <template #default="{ row }">
             <el-tag :type="statusTagType(row.status)" size="small">{{ row.status_label }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="提交时间" width="150">
+        <el-table-column label="提交时间" :width="colWidths.time">
           <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="70" fixed="right">
+        <el-table-column label="操作" :width="colWidths.action" fixed="right">
           <template #default="{ row }">
             <el-dropdown trigger="click" @command="(cmd: string) => handleRowAction(cmd, row)">
               <button class="row-more-btn">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="12" cy="5" r="1" />
+                  <circle cx="12" cy="12" r="1" />
+                  <circle cx="12" cy="19" r="1" />
+                </svg>
               </button>
               <template #dropdown>
                 <el-dropdown-menu>
-                  <el-dropdown-item command="view">👁️ 查看</el-dropdown-item>
+                  <el-dropdown-item command="view">🔍 查看</el-dropdown-item>
                   <el-dropdown-item command="edit">✏️ 编辑</el-dropdown-item>
                   <el-dropdown-item command="approve" divided>✅ 通过</el-dropdown-item>
-                  <el-dropdown-item command="reject" style="color:var(--chat-popup-danger-hover-text)">🚫 驳回</el-dropdown-item>
+                  <el-dropdown-item command="reject" style="color:var(--chat-popup-danger-hover-text)">🚫
+                    驳回</el-dropdown-item>
                 </el-dropdown-menu>
               </template>
             </el-dropdown>
@@ -87,15 +93,8 @@
     </div>
 
     <!-- 查看：与「对话内容」一致，右侧滑出页面内详情区（不使用弹窗） -->
-    <AdminDetailDrawer
-      v-model="viewVisible"
-      title="审核详情"
-      :subtitle="viewSubtitle"
-      storage-key="dsh:auditDetailDrawerWidth"
-      :loading="viewLoading"
-      :preferred-width="720"
-      @closed="onViewClosed"
-    >
+    <AdminDetailDrawer v-model="viewVisible" title="审核详情" :subtitle="viewSubtitle"
+      storage-key="dsh:auditDetailDrawerWidth" :loading="viewLoading" :preferred-width="720" @closed="onViewClosed">
       <template v-if="current">
         <div class="detail-meta">
           <span>类型：{{ current.type_label || '—' }}</span>
@@ -138,8 +137,7 @@
           <el-input v-model="editForm.question" type="textarea" :rows="3" />
         </el-form-item>
         <el-form-item label="补充说明">
-          <el-input v-model="editForm.content" type="textarea" :rows="6"
-            placeholder="用户反馈的问题说明，会作为「原因」章节参与入库校验" />
+          <el-input v-model="editForm.content" type="textarea" :rows="6" placeholder="用户反馈的问题说明，会作为「原因」章节参与入库校验" />
         </el-form-item>
       </el-form>
       <template #footer>
@@ -166,8 +164,7 @@
         <el-form-item label="知识库路径">
           <div class="path-picker">
             <el-tree :data="pathTree" node-key="id" :props="{ label: 'title', children: 'children' }"
-              :expand-on-click-node="false" highlight-current default-expand-all
-              @node-click="onPathSelect" />
+              :expand-on-click-node="false" highlight-current default-expand-all @node-click="onPathSelect" />
             <div v-if="pathTree.length === 0" class="path-empty">知识库暂无文件夹，将入库到根目录</div>
           </div>
         </el-form-item>
@@ -213,7 +210,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
 import {
   listReviewItems, getReviewItem, updateReviewItem, listKnowledgePaths,
@@ -221,6 +218,7 @@ import {
   type ApprovalCheck, type FeedbackType, type KnowledgePathNode, type ReviewItem,
 } from '@/api/feedback'
 import { renderMarkdown } from '@/utils/markdown'
+import { distributeWidth, type ColumnSpec } from '@/utils/tableLayout'
 import AdminDetailDrawer from '@/components/admin/AdminDetailDrawer.vue'
 
 const items = ref<ReviewItem[]>([])
@@ -232,6 +230,57 @@ const loading = ref(false)
 const saving = ref(false)
 const typeOptions = ref<FeedbackType[]>([])
 const selection = ref<ReviewItem[]>([])
+
+/* 列宽：多选框与 ID 固定（保持原有距离），其余按两组等比例分配。
+ * - 类型 / 提交人 / 状态 / 操作：组内等宽（weight 均为 1）；
+ * - 会话 / 提交时间：组内等宽；
+ * - 两组按 48% / 52% 切分剩余宽度，总和严格等于可用宽度。 */
+const AUDIT_MIN_TOTAL = 980
+const AUDIT_SELECTION_WIDTH = 46
+const AUDIT_ID_WIDTH = 90
+const AUDIT_GROUP_A_SHARE = 0.48
+
+const GROUP_A_COLUMNS: ColumnSpec<'type' | 'username' | 'status' | 'action'>[] = [
+  { key: 'type', weight: 1, min: 100 },
+  { key: 'username', weight: 1, min: 100 },
+  { key: 'status', weight: 1, min: 90 },
+  { key: 'action', weight: 1, min: 76 },
+]
+
+const GROUP_B_COLUMNS: ColumnSpec<'title' | 'time'>[] = [
+  { key: 'title', weight: 1, min: 200 },
+  { key: 'time', weight: 1, min: 170 },
+]
+
+const tableWrapRef = ref<HTMLElement | null>(null)
+const tableWidth = ref(0)
+const colWidths = computed(() => {
+  const total = Math.max(tableWidth.value || 1200, AUDIT_MIN_TOTAL)
+  const rest = total - AUDIT_SELECTION_WIDTH - AUDIT_ID_WIDTH
+  const groupATotal = Math.round(rest * AUDIT_GROUP_A_SHARE)
+  const groupBTotal = rest - groupATotal
+  const [type, username, status, action] = distributeWidth(groupATotal, GROUP_A_COLUMNS)
+  const [title, time] = distributeWidth(groupBTotal, GROUP_B_COLUMNS)
+  return {
+    selection: AUDIT_SELECTION_WIDTH,
+    id: AUDIT_ID_WIDTH,
+    type, username, status, action, title, time,
+  }
+})
+
+let tableResizeObserver: ResizeObserver | null = null
+
+function watchTableWidth() {
+  const el = tableWrapRef.value
+  if (!el) return
+  tableWidth.value = el.clientWidth
+  if (typeof ResizeObserver === 'undefined') return
+  tableResizeObserver = new ResizeObserver((entries) => {
+    const width = entries[0]?.contentRect?.width
+    if (width) tableWidth.value = Math.round(width)
+  })
+  tableResizeObserver.observe(el)
+}
 
 const filters = reactive({
   status: '',
@@ -560,17 +609,44 @@ async function submitReject() {
   }
 }
 
-onMounted(fetchItems)
+onMounted(() => {
+  watchTableWidth()
+  void fetchItems()
+})
+onBeforeUnmount(() => {
+  tableResizeObserver?.disconnect()
+  tableResizeObserver = null
+})
 </script>
 
 <style scoped>
-.page-head { display: flex; align-items: center; justify-content: space-between; }
+.page-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
 
-.audit-toolbar { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
+.audit-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+  flex-wrap: wrap;
+}
 
 /* 分页：与「日志与任务」页面同一套右下角布局 */
-.conv-pager { display: flex; justify-content: flex-end; margin-top: 16px; }
-.conv-pager .pager-total { margin-right: 12px; font-size: 13px; color: var(--chat-source-muted); line-height: 32px; }
+.conv-pager {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+
+.conv-pager .pager-total {
+  margin-right: 12px;
+  font-size: 13px;
+  color: var(--chat-source-muted);
+  line-height: 32px;
+}
 
 .audit-table-wrap {
   background: var(--chat-popup-bg);
@@ -579,23 +655,70 @@ onMounted(fetchItems)
   overflow: hidden;
   min-height: 200px;
 }
-.empty-hint { text-align: center; padding: 40px 0; color: var(--chat-copy-text); font-size: 14px; }
+
+.empty-hint {
+  text-align: center;
+  padding: 40px 0;
+  color: var(--chat-copy-text);
+  font-size: 14px;
+}
 
 .row-more-btn {
-  width: 28px; height: 28px; border-radius: 6px; border: none; background: transparent;
-  color: var(--chat-copy-text); cursor: pointer; display: flex; align-items: center;
-  justify-content: center; transition: background 0.12s;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--chat-copy-text);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.12s;
 }
-.row-more-btn:hover { background: var(--chat-sidebar-icon-hover-bg); color: var(--chat-sidebar-icon-hover); }
 
-.detail-meta { display: flex; flex-wrap: wrap; gap: 18px; font-size: 13px; color: var(--chat-popup-text); margin-bottom: 14px; }
-.detail-block { margin-bottom: 14px; }
-.detail-label { font-size: 12px; color: var(--chat-source-muted); margin-bottom: 6px; }
-.detail-text { font-size: 13px; line-height: 1.7; color: var(--chat-popup-text); white-space: pre-wrap; }
+.row-more-btn:hover {
+  background: var(--chat-sidebar-icon-hover-bg);
+  color: var(--chat-sidebar-icon-hover);
+}
+
+.detail-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+  font-size: 13px;
+  color: var(--chat-popup-text);
+  margin-bottom: 14px;
+}
+
+.detail-block {
+  margin-bottom: 14px;
+}
+
+.detail-label {
+  font-size: 12px;
+  color: var(--chat-source-muted);
+  margin-bottom: 6px;
+}
+
+.detail-text {
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--chat-popup-text);
+  white-space: pre-wrap;
+}
+
 .detail-pre {
-  max-height: 40vh; overflow: auto; background: var(--chat-source-bg);
-  border: 1px solid var(--chat-source-border); border-radius: 8px;
-  padding: 12px; font-size: 12px; line-height: 1.6; white-space: pre-wrap; margin: 0;
+  max-height: 40vh;
+  overflow: auto;
+  background: var(--chat-source-bg);
+  border: 1px solid var(--chat-source-border);
+  border-radius: 8px;
+  padding: 12px;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  margin: 0;
 }
 
 /* 「当时的回答」按 Markdown 渲染 —— 样式与对话界面回答一致，避免同一段内容
@@ -612,18 +735,71 @@ onMounted(fetchItems)
   color: var(--chat-msg-text);
   word-break: break-word;
 }
-.md-body :deep(h1), .md-body :deep(h2) { font-size: 17px; font-weight: 600; margin: 16px 0 8px; line-height: 1.4; }
-.md-body :deep(h1:first-child), .md-body :deep(h2:first-child) { margin-top: 0; }
-.md-body :deep(h3) { font-size: 15px; font-weight: 600; margin: 14px 0 6px; }
-.md-body :deep(h4), .md-body :deep(h5), .md-body :deep(h6) { font-size: 14px; font-weight: 600; margin: 12px 0 6px; }
-.md-body :deep(p) { margin: 6px 0; }
-.md-body :deep(ul), .md-body :deep(ol) { margin: 6px 0; padding-left: 22px; }
-.md-body :deep(li) { margin: 3px 0; }
-.md-body :deep(strong) { font-weight: 600; }
-.md-body :deep(em) { font-style: italic; }
-.md-body :deep(a) { color: var(--chat-source-link); text-decoration: none; }
-.md-body :deep(a:hover) { text-decoration: underline; }
-.md-body :deep(hr) { border: none; border-top: 1px solid var(--chat-msg-table-border); margin: 14px 0; }
+
+.md-body :deep(h1),
+.md-body :deep(h2) {
+  font-size: 17px;
+  font-weight: 600;
+  margin: 16px 0 8px;
+  line-height: 1.4;
+}
+
+.md-body :deep(h1:first-child),
+.md-body :deep(h2:first-child) {
+  margin-top: 0;
+}
+
+.md-body :deep(h3) {
+  font-size: 15px;
+  font-weight: 600;
+  margin: 14px 0 6px;
+}
+
+.md-body :deep(h4),
+.md-body :deep(h5),
+.md-body :deep(h6) {
+  font-size: 14px;
+  font-weight: 600;
+  margin: 12px 0 6px;
+}
+
+.md-body :deep(p) {
+  margin: 6px 0;
+}
+
+.md-body :deep(ul),
+.md-body :deep(ol) {
+  margin: 6px 0;
+  padding-left: 22px;
+}
+
+.md-body :deep(li) {
+  margin: 3px 0;
+}
+
+.md-body :deep(strong) {
+  font-weight: 600;
+}
+
+.md-body :deep(em) {
+  font-style: italic;
+}
+
+.md-body :deep(a) {
+  color: var(--chat-source-link);
+  text-decoration: none;
+}
+
+.md-body :deep(a:hover) {
+  text-decoration: underline;
+}
+
+.md-body :deep(hr) {
+  border: none;
+  border-top: 1px solid var(--chat-msg-table-border);
+  margin: 14px 0;
+}
+
 .md-body :deep(code) {
   background: var(--chat-msg-code-bg);
   padding: 2px 6px;
@@ -631,6 +807,7 @@ onMounted(fetchItems)
   font-family: Consolas, Monaco, 'Courier New', monospace;
   font-size: 12px;
 }
+
 .md-body :deep(.code-block-wrapper) {
   margin: 10px 0;
   border-radius: 8px;
@@ -638,67 +815,172 @@ onMounted(fetchItems)
   border: 1px solid var(--chat-msg-pre-border);
   background: var(--chat-msg-pre-bg);
 }
+
 .md-body :deep(.code-block-header) {
-  display: flex; align-items: center; justify-content: space-between;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   padding: 6px 12px;
   background: rgba(255, 255, 255, 0.06);
   border-bottom: 1px solid var(--chat-msg-pre-border);
 }
+
 .md-body :deep(.code-block-lang) {
-  font-size: 11px; font-weight: 600; letter-spacing: 0.4px;
-  text-transform: uppercase; color: var(--chat-msg-pre-text); opacity: 0.7;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: var(--chat-msg-pre-text);
+  opacity: 0.7;
 }
+
 .md-body :deep(.code-block-copy) {
-  display: inline-flex; align-items: center; justify-content: center;
-  border: none; background: transparent; cursor: pointer;
-  color: var(--chat-msg-pre-text); opacity: 0.6;
-  padding: 4px; border-radius: 4px; transition: opacity 0.15s, background 0.15s;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  color: var(--chat-msg-pre-text);
+  opacity: 0.6;
+  padding: 4px;
+  border-radius: 4px;
+  transition: opacity 0.15s, background 0.15s;
 }
-.md-body :deep(.code-block-copy:hover) { opacity: 1; background: rgba(255, 255, 255, 0.1); }
-.md-body :deep(.code-block-copy.copied) { color: #10b981; opacity: 1; }
+
+.md-body :deep(.code-block-copy:hover) {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.md-body :deep(.code-block-copy.copied) {
+  color: #10b981;
+  opacity: 1;
+}
+
 .md-body :deep(.code-block-wrapper pre) {
-  margin: 0; padding: 14px 16px; overflow-x: auto;
-  background: transparent; color: var(--chat-msg-pre-text);
+  margin: 0;
+  padding: 14px 16px;
+  overflow-x: auto;
+  background: transparent;
+  color: var(--chat-msg-pre-text);
 }
+
 .md-body :deep(.code-block-wrapper pre code) {
-  background: transparent; padding: 0; border-radius: 0;
-  font-size: 12.5px; line-height: 1.6; color: inherit;
+  background: transparent;
+  padding: 0;
+  border-radius: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: inherit;
 }
+
 .md-body :deep(.table-wrapper) {
-  margin: 10px 0; overflow-x: auto;
-  border: 1px solid var(--chat-msg-table-border); border-radius: 6px;
+  margin: 10px 0;
+  overflow-x: auto;
+  border: 1px solid var(--chat-msg-table-border);
+  border-radius: 6px;
 }
-.md-body :deep(table) { width: 100%; border-collapse: collapse; font-size: 12.5px; }
-.md-body :deep(thead) { background: var(--chat-msg-table-head-bg); }
+
+.md-body :deep(table) {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+
+.md-body :deep(thead) {
+  background: var(--chat-msg-table-head-bg);
+}
+
 .md-body :deep(th) {
-  padding: 8px 12px; text-align: left; font-weight: 600;
-  color: var(--chat-msg-text); white-space: nowrap;
+  padding: 8px 12px;
+  text-align: left;
+  font-weight: 600;
+  color: var(--chat-msg-text);
+  white-space: nowrap;
   border-bottom: 1px solid var(--chat-msg-table-border);
 }
-.md-body :deep(td) { padding: 7px 12px; border-bottom: 1px solid var(--chat-msg-table-border); }
-.md-body :deep(tr:last-child td) { border-bottom: none; }
+
+.md-body :deep(td) {
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--chat-msg-table-border);
+}
+
+.md-body :deep(tr:last-child td) {
+  border-bottom: none;
+}
+
 .md-body :deep(blockquote) {
-  margin: 10px 0; padding: 4px 0 4px 12px;
+  margin: 10px 0;
+  padding: 4px 0 4px 12px;
   border-left: 3px solid var(--chat-msg-blockquote-border);
   color: var(--chat-msg-blockquote-text);
 }
-.md-body :deep(img.kb-image) { max-width: 100%; border-radius: 6px; margin: 8px 0; }
 
-.approve-hint { font-size: 12px; color: var(--chat-source-muted); margin-bottom: 12px; line-height: 1.7; }
+.md-body :deep(img.kb-image) {
+  max-width: 100%;
+  border-radius: 6px;
+  margin: 8px 0;
+}
+
+.approve-hint {
+  font-size: 12px;
+  color: var(--chat-source-muted);
+  margin-bottom: 12px;
+  line-height: 1.7;
+}
+
 .path-picker {
-  width: 100%; max-height: 220px; overflow: auto; padding: 8px;
-  border: 1px solid var(--chat-popup-border); border-radius: 8px;
+  width: 100%;
+  max-height: 220px;
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid var(--chat-popup-border);
+  border-radius: 8px;
   background: var(--chat-source-bg);
 }
-.path-empty { font-size: 12px; color: var(--chat-source-muted); padding: 8px; }
-.path-label { font-size: 13px; color: var(--chat-popup-text); }
 
-.check-score { font-size: 13px; color: var(--chat-popup-text); margin-bottom: 6px; }
-.check-issues { max-height: 160px; overflow: auto; }
-.check-issue { font-size: 12px; line-height: 1.7; }
-.check-issue.error { color: var(--adm-draft-danger); }
-.check-issue.warn { color: var(--adm-draft-warn); }
-.check-block { margin-top: 8px; font-size: 12px; color: var(--adm-draft-danger); line-height: 1.7; }
+.path-empty {
+  font-size: 12px;
+  color: var(--chat-source-muted);
+  padding: 8px;
+}
+
+.path-label {
+  font-size: 13px;
+  color: var(--chat-popup-text);
+}
+
+.check-score {
+  font-size: 13px;
+  color: var(--chat-popup-text);
+  margin-bottom: 6px;
+}
+
+.check-issues {
+  max-height: 160px;
+  overflow: auto;
+}
+
+.check-issue {
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.check-issue.error {
+  color: var(--adm-draft-danger);
+}
+
+.check-issue.warn {
+  color: var(--adm-draft-warn);
+}
+
+.check-block {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--adm-draft-danger);
+  line-height: 1.7;
+}
 </style>
 
 <style>
@@ -706,6 +988,7 @@ onMounted(fetchItems)
   --adm-draft-danger: #dc2626;
   --adm-draft-warn: #d97706;
 }
+
 [data-theme='dark'] {
   --adm-draft-danger: #f87171;
   --adm-draft-warn: #fbbf24;

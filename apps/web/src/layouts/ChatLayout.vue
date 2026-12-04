@@ -2,10 +2,10 @@
   <div class="chat-layout">
     <!-- 左侧边栏 -->
     <ChatSidebar ref="sidebarRef" v-model:collapsed="sidebarCollapsed" :chats="filteredChats" :loading="sessionsLoading"
-      :activeChatId="isChatRoute ? currentChatId : 0" :sendingIds="[...sendingChatIds]"
-      :userName="userName" :userInitial="userInitial" :isAdmin="isAdmin" @toggleSearch="toggleSearch"
-      @newChat="newChat" @navigate="navigateTo" @selectChat="selectChat" @chatMenu="openChatMenu"
-      @renameChat="onRenameChat" @toggleUserMenu="showUserMenu = !showUserMenu" @searchChats="onSearchChats" />
+      :activeChatId="isChatRoute ? currentChatId : 0" :sendingIds="[...sendingChatIds]" :userName="userName"
+      :userInitial="userInitial" :isAdmin="isAdmin" @toggleSearch="toggleSearch" @newChat="newChat"
+      @navigate="navigateTo" @selectChat="selectChat" @chatMenu="openChatMenu" @renameChat="onRenameChat"
+      @toggleUserMenu="showUserMenu = !showUserMenu" @searchChats="onSearchChats" />
 
     <button v-if="sidebarCollapsed" class="float-open-btn" @click="sidebarCollapsed = false" title="展开侧栏">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -34,9 +34,9 @@
         </button>
         <button @click="exportChat">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-            <polyline points="7 10 12 15 17 10"/>
-            <line x1="12" y1="15" x2="12" y2="3"/>
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="7 10 12 15 17 10" />
+            <line x1="12" y1="15" x2="12" y2="3" />
           </svg> 导出
         </button>
         <hr />
@@ -55,11 +55,7 @@
 
     <!-- 帮助与反馈弹窗 -->
     <HelpDialog :visible="showHelp" @close="showHelp = false" />
-    <GoldenSampleDialog
-      v-model="annotateVisible"
-      :question="annotateQuestion"
-      :session-id="currentChatId"
-    />
+    <GoldenSampleDialog v-model="annotateVisible" :question="annotateQuestion" :session-id="currentChatId" />
 
     <!-- 下载客户端弹窗 -->
     <DownloadDialog :visible="showDownload" @close="showDownload = false" />
@@ -71,31 +67,22 @@
       <template v-if="$route.path === '/chat' || $route.path === '/'">
         <div class="chat-content" :class="{ 'chat-empty': displayMessages.length === 0 }">
           <!-- 分支面板 -->
-          <BranchPanel
-            v-if="branchCount > 1"
-            :branches="branchList"
-            :current-branch-id="currentBranchId"
-            @switch="onBranchSwitch"
-            @delete="onBranchDelete"
-          />
+          <BranchPanel v-if="branchCount > 1" :branches="branchList" :current-branch-id="currentBranchId"
+            @switch="onBranchSwitch" @delete="onBranchDelete" />
           <!-- key 不能包含消息条数：否则每加一条消息组件都会重建，
                容器 scrollTop 归零导致页面先跳到顶部再瞬间拉回底部 -->
-          <ChatMessageList ref="msgListRef" :key="'cl-' + currentChatId"
-            :messages="displayMessages" :loading="loadingPhase !== 'idle'" :isEmpty="displayMessages.length === 0"
-            :chatId="currentChatId"
-            @previewFile="previewFile" @openKnowledge="openKnowledge" @regenerate="handleRegenerate" @editSend="handleEditSend" @retryAnalysis="handleRetryAnalysis"
-            @reupload="handleReupload"
-            @switchVersion="handleSwitchVersion"
-            @annotate="handleAnnotate"
+          <ChatMessageList ref="msgListRef" :key="'cl-' + currentChatId" :messages="displayMessages"
+            :loading="loadingPhase !== 'idle'" :isEmpty="displayMessages.length === 0" :chatId="currentChatId"
+            @previewFile="previewFile" @openKnowledge="openKnowledge" @regenerate="handleRegenerate"
+            @editSend="handleEditSend" @retryAnalysis="handleRetryAnalysis" @reupload="handleReupload"
+            @switchVersion="handleSwitchVersion" @annotate="handleAnnotate"
             @selectClarification="onSelectClarification" />
           <div class="input-wrapper">
             <ChatInputArea ref="inputAreaRef" v-model="inputText" :files="attachedFiles" :images="attachedImages"
-              :selectedModel="selectedModel"
-              :isUploading="isUploading"
-              :isStreaming="loadingPhase === 'streaming'"
+              :selectedModel="selectedModel" :isUploading="isUploading" :isStreaming="loadingPhase === 'streaming'"
               @send="sendMessage" @stop="stopChatStream(currentChatId)" @fileInput="onFileInput"
-              @imageInput="onImageInput" @removeImage="removeImage"
-              @removeFile="removeFile" @modelChange="onModelChange" />
+              @imageInput="onImageInput" @removeImage="removeImage" @removeFile="removeFile"
+              @modelChange="onModelChange" />
           </div>
         </div>
       </template>
@@ -342,7 +329,7 @@ async function changePwd() {
 
 async function clearData() {
   try {
-    await ElMessageBox.confirm('确定清除所有对话？对话将从列表中移除（管理员仍可在后台日志中查看）。', '确认', { type: 'warning' })
+    await ElMessageBox.confirm('确定清除所有对话？对话将从列表中移除。', '确认', { type: 'warning' })
     await Promise.all(recentChats.value.map(c => chatApi.deleteSession(c.id).catch(e => console.warn('[clearData] delete session failed:', c.id, e))))
     recentChats.value = []
     messagesByChat.clear()
@@ -431,9 +418,9 @@ async function selectChat(id: number, options: { navigate?: boolean; silent?: bo
     setLoadingPhase(id, 'sending')
     const { data } = await chatApi.getMessages(id)
     const msgs = Array.isArray(data) ? data : []
-    
+
     if (import.meta.env.DEV) console.log(`[selectChat] id=${id} loaded ${msgs.length} messages`, msgs)
-    
+
     currentChatId.value = id
     setChatMessages(id, msgs.map((m: any) => {
       // 编辑重发的版本历史：展示 active_version 对应的版本内容
@@ -459,7 +446,7 @@ async function selectChat(id: number, options: { navigate?: boolean; silent?: bo
         logId: m.log_id ?? undefined,
         requestId: m.request_id ?? undefined,
       }
-      
+
       // 恢复持久化的思维链数据（短内容默认展开，长内容折叠）
       const thinkingData = activeVersion?.thinking ?? m.thinking
       if (m.role === 'assistant' && thinkingData) {
@@ -471,7 +458,7 @@ async function selectChat(id: number, options: { navigate?: boolean; silent?: bo
         // 短思维链（<500字符）默认展开，长思维链折叠
         msg._thinkOpen = !!(msg.thinking.text) && (msg.thinking.text || '').length < 500
       }
-      
+
       return msg
     }))
     msgs.forEach((m: any) => messageIds.add(m.id.toString()))
@@ -482,7 +469,7 @@ async function selectChat(id: number, options: { navigate?: boolean; silent?: bo
 
     if (navigate) router.push('/chat')
     setLoadingPhase(id, 'idle')
-    
+
     // 等待DOM更新后滚动到底部
     await nextTick()
     setTimeout(() => msgListRef.value?.scrollToBottom(), 150)
@@ -497,7 +484,7 @@ async function selectChat(id: number, options: { navigate?: boolean; silent?: bo
         currentChatId.value = 0
       }
       setLoadingPhase(id, 'idle')
-      loadSessions().catch(() => {})
+      loadSessions().catch(() => { })
       if (!silent) ElMessage.warning('上次对话已不存在，已为你开启新对话')
       return
     }
@@ -573,8 +560,8 @@ async function exportChat() {
 
   try {
     // 如果是当前对话，使用内存中的消息；否则从服务端加载
-    let msgs = chatId === currentChatId.value 
-      ? messages.value 
+    let msgs = chatId === currentChatId.value
+      ? messages.value
       : (await chatApi.getMessages(chatId)).data
 
     if (!Array.isArray(msgs)) msgs = []
@@ -610,7 +597,7 @@ async function exportChat() {
 
 async function deleteChat() {
   try {
-    await ElMessageBox.confirm('删除后该对话将从列表中移除（管理员仍可在后台日志中查看）', '确认删除', {
+    await ElMessageBox.confirm('删除后该对话将从列表中移除', '确认删除', {
       confirmButtonText: '删除该对话', cancelButtonText: '取消', type: 'warning',
     })
     await chatApi.deleteSession(chatMenu.chatId)
@@ -850,7 +837,7 @@ async function reanalyzeWithClarification(text: string, chatId: number) {
     await chatApi.saveMessage(chatId, 'assistant', response, msg.sources, {
       text: msg.thinking.text,
       elapsed: msg.thinking.elapsed,
-    }).then(({ data: saved }) => { if (saved?.id != null) msg._dbId = saved.id }).catch(() => {})
+    }).then(({ data: saved }) => { if (saved?.id != null) msg._dbId = saved.id }).catch(() => { })
   } catch (e: any) {
     msg.content = `❌ 分析失败：${formatApiError(e)}`
     msg.thinking.active = false
@@ -1074,7 +1061,7 @@ async function applyAnalysisResult(
       status: 'ok',
       analysis_id: msg.analysisId ?? null,
       log_id: msg.logId ?? null,
-    }).then(({ data: saved }) => { if (saved?.id != null) msg._dbId = saved.id }).catch(() => {})
+    }).then(({ data: saved }) => { if (saved?.id != null) msg._dbId = saved.id }).catch(() => { })
   }
 }
 
@@ -1090,7 +1077,7 @@ async function markAnalysisFailed(chatId: number, msg: any, errorText: string): 
       status: 'failed',
       error_message: errorText,
       thinking: { text: msg.thinking.text, elapsed: msg.thinking.elapsed },
-    }).catch(() => {})
+    }).catch(() => { })
   } else {
     await chatApi.saveMessage(chatId, 'assistant', '', undefined, {
       text: msg.thinking.text,
@@ -1100,7 +1087,7 @@ async function markAnalysisFailed(chatId: number, msg: any, errorText: string): 
       error_message: errorText,
       analysis_id: msg.analysisId ?? null,
       log_id: msg.logId ?? null,
-    }).then(({ data: saved }) => { if (saved?.id != null) msg._dbId = saved.id }).catch(() => {})
+    }).then(({ data: saved }) => { if (saved?.id != null) msg._dbId = saved.id }).catch(() => { })
   }
 }
 
@@ -1243,7 +1230,7 @@ async function handleRetryAnalysis(msg: any) {
   if (msg._dbId != null) {
     chatApi.updateMessage(chatId, msg._dbId, {
       status: 'pending', error_message: '', content: '',
-    }).catch(() => {})
+    }).catch(() => { })
   }
   setLoadingPhase(chatId, 'analyzing')
   try {
@@ -1255,7 +1242,7 @@ async function handleRetryAnalysis(msg: any) {
     if (!analysisId) throw new Error('分析任务创建失败')
     msg.analysisId = analysisId
     if (msg._dbId != null) {
-      chatApi.updateMessage(chatId, msg._dbId, { analysis_id: analysisId, status: 'pending' }).catch(() => {})
+      chatApi.updateMessage(chatId, msg._dbId, { analysis_id: analysisId, status: 'pending' }).catch(() => { })
     }
     const detail = await waitForAnalysis(analysisId, (text) => {
       msg.thinking.text = msg.thinking.text === '正在重新提交分析…' ? text : `${msg.thinking.text}\n${text}`
@@ -1486,7 +1473,7 @@ async function streamChat(text: string, chatId: number, reuseMsg?: any, imageIds
       replyMsg.thinking.elapsed = Math.max(1, Math.round((Date.now() - thinkStart) / 1000))
       replyMsg.thinking.active = false
       scrollToBottomIfActive()
-      
+
       // 流式对话完成后保存消息（归属发起提问的对话），包含思维链数据（如果有）
       if (chatId && replyMsg.content) {
         await persistReplyMessage(chatId, replyMsg, !!reuseMsg)
@@ -1581,12 +1568,12 @@ function addMessage(role: string, content: string, files?: MsgAttachment[], chat
     id = (Date.now() + attempts).toString()
     attempts++
   }
-  
+
   if (messageIds.has(id)) {
     console.error('[addMessage] Failed to generate unique ID after 100 attempts')
     return
   }
-  
+
   messageIds.add(id)
 
   const newMsg = {
@@ -1597,7 +1584,7 @@ function addMessage(role: string, content: string, files?: MsgAttachment[], chat
     files,
     imageIds: imageIds && imageIds.length ? imageIds : undefined,
   } as any
-  
+
   ensureChatMessages(chatId).push(newMsg)
   if (import.meta.env.DEV) console.log(`[addMessage] Added ${role} message to chat ${chatId}`, newMsg)
 

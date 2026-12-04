@@ -82,7 +82,6 @@
                       <el-option v-for="name in providerModels(model.provider)" :key="name" :label="name"
                         :value="name" />
                     </el-select>
-                    <span class="config-field-hint">列表按供应商给出；没有需要的可手动输入模型标识。</span>
                   </div>
                 </div>
 
@@ -115,27 +114,20 @@
           <div class="config-item">
             <label class="config-label">允许多对话并行提问</label>
             <el-switch v-model="sysConfig.parallel_chat_enabled" />
-            <span class="config-hint">开启后可在多个对话中同时发起提问，互不打断</span>
           </div>
           <div class="config-item">
             <label class="config-label">单用户最大并行提问数</label>
             <el-input-number v-model="sysConfig.max_parallel_chats" :min="1" :max="10"
               :disabled="!sysConfig.parallel_chat_enabled" style="width:160px" />
-            <span class="config-hint">同一用户可同时进行提问的对话数量上限</span>
           </div>
           <div class="config-item">
             <label class="config-label">最大同时在线人数</label>
             <el-input-number v-model="sysConfig.max_online_users" :min="10" :max="5000" style="width:160px" />
-            <span class="config-hint">全系统并发提问上限，超出的提问将提示稍后重试</span>
           </div>
           <el-divider style="margin:12px 0" />
           <div class="config-item">
             <label class="config-label">允许删除对话</label>
             <el-switch v-model="sysConfig.allow_session_hard_delete" />
-            <span class="config-hint">
-              默认不开启：用户在对话界面「删除」只把对话标记为已弃用，后台管理「日志」页仍可查看；
-              开启后后台管理可物理删除对话，不可恢复
-            </span>
           </div>
           <el-button type="primary" style="margin-top:12px" @click="saveSysConfig">保存配置</el-button>
         </div>

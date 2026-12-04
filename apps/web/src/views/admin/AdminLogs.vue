@@ -8,47 +8,24 @@
         </el-tag>
       </div>
     </div>
-    <p class="page-hint">
-      左侧菜单上的数字角标表示<strong>回答生成失败的消息条数</strong>（对话状态无误、但该轮回答没生成成功）。
-      这类消息在下方列表里以「失败消息」列标出，打开对应会话即可看到并重试；重试成功或会话被弃用后角标自动减少，
-      计数为 0 时角标隐藏。
-    </p>
 
     <div class="conv-toolbar">
-      <el-select
-        v-model="statusFilter"
-        placeholder="请选择对话状态"
-        clearable
-        style="width: 200px"
-        @change="fetchList(1)"
-      >
+      <el-select v-model="statusFilter" placeholder="请选择对话状态" clearable style="width: 200px" @change="fetchList(1)">
         <el-option label="进行中" value="active" />
         <el-option label="已弃用" value="deleted" />
       </el-select>
-      <el-input
-        v-model="keyword"
-        placeholder="搜索对话标题或用户名..."
-        clearable
-        style="width: 240px"
-        @keyup.enter="fetchList(1)"
-        @clear="fetchList(1)"
-      >
-        <template #prefix><el-icon><Search /></el-icon></template>
+      <el-input v-model="keyword" placeholder="搜索对话标题或用户名..." clearable style="width: 240px" @keyup.enter="fetchList(1)"
+        @clear="fetchList(1)">
+        <template #prefix><el-icon>
+            <Search />
+          </el-icon></template>
       </el-input>
       <el-button type="primary" @click="refresh">刷新</el-button>
     </div>
 
     <div ref="tableWrapRef" class="conv-table-wrap">
-      <el-table
-        ref="tableRef"
-        :data="items"
-        stripe
-        row-key="id"
-        v-loading="loading"
-        style="width: 100%"
-        @selection-change="onSelectionChange"
-      >
-        <el-table-column type="selection" :width="colWidths.selection" />
+      <el-table ref="tableRef" :data="items" stripe row-key="id" v-loading="loading" style="width: 100%"
+        @selection-change="onSelectionChange">
         <el-table-column prop="id" label="ID" :width="colWidths.id" />
         <el-table-column prop="username" label="用户名" :width="colWidths.username" show-overflow-tooltip />
         <el-table-column prop="title" label="对话标题" :width="colWidths.title" show-overflow-tooltip>
@@ -87,17 +64,17 @@
           <template #default="{ row }">
             <el-dropdown trigger="click" @command="(cmd: string) => handleRowAction(cmd, row)">
               <button class="row-more-btn">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="12" cy="5" r="1" />
+                  <circle cx="12" cy="12" r="1" />
+                  <circle cx="12" cy="19" r="1" />
+                </svg>
               </button>
               <template #dropdown>
                 <el-dropdown-menu>
                   <el-dropdown-item command="view">🔍 查看</el-dropdown-item>
-                  <el-dropdown-item
-                    command="delete"
-                    divided
-                    :disabled="!row.is_deleted"
-                    style="color:var(--chat-popup-danger-hover-text)"
-                  >🗑️ 删除</el-dropdown-item>
+                  <el-dropdown-item command="delete" divided :disabled="!row.is_deleted"
+                    style="color:var(--chat-popup-danger-hover-text)">🗑️ 删除</el-dropdown-item>
                 </el-dropdown-menu>
               </template>
             </el-dropdown>
@@ -110,31 +87,15 @@
 
     <div class="conv-pager">
       <span class="snapshot-time">快照时间：{{ formatUtcDateTime(snapshotAt) }}</span>
-      <el-pagination
-        background
-        layout="slot, prev, pager, sizes, next"
-        :total="total"
-        :page-size="pageSize"
-        :page-sizes="PAGE_SIZES"
-        :current-page="page"
-        :pager-count="7"
-        @size-change="onPageSizeChange"
-        @current-change="onPageChange"
-      >
+      <el-pagination background layout="slot, prev, pager, sizes, next" :total="total" :page-size="pageSize"
+        :page-sizes="PAGE_SIZES" :current-page="page" :pager-count="7" @size-change="onPageSizeChange"
+        @current-change="onPageChange">
         <span class="pager-total">共 {{ total }} 个对话</span>
       </el-pagination>
     </div>
 
-    <el-drawer
-      v-model="detailVisible"
-      :size="drawerSize"
-      class="conv-drawer"
-      :with-header="false"
-      resizable
-      :close-on-click-modal="true"
-      @resize-end="onResizeEnd"
-      @closed="closeDetail"
-    >
+    <el-drawer v-model="detailVisible" :size="drawerSize" class="conv-drawer" :with-header="false" resizable
+      :close-on-click-modal="true" @resize-end="onResizeEnd" @closed="closeDetail">
       <div class="conv-drawer-inner">
         <div class="conv-drawer-head">
           <div class="conv-head-main">
@@ -149,13 +110,8 @@
         </div>
 
         <div class="conv-drawer-body">
-          <ConversationPreview
-            :messages="detail?.messages || []"
-            :image-urls="imageBlobs"
-            :loading="detailLoading"
-            @open-image="openImage"
-            @download-attachment="downloadAttachment"
-          />
+          <ConversationPreview :messages="detail?.messages || []" :image-urls="imageBlobs" :loading="detailLoading"
+            @open-image="openImage" @download-attachment="downloadAttachment" />
         </div>
       </div>
     </el-drawer>
@@ -181,6 +137,7 @@ import { Search } from '@element-plus/icons-vue'
 import ConversationPreview from '@/components/admin/ConversationPreview.vue'
 import { adminApi } from '@/api/admin'
 import { formatUtcDateTime } from '@/utils/format'
+import { distributeWidth, type ColumnSpec } from '@/utils/tableLayout'
 import {
   adminConversationApi,
   type AdminConversationDetail,
@@ -261,37 +218,47 @@ function formatBeijingTime(ts: string | null | undefined): string {
   return `${bj.getUTCFullYear()}-${pad(bj.getUTCMonth() + 1)}-${pad(bj.getUTCDate())} ${pad(bj.getUTCHours())}:${pad(bj.getUTCMinutes())}:${pad(bj.getUTCSeconds())}`
 }
 
-/* 列宽按容器宽度分配并铺满整个表格：
- * - 标题列收窄到总宽 26%（200~300px），超出省略号截断；
- * - LLM 模型列与最近对话时间列给足宽度，保证模型名与 YYYY-MM-DD HH:mm:ss 完整显示；
- * - 操作列只留给三点按钮（80px）；
- * - 剩余空间全部给用户名与模型列，表格不会右侧留白。 */
-/* 列宽分配（总和严格等于可用宽度，避免右侧留白）：
- * - 固定窄列：ID 72、状态 104、附件 72、操作 64（仅容纳 28px 三点按钮 + 内边距）；
- * - 时间列固定 180，保证 YYYY-MM-DD HH:mm:ss 完整显示；
- * - 标题列限制在 220~300 且不超过总宽 26%，超出用省略号截断；
- * - 剩余空间按 34/66 分给用户名与 LLM 模型列，模型名优先拿更多宽度；
- * - 可用宽度不足 1040 时按 1040 计算，表格横向滚动而不是把列压到截断。 */
+/* 列宽分配：先按两组切分可用宽度，再在组内按比例分摊。
+ * - A 组（多选框 / ID / 用户名 / 对话状态 / 附件 / 操作）占 44%；
+ * - B 组（对话标题 / LLM模型 / 最近对话时间 / 失败消息）占 56%；
+ * - 多选框固定 44、ID 固定 64：与改造前的列宽完全一致，保证复选框到 ID 的距离不变；
+ * - A 组剩余宽度在用户名 / 状态 / 附件 / 操作间按 weight 等比分配，min 兜住不可压缩的列；
+ * - B 组同理按 weight 等比分配；
+ * - 分配结果总和严格等于可用宽度；不足 1040 时按 1040 计算并横向滚动。 */
 const COL_MIN_TOTAL = 1040
+const GROUP_A_SHARE = 0.44
+const SELECTION_COL_WIDTH = 44
+const ID_COL_WIDTH = 64
+
+const GROUP_A_COLUMNS: ColumnSpec<'username' | 'status' | 'attach' | 'action'>[] = [
+  { key: 'username', weight: 3.2, min: 110 },
+  { key: 'status', weight: 2.4, min: 88 },
+  { key: 'attach', weight: 1.5, min: 60 },
+  { key: 'action', weight: 1.4, min: 64 },
+]
+
+const GROUP_B_COLUMNS: ColumnSpec<'title' | 'model' | 'time' | 'failed'>[] = [
+  { key: 'title', weight: 4.2, min: 200 },
+  { key: 'model', weight: 2.5, min: 140 },
+  { key: 'time', weight: 2.6, min: 160 },
+  { key: 'failed', weight: 1.3, min: 80 },
+]
+
 const tableWrapRef = ref<HTMLElement | null>(null)
 const tableWidth = ref(0)
 const colWidths = computed(() => {
   const total = Math.max(tableWidth.value || 1200, COL_MIN_TOTAL)
-  const selection = 44
-  const id = 64
-  const status = 104
-  const attach = 72
-  const failed = 84
-  const action = 64
-  const time = 168
-  const fixed = selection + id + status + attach + failed + action + time
-  const remaining = total - fixed
-  /* 标题列：总宽 26%，限制 220~300；同时给用户名与模型列留出下限，避免模型名被挤没 */
-  const title = Math.min(Math.max(Math.round(total * 0.26), 220), 300, remaining - 310)
-  const rest = remaining - title
-  const username = Math.max(120, Math.round(rest * 0.34))
-  const model = rest - username
-  return { selection, id, username, title, model, status, time, attach, failed, action }
+  const groupATotal = Math.round(total * GROUP_A_SHARE)
+  const groupBTotal = total - groupATotal
+  const groupARest = groupATotal - SELECTION_COL_WIDTH - ID_COL_WIDTH
+  const [username, status, attach, action] = distributeWidth(groupARest, GROUP_A_COLUMNS)
+  const [title, model, time, failed] = distributeWidth(groupBTotal, GROUP_B_COLUMNS)
+  return {
+    selection: SELECTION_COL_WIDTH,
+    id: ID_COL_WIDTH,
+    username, status, attach, action,
+    title, model, time, failed,
+  }
 })
 
 let tableResizeObserver: ResizeObserver | null = null
@@ -700,7 +667,7 @@ onUnmounted(() => {
   align-items: center;
 }
 
-.conv-drawer-body > * {
+.conv-drawer-body>* {
   width: 100%;
   max-width: var(--chat-content-width);
 }

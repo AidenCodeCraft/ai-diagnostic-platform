@@ -193,7 +193,7 @@
           </div>
         </div>
 
-        <p class="unit-price">
+        <!-- <p class="unit-price">
           单价来源：<strong>自动匹配（按供应商与模型）</strong>
           —— 内置价格目录：<template v-for="(item, index) in catalogRows" :key="item.model_key"><span
             v-if="index"> / </span>{{ item.label }} ¥{{ formatPrice(item.input_per_million) }}→¥{{
@@ -202,7 +202,7 @@
         <p class="price-note">
           价格来源：{{ priceNotes.source }}；更新频率：{{ priceNotes.update_frequency }}；降级方式：{{ priceNotes.fallback }}
           <span v-if="peakWindowsLabel">；高峰时段 {{ peakWindowsLabel }}（北京时间），其余时段按一半的空闲单价估算</span>
-        </p>
+        </p> -->
       </el-tab-pane>
 
       <!-- ============================ 截图识别成本 ============================ -->
@@ -222,7 +222,7 @@
             <span class="k">视觉 tokens</span>
             <span class="v">{{ (health?.image_cost?.vision_input_tokens ?? 0) +
               (health?.image_cost?.vision_output_tokens ??
-              0) }}</span>
+                0) }}</span>
           </div>
           <div class="metric highlight">
             <span class="k">估算费用</span>
@@ -251,7 +251,7 @@
           <span class="split-item">
             <span class="k">缓存复用</span>
             <b>{{ health?.image_cost?.cached_reuses ?? 0 }} 张（{{ formatRate(health?.image_cost?.cache_reuse_rate)
-              }}）</b>
+            }}）</b>
           </span>
         </div>
 
@@ -303,13 +303,13 @@
           </div>
         </div>
 
-        <p class="unit-price">
+        <!-- <p class="unit-price">
           单价：OCR ¥{{ (health?.image_cost?.unit_prices?.ocr_per_page ?? 0).toFixed(4) }}/页 ·
           视觉输入 ¥{{ ((health?.image_cost?.unit_prices?.vision_input_per_token ?? 0) * 1_000_000).toFixed(2) }}/百万 token
           ·
           视觉输出 ¥{{ ((health?.image_cost?.unit_prices?.vision_output_per_token ?? 0) * 1_000_000).toFixed(2) }}/百万
           token
-        </p>
+        </p> -->
       </el-tab-pane>
     </el-tabs>
 

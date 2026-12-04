@@ -6,24 +6,14 @@
 
     <!-- 工具条：搜索框 →（仅「全部样本」时）状态筛选 → 新增 → 刷新，按钮均为 primary 默认尺寸 -->
     <div class="quality-toolbar">
-      <el-input
-        v-model="keyword"
-        placeholder="搜索问题文本..."
-        clearable
-        style="width: 240px"
-        @keyup.enter="searchNow"
-        @clear="searchNow"
-      >
-        <template #prefix><el-icon><Search /></el-icon></template>
+      <el-input v-model="keyword" placeholder="搜索问题文本..." clearable style="width: 240px" @keyup.enter="searchNow"
+        @clear="searchNow">
+        <template #prefix><el-icon>
+            <Search />
+          </el-icon></template>
       </el-input>
-      <el-select
-        v-if="activeTab === 'all'"
-        v-model="statusFilter"
-        placeholder="状态筛选"
-        clearable
-        style="width: 150px"
-        @change="onStatusChange"
-      >
+      <el-select v-if="activeTab === 'all'" v-model="statusFilter" placeholder="状态筛选" clearable style="width: 150px"
+        @change="onStatusChange">
         <el-option label="草稿" value="draft" />
         <el-option label="审核中" value="in_review" />
         <el-option label="已生效" value="approved" />
@@ -36,7 +26,8 @@
 
     <el-tabs v-model="activeTab" @tab-change="onTabChange">
       <el-tab-pane :label="'待我审核 (' + pendingTotal + ')'" name="pending">
-        <el-table :data="pending" stripe v-loading="loading">
+        <div class="quality-table-wrap">
+          <el-table :data="pending" stripe v-loading="loading">
           <el-table-column prop="id" label="ID" width="70" />
           <el-table-column prop="question" label="问题" min-width="220" show-overflow-tooltip>
             <template #default="{ row }">
@@ -67,19 +58,25 @@
             <template #default="{ row }">
               <el-dropdown trigger="click" @command="(cmd: string) => onPendingAction(cmd, row)">
                 <button class="row-more-btn">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <circle cx="12" cy="5" r="1" />
+                    <circle cx="12" cy="12" r="1" />
+                    <circle cx="12" cy="19" r="1" />
+                  </svg>
                 </button>
                 <template #dropdown>
                   <el-dropdown-menu>
-                    <el-dropdown-item command="detail">👁️ 详情</el-dropdown-item>
+                    <el-dropdown-item command="detail">🔍 详情</el-dropdown-item>
                     <el-dropdown-item command="approve" divided>✅ 通过</el-dropdown-item>
-                    <el-dropdown-item command="reject" style="color:var(--chat-popup-danger-hover-text)">🚫 驳回</el-dropdown-item>
+                    <el-dropdown-item command="reject" style="color:var(--chat-popup-danger-hover-text)">🚫
+                      驳回</el-dropdown-item>
                   </el-dropdown-menu>
                 </template>
               </el-dropdown>
             </template>
           </el-table-column>
-        </el-table>
+          </el-table>
+        </div>
         <div v-if="!loading && pending.length === 0" class="empty-hint">当前没有待你审核的样本</div>
 
         <div class="conv-pager">
@@ -93,11 +90,8 @@
       </el-tab-pane>
 
       <el-tab-pane label="待复核" name="recheck">
-        <div class="tab-tip">
-          知识条目上线/改版后，依赖它的样本会自动进入待复核：确认期望仍成立即可恢复生效，
-          期望过期则标记失效。
-        </div>
-        <el-table :data="recheck" stripe v-loading="loading">
+        <div class="quality-table-wrap">
+          <el-table :data="recheck" stripe v-loading="loading">
           <el-table-column prop="id" label="ID" width="70" />
           <el-table-column prop="question" label="问题" min-width="240" show-overflow-tooltip>
             <template #default="{ row }">
@@ -114,19 +108,25 @@
             <template #default="{ row }">
               <el-dropdown trigger="click" @command="(cmd: string) => onRecheckAction(cmd, row)">
                 <button class="row-more-btn">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <circle cx="12" cy="5" r="1" />
+                    <circle cx="12" cy="12" r="1" />
+                    <circle cx="12" cy="19" r="1" />
+                  </svg>
                 </button>
                 <template #dropdown>
                   <el-dropdown-menu>
-                    <el-dropdown-item command="detail">👁️ 详情</el-dropdown-item>
+                    <el-dropdown-item command="detail">🔍 详情</el-dropdown-item>
                     <el-dropdown-item command="confirm" divided>✅ 确认仍有效</el-dropdown-item>
-                    <el-dropdown-item command="supersede" style="color:var(--chat-popup-danger-hover-text)">🚫 标记失效</el-dropdown-item>
+                    <el-dropdown-item command="supersede" style="color:var(--chat-popup-danger-hover-text)">🚫
+                      标记失效</el-dropdown-item>
                   </el-dropdown-menu>
                 </template>
               </el-dropdown>
             </template>
           </el-table-column>
-        </el-table>
+          </el-table>
+        </div>
         <div v-if="!loading && recheck.length === 0" class="empty-hint">没有待复核样本</div>
 
         <div class="conv-pager">
@@ -140,7 +140,8 @@
       </el-tab-pane>
 
       <el-tab-pane label="全部样本" name="all">
-        <el-table :data="allItems" stripe v-loading="loading">
+        <div class="quality-table-wrap">
+          <el-table :data="allItems" stripe v-loading="loading">
           <el-table-column prop="id" label="ID" width="70" />
           <el-table-column prop="question" label="问题" min-width="240" show-overflow-tooltip>
             <template #default="{ row }">
@@ -168,11 +169,15 @@
             <template #default="{ row }">
               <el-dropdown trigger="click" @command="(cmd: string) => onAllAction(cmd, row)">
                 <button class="row-more-btn">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <circle cx="12" cy="5" r="1" />
+                    <circle cx="12" cy="12" r="1" />
+                    <circle cx="12" cy="19" r="1" />
+                  </svg>
                 </button>
                 <template #dropdown>
                   <el-dropdown-menu>
-                    <el-dropdown-item command="detail">👁️ 详情</el-dropdown-item>
+                    <el-dropdown-item command="detail">🔍 详情</el-dropdown-item>
                     <el-dropdown-item v-if="row.status === 'superseded'" command="edit" divided>
                       ✏️ 编辑
                     </el-dropdown-item>
@@ -186,14 +191,15 @@
               </el-dropdown>
             </template>
           </el-table-column>
-        </el-table>
+          </el-table>
+        </div>
         <div v-if="!loading && allItems.length === 0" class="empty-hint">暂无样本</div>
 
         <div class="conv-pager">
           <span class="snapshot-time">快照时间：{{ snapshotLabel }}</span>
-          <el-pagination background layout="slot, prev, pager, sizes, next" :total="allTotal"
-            :page-size="allSize" :page-sizes="PAGE_SIZES" :current-page="allPage" :pager-count="7"
-            @size-change="onAllSizeChange" @current-change="onAllPageChange">
+          <el-pagination background layout="slot, prev, pager, sizes, next" :total="allTotal" :page-size="allSize"
+            :page-sizes="PAGE_SIZES" :current-page="allPage" :pager-count="7" @size-change="onAllSizeChange"
+            @current-change="onAllPageChange">
             <span class="pager-total">共 {{ allTotal }} 个样本</span>
           </el-pagination>
         </div>
@@ -201,13 +207,12 @@
     </el-tabs>
 
     <!-- 新增 / 编辑黄金集 -->
-    <el-dialog v-model="createVisible" class="admin-dialog"
-      :title="editingId === null ? '新增黄金集' : '编辑黄金集样本'" width="720px" top="6vh">
+    <el-dialog v-model="createVisible" class="admin-dialog" :title="editingId === null ? '新增黄金集' : '编辑黄金集样本'"
+      width="720px" top="6vh">
       <div class="create-form">
         <div class="form-row">
           <label class="form-label">问题 <em>*</em></label>
-          <el-input v-model="form.question" type="textarea" :rows="2"
-            placeholder="用户会怎么问，原样写下来，不要改写成语义等价句" />
+          <el-input v-model="form.question" type="textarea" :rows="2" placeholder="用户会怎么问，原样写下来，不要改写成语义等价句" />
         </div>
         <div class="form-row form-row-inline">
           <div class="form-col">
@@ -269,14 +274,8 @@
     </el-dialog>
 
     <!-- 查看：与「对话内容」一致，右侧滑出页面内详情区（不使用弹窗） -->
-    <AdminDetailDrawer
-      v-model="detailVisible"
-      title="样本详情"
-      :subtitle="detailSubtitle"
-      storage-key="dsh:qualityDetailDrawerWidth"
-      :preferred-width="620"
-      @closed="onDetailClosed"
-    >
+    <AdminDetailDrawer v-model="detailVisible" title="样本详情" :subtitle="detailSubtitle"
+      storage-key="dsh:qualityDetailDrawerWidth" :preferred-width="620" @closed="onDetailClosed">
       <div v-if="current">
         <el-descriptions :column="1" border size="small">
           <el-descriptions-item label="问题">{{ current.question }}</el-descriptions-item>
@@ -762,7 +761,7 @@ async function submitCreate() {
   } catch (error: any) {
     ElMessage.error(
       (editingId.value === null ? '创建失败：' : '保存失败：')
-        + (error?.response?.data?.detail || error?.message || '未知错误'),
+      + (error?.response?.data?.detail || error?.message || '未知错误'),
     )
   } finally {
     creating.value = false
@@ -826,6 +825,15 @@ onBeforeUnmount(() => {
   font-size: 12px;
   background: var(--el-fill-color-light, #f5f7fa);
   border-radius: 4px;
+}
+
+/* 三个页签的表格统一圆角容器：与「对话内容」页 .conv-table-wrap 保持一致 */
+.quality-table-wrap {
+  width: 100%;
+  background: var(--chat-popup-bg);
+  border: 1px solid var(--chat-popup-border);
+  border-radius: 10px;
+  overflow: hidden;
 }
 
 .empty-hint {
