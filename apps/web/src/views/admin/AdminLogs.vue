@@ -219,12 +219,12 @@ function formatBeijingTime(ts: string | null | undefined): string {
   return `${bj.getUTCFullYear()}-${pad(bj.getUTCMonth() + 1)}-${pad(bj.getUTCDate())} ${pad(bj.getUTCHours())}:${pad(bj.getUTCMinutes())}:${pad(bj.getUTCSeconds())}`
 }
 
-/* 列宽：全部走全局基准（与其余四个后台表格同宽）。
+/* 列宽：全部走全局基准（与其余四个后台表格同宽），并**平铺填满容器**。
  * - 短列 ID 70 / 用户名 140 / 对话状态 100 / 最近对话时间 170 / 附件 70 / 失败消息 90 / 操作 72，
- *   乘统一缩放系数 k 后跨表一致；
- * - 对话标题（该表主文本列，上限 absorbMax = 可用宽 45%、硬顶 560）与 LLM 模型
- *   （上限 min(220, textMax)）在上下限内分剩余宽度，顶到上限即停；
- * - 超长文本靠 show-overflow-tooltip 省略 + 悬浮查看；表格 :fit="false"，余量留白不塞最后一列。 */
+ *   乘统一缩放系数 k（只取决于容器宽）后跨表一致；
+ * - 对话标题是主文本列（占整表 24%~35%）、LLM 模型是次级文本列（15%→6%，初始终 220px），
+ *   两者按 4.2 : 2 的权重吸收短列之外的全部宽度，因此表格右侧不留白；
+ * - 超长文本靠 show-overflow-tooltip 省略 + 悬浮查看；表格 :fit="false" 让列宽完全由本表决定。 */
 const TABLE_FALLBACK_WIDTH = 1184
 
 const { tableWrapRef, tableWidth } = useTableWidth()

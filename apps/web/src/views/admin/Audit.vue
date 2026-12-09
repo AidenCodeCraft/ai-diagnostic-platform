@@ -238,10 +238,11 @@ const saving = ref(false)
 const typeOptions = ref<FeedbackType[]>([])
 const selection = ref<ReviewItem[]>([])
 
-/* 列宽：全部走全局基准（与其余四个后台表格同宽）。
- * - 多选框 44 / ID 70 / 类型 110 / 提交人 140 / 状态 100 / 提交时间 170 / 操作 72，乘统一缩放 k；
- * - 会话（该表主文本列）上限 absorbMax = 可用宽 45%、硬顶 560，在上下限内分剩余宽度；
- * - 表格 :fit="false"，顶到上限后余量留白，不塞给最后一列。 */
+/* 列宽：全部走全局基准（与其余四个后台表格同宽），并**平铺填满容器**。
+ * - 多选框 44 / ID 70 / 类型 110 / 提交人 140 / 状态 100 / 提交时间 170 / 操作 72，
+ *   乘统一缩放系数 k 后跨表一致；
+ * - 会话是主文本列，吸收短列之外的全部宽度（约占整表 40%），因此表格右侧不留白；
+ * - 表格 :fit="false"，列宽完全由本表决定；超长会话标题靠 show-overflow-tooltip 省略 + 悬浮查看。 */
 const TABLE_FALLBACK_WIDTH = 1184
 
 const { tableWrapRef, tableWidth } = useTableWidth()

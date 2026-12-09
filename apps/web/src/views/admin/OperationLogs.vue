@@ -107,11 +107,11 @@ const actionOptions = Object.entries(ACTION_LABELS).map(([value, label]) => ({ v
 
 const PAGE_SIZES = [10, 50, 100]
 
-/* 列宽：全部走全局基准（与其余四个后台表格同宽）。
+/* 列宽：全部走全局基准（与其余四个后台表格同宽），并**平铺填满容器**。
  * - 时间 170 / 操作人 140（名称类）/ 结果 100（状态类）/ IP 140 / 详情 120，乘统一缩放 k；
- * - 动作与对象两个文本列权重相同，各自上限 textMax（可用宽 30%、硬顶 480px），
- *   典型文本列走 480 顶，而不是像主文本列那样放宽到 560；
- * - 超长动作名靠 show-overflow-tooltip 省略 + 悬浮查看；表格 :fit="false"，余量留白。 */
+ * - 动作与对象是两个文本列，权重相同，平分短列之外的全部宽度（各占整表约 22%），
+ *   因此表格右侧不留白；
+ * - 超长动作名靠 show-overflow-tooltip 省略 + 悬浮查看；表格 :fit="false"。 */
 const TABLE_FALLBACK_WIDTH = 1184
 
 const { tableWrapRef, tableWidth } = useTableWidth()

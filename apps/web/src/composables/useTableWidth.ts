@@ -9,6 +9,9 @@ import { onBeforeUnmount, ref, watch, type Ref } from 'vue'
  *
  * 用 `watch` 而不是只在 `onMounted` 里测一次：`el-tab-pane` 默认懒渲染，
  * 非激活页签的容器要到切换过去才挂载，挂载后再补上监听才能真正跟随宽度。
+ *
+ * 宽度一律**向下取整**：列宽之和会按实测值平铺填满，若取整后比 el-table 自己的
+ * `clientWidth` 大 1px，就会多出一条横向滚动条。宁可少 1px（看不出来），不可多 1px。
  */
 export function useTableWidth(fallback = 1184): {
   tableWrapRef: Ref<HTMLElement | null>
@@ -30,7 +33,7 @@ export function useTableWidth(fallback = 1184): {
     if (typeof ResizeObserver === 'undefined') return
     observer = new ResizeObserver((entries) => {
       const width = entries[0]?.contentRect?.width
-      if (width) tableWidth.value = Math.round(width)
+      if (width) tableWidth.value = Math.floor(width)
     })
     observer.observe(el)
   }
