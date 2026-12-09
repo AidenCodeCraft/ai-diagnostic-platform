@@ -32,7 +32,8 @@
 
     <!-- 审核队列 -->
     <div ref="tableWrapRef" class="audit-table-wrap">
-      <el-table :data="items" row-key="id" stripe v-loading="loading" @selection-change="onSelectionChange">
+      <el-table :data="items" row-key="id" stripe v-loading="loading" :fit="false"
+        @selection-change="onSelectionChange">
         <el-table-column type="selection" :width="colWidths.selection" reserve-selection />
         <el-table-column label="ID" :width="colWidths.id">
           <template #default="{ row }">{{ row.id }}</template>
@@ -91,6 +92,8 @@
         <span class="pager-total">共 {{ total }} 个对话</span>
       </el-pagination>
     </div>
+
+    <p class="foot">快照时间：{{ formatUtcDateTime(snapshotAt) }}</p>
 
     <!-- 查看：与「对话内容」一致，右侧滑出页面内详情区（不使用弹窗） -->
     <AdminDetailDrawer v-model="viewVisible" title="审核详情" :subtitle="viewSubtitle"
@@ -210,7 +213,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import {
   listReviewItems, getReviewItem, updateReviewItem, listKnowledgePaths,
@@ -218,11 +221,15 @@ import {
   type ApprovalCheck, type FeedbackType, type KnowledgePathNode, type ReviewItem,
 } from '@/api/feedback'
 import { renderMarkdown } from '@/utils/markdown'
-import { distributeWidth, type ColumnSpec } from '@/utils/tableLayout'
+import { formatUtcDateTime } from '@/utils/format'
+import { COL_BASE, absorbMax, layoutColumns } from '@/utils/tableLayout'
+import { useTableWidth } from '@/composables/useTableWidth'
 import AdminDetailDrawer from '@/components/admin/AdminDetailDrawer.vue'
 
 const items = ref<ReviewItem[]>([])
 const total = ref(0)
+/** 本次列表查询的数据快照时间（后端返回的 UTC ISO 串） */
+const snapshotAt = ref<string | null>(null)
 const page = ref(1)
 const PAGE_SIZES = [10, 50, 100]
 const pageSize = ref(10)
@@ -231,56 +238,30 @@ const saving = ref(false)
 const typeOptions = ref<FeedbackType[]>([])
 const selection = ref<ReviewItem[]>([])
 
-/* 列宽：多选框与 ID 固定（保持原有距离），其余按两组等比例分配。
- * - 类型 / 提交人 / 状态 / 操作：组内等宽（weight 均为 1）；
- * - 会话 / 提交时间：组内等宽；
- * - 两组按 48% / 52% 切分剩余宽度，总和严格等于可用宽度。 */
-const AUDIT_MIN_TOTAL = 980
-const AUDIT_SELECTION_WIDTH = 46
-const AUDIT_ID_WIDTH = 90
-const AUDIT_GROUP_A_SHARE = 0.48
+/* 列宽：全部走全局基准（与其余四个后台表格同宽）。
+ * - 多选框 44 / ID 70 / 类型 110 / 提交人 140 / 状态 100 / 提交时间 170 / 操作 72，乘统一缩放 k；
+ * - 会话（该表主文本列）上限 absorbMax = 可用宽 45%、硬顶 560，在上下限内分剩余宽度；
+ * - 表格 :fit="false"，顶到上限后余量留白，不塞给最后一列。 */
+const TABLE_FALLBACK_WIDTH = 1184
 
-const GROUP_A_COLUMNS: ColumnSpec<'type' | 'username' | 'status' | 'action'>[] = [
-  { key: 'type', weight: 1, min: 100 },
-  { key: 'username', weight: 1, min: 100 },
-  { key: 'status', weight: 1, min: 90 },
-  { key: 'action', weight: 1, min: 76 },
-]
+const { tableWrapRef, tableWidth } = useTableWidth()
 
-const GROUP_B_COLUMNS: ColumnSpec<'title' | 'time'>[] = [
-  { key: 'title', weight: 1, min: 200 },
-  { key: 'time', weight: 1, min: 170 },
-]
-
-const tableWrapRef = ref<HTMLElement | null>(null)
-const tableWidth = ref(0)
 const colWidths = computed(() => {
-  const total = Math.max(tableWidth.value || 1200, AUDIT_MIN_TOTAL)
-  const rest = total - AUDIT_SELECTION_WIDTH - AUDIT_ID_WIDTH
-  const groupATotal = Math.round(rest * AUDIT_GROUP_A_SHARE)
-  const groupBTotal = rest - groupATotal
-  const [type, username, status, action] = distributeWidth(groupATotal, GROUP_A_COLUMNS)
-  const [title, time] = distributeWidth(groupBTotal, GROUP_B_COLUMNS)
-  return {
-    selection: AUDIT_SELECTION_WIDTH,
-    id: AUDIT_ID_WIDTH,
-    type, username, status, action, title, time,
-  }
+  const total = tableWidth.value || TABLE_FALLBACK_WIDTH
+  return layoutColumns(
+    total,
+    [
+      { key: 'selection', width: COL_BASE.selection },
+      { key: 'id', width: COL_BASE.id },
+      { key: 'type', width: COL_BASE.category },
+      { key: 'username', width: COL_BASE.name },
+      { key: 'status', width: COL_BASE.short },
+      { key: 'time', width: COL_BASE.time },
+      { key: 'action', width: COL_BASE.action },
+    ],
+    [{ key: 'title', weight: 1, min: 200, max: absorbMax(total) }],
+  ) as Record<'selection' | 'id' | 'type' | 'username' | 'status' | 'time' | 'action' | 'title', number>
 })
-
-let tableResizeObserver: ResizeObserver | null = null
-
-function watchTableWidth() {
-  const el = tableWrapRef.value
-  if (!el) return
-  tableWidth.value = el.clientWidth
-  if (typeof ResizeObserver === 'undefined') return
-  tableResizeObserver = new ResizeObserver((entries) => {
-    const width = entries[0]?.contentRect?.width
-    if (width) tableWidth.value = Math.round(width)
-  })
-  tableResizeObserver.observe(el)
-}
 
 const filters = reactive({
   status: '',
@@ -323,6 +304,7 @@ async function fetchItems() {
     items.value = res.items || []
     total.value = res.total || 0
     typeOptions.value = res.type_options || []
+    snapshotAt.value = res.snapshot_at || null
   } catch (e: any) {
     items.value = []
     total.value = 0
@@ -610,12 +592,7 @@ async function submitReject() {
 }
 
 onMounted(() => {
-  watchTableWidth()
   void fetchItems()
-})
-onBeforeUnmount(() => {
-  tableResizeObserver?.disconnect()
-  tableResizeObserver = null
 })
 </script>
 
@@ -646,6 +623,13 @@ onBeforeUnmount(() => {
   font-size: 13px;
   color: var(--chat-source-muted);
   line-height: 32px;
+}
+
+/* 与「运行监控」页脚快照时间保持一致 */
+.foot {
+  margin-top: 16px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
 }
 
 .audit-table-wrap {

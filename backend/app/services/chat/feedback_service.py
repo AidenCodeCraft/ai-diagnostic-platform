@@ -345,6 +345,9 @@ class FeedbackService:
             "page": page,
             "page_size": page_size,
             "type_options": feedback_types(),
+            # 本次查询的数据快照时间（UTC ISO 串）。与「运行监控」generated_at、
+            # 「对话内容」/黄金集的 snapshot_at 同源同格式，前端统一格式化展示。
+            "snapshot_at": datetime.now(timezone.utc).isoformat(),
         }
 
     def _feedback_rows(

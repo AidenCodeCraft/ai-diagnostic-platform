@@ -26,10 +26,10 @@
 
     <el-tabs v-model="activeTab" @tab-change="onTabChange">
       <el-tab-pane :label="'待我审核 (' + pendingTotal + ')'" name="pending">
-        <div class="quality-table-wrap">
-          <el-table :data="pending" stripe v-loading="loading">
-          <el-table-column prop="id" label="ID" width="70" />
-          <el-table-column prop="question" label="问题" min-width="220" show-overflow-tooltip>
+        <div ref="pendingWrapRef" class="quality-table-wrap">
+          <el-table :data="pending" stripe v-loading="loading" :fit="false" style="width: 100%">
+          <el-table-column prop="id" label="ID" :width="pendingCols.id" />
+          <el-table-column prop="question" label="问题" :width="pendingCols.question" show-overflow-tooltip>
             <template #default="{ row }">
               <!-- 点问题直接看详情：与行内「更多 → 详情」共用 onPendingAction，只有一处实现 -->
               <span class="cell-link" role="button" tabindex="0" @click="onPendingAction('detail', row)"
@@ -37,16 +37,16 @@
                 @keydown.space.prevent="onPendingAction('detail', row)">{{ row.question }}</span>
             </template>
           </el-table-column>
-          <el-table-column prop="category" label="类别" width="110">
+          <el-table-column prop="category" label="类别" :width="pendingCols.category">
             <template #default="{ row }">{{ row.category || '—' }}</template>
           </el-table-column>
-          <el-table-column prop="device_model" label="设备" width="100">
+          <el-table-column prop="device_model" label="设备" :width="pendingCols.device">
             <template #default="{ row }">{{ row.device_model || '—' }}</template>
           </el-table-column>
-          <el-table-column label="结论" width="100">
+          <el-table-column label="结论" :width="pendingCols.conclusion">
             <template #default="{ row }">{{ conclusionLabel(row.expected_conclusion) }}</template>
           </el-table-column>
-          <el-table-column label="审核进度" width="150">
+          <el-table-column label="审核进度" :width="pendingCols.progress">
             <template #default="{ row }">
               {{ row.review_step }}/{{ row.review_chain.length }}
               <el-tag v-if="row.next_reviewer" size="small" type="warning" style="margin-left:6px">
@@ -54,7 +54,7 @@
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="72" fixed="right" align="center">
+          <el-table-column label="操作" :width="pendingCols.action" fixed="right" align="center">
             <template #default="{ row }">
               <el-dropdown trigger="click" @command="(cmd: string) => onPendingAction(cmd, row)">
                 <button class="row-more-btn">
@@ -90,10 +90,10 @@
       </el-tab-pane>
 
       <el-tab-pane label="待复核" name="recheck">
-        <div class="quality-table-wrap">
-          <el-table :data="recheck" stripe v-loading="loading">
-          <el-table-column prop="id" label="ID" width="70" />
-          <el-table-column prop="question" label="问题" min-width="240" show-overflow-tooltip>
+        <div ref="recheckWrapRef" class="quality-table-wrap">
+          <el-table :data="recheck" stripe v-loading="loading" :fit="false" style="width: 100%">
+          <el-table-column prop="id" label="ID" :width="recheckCols.id" />
+          <el-table-column prop="question" label="问题" :width="recheckCols.question" show-overflow-tooltip>
             <template #default="{ row }">
               <!-- 点问题直接看详情：与行内「更多 → 详情」共用 onRecheckAction，只有一处实现 -->
               <span class="cell-link" role="button" tabindex="0" @click="onRecheckAction('detail', row)"
@@ -101,10 +101,10 @@
                 @keydown.space.prevent="onRecheckAction('detail', row)">{{ row.question }}</span>
             </template>
           </el-table-column>
-          <el-table-column prop="category" label="类别" width="110">
+          <el-table-column prop="category" label="类别" :width="recheckCols.category">
             <template #default="{ row }">{{ row.category || '—' }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="72" fixed="right" align="center">
+          <el-table-column label="操作" :width="recheckCols.action" fixed="right" align="center">
             <template #default="{ row }">
               <el-dropdown trigger="click" @command="(cmd: string) => onRecheckAction(cmd, row)">
                 <button class="row-more-btn">
@@ -140,10 +140,10 @@
       </el-tab-pane>
 
       <el-tab-pane label="全部样本" name="all">
-        <div class="quality-table-wrap">
-          <el-table :data="allItems" stripe v-loading="loading">
-          <el-table-column prop="id" label="ID" width="70" />
-          <el-table-column prop="question" label="问题" min-width="240" show-overflow-tooltip>
+        <div ref="allWrapRef" class="quality-table-wrap">
+          <el-table :data="allItems" stripe v-loading="loading" :fit="false" style="width: 100%">
+          <el-table-column prop="id" label="ID" :width="allCols.id" />
+          <el-table-column prop="question" label="问题" :width="allCols.question" show-overflow-tooltip>
             <template #default="{ row }">
               <!-- 点问题直接看详情：与行内「更多 → 详情」共用 onAllAction，只有一处实现 -->
               <span class="cell-link" role="button" tabindex="0" @click="onAllAction('detail', row)"
@@ -151,21 +151,21 @@
                 @keydown.space.prevent="onAllAction('detail', row)">{{ row.question }}</span>
             </template>
           </el-table-column>
-          <el-table-column prop="category" label="类别" width="110">
+          <el-table-column prop="category" label="类别" :width="allCols.category">
             <template #default="{ row }">{{ row.category || '—' }}</template>
           </el-table-column>
-          <el-table-column label="状态" width="100">
+          <el-table-column label="状态" :width="allCols.status">
             <template #default="{ row }">
               <el-tag size="small" :type="sampleStatusLabel(row.status).type">
                 {{ sampleStatusLabel(row.status).text }}
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column prop="sample_version" label="版本" width="70" />
-          <el-table-column label="更新时间" width="170">
+          <el-table-column prop="sample_version" label="版本" :width="allCols.version" />
+          <el-table-column label="更新时间" :width="allCols.time">
             <template #default="{ row }">{{ formatTime(row.updated_at) }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="72" fixed="right" align="center">
+          <el-table-column label="操作" :width="allCols.action" fixed="right" align="center">
             <template #default="{ row }">
               <el-dropdown trigger="click" @command="(cmd: string) => onAllAction(cmd, row)">
                 <button class="row-more-btn">
@@ -357,6 +357,8 @@ import {
   type SampleReviewItem,
 } from '@/api/quality'
 import { formatUtcDateTime } from '@/utils/format'
+import { COL_BASE, absorbMax, layoutColumns, type FixedSpec, type FlexSpec } from '@/utils/tableLayout'
+import { useTableWidth } from '@/composables/useTableWidth'
 import AdminDetailDrawer from '@/components/admin/AdminDetailDrawer.vue'
 
 const activeTab = ref<'pending' | 'recheck' | 'all'>('pending')
@@ -381,6 +383,67 @@ const allPage = ref(1)
 const allSize = ref(10)
 
 const PAGE_SIZES = [10, 50, 100]
+
+/* 列宽：三个页签的表格共用同一套规范（短列取 COL_BASE 基准，问题列是唯一文本列）。
+ * - ID 70 / 类别 110 / 设备 100 / 结论 100 / 状态 100 / 版本 70 / 审核进度 150 /
+ *   更新时间 170 / 操作 72 —— 与其余四个后台表格同类列同宽；
+ * - 问题列 min 兜底、max 收敛（可用宽度的 1/4，硬上限 420px），
+ *   超长问题靠 show-overflow-tooltip 省略 + 悬浮查看；
+ * - 三个页签各自探测容器宽度，未激活页签测得 0 时用 TABLE_FALLBACK_WIDTH 兜底。 */
+const TABLE_FALLBACK_WIDTH = 1184
+
+const { tableWrapRef: pendingWrapRef, tableWidth: pendingWidth } = useTableWidth()
+const { tableWrapRef: recheckWrapRef, tableWidth: recheckWidth } = useTableWidth()
+const { tableWrapRef: allWrapRef, tableWidth: allWidth } = useTableWidth()
+
+function buildCols(total: number, fixed: readonly FixedSpec<string>[], flex: readonly FlexSpec<string>[]) {
+  return layoutColumns(total || TABLE_FALLBACK_WIDTH, fixed, flex)
+}
+
+const pendingCols = computed(() => {
+  const total = pendingWidth.value || TABLE_FALLBACK_WIDTH
+  return buildCols(
+    total,
+    [
+      { key: 'id', width: COL_BASE.id },
+      { key: 'category', width: COL_BASE.category },
+      { key: 'device', width: COL_BASE.device },
+      { key: 'conclusion', width: COL_BASE.short },
+      { key: 'progress', width: COL_BASE.progress },
+      { key: 'action', width: COL_BASE.action },
+    ],
+    [{ key: 'question', weight: 1, min: 220, max: absorbMax(total) }],
+  ) as Record<'id' | 'question' | 'category' | 'device' | 'conclusion' | 'progress' | 'action', number>
+})
+
+const recheckCols = computed(() => {
+  const total = recheckWidth.value || TABLE_FALLBACK_WIDTH
+  return buildCols(
+    total,
+    [
+      { key: 'id', width: COL_BASE.id },
+      { key: 'category', width: COL_BASE.category },
+      { key: 'action', width: COL_BASE.action },
+    ],
+    [{ key: 'question', weight: 1, min: 240, max: absorbMax(total) }],
+  ) as Record<'id' | 'question' | 'category' | 'action', number>
+})
+
+const allCols = computed(() => {
+  const total = allWidth.value || TABLE_FALLBACK_WIDTH
+  return buildCols(
+    total,
+    [
+      { key: 'id', width: COL_BASE.id },
+      { key: 'category', width: COL_BASE.category },
+      { key: 'status', width: COL_BASE.short },
+      { key: 'version', width: COL_BASE.version },
+      { key: 'time', width: COL_BASE.time },
+      { key: 'action', width: COL_BASE.action },
+    ],
+    [{ key: 'question', weight: 1, min: 240, max: absorbMax(total) }],
+  ) as Record<'id' | 'question' | 'category' | 'status' | 'version' | 'time' | 'action', number>
+})
 
 const detailVisible = ref(false)
 const current = ref<GoldenSample | null>(null)

@@ -24,8 +24,8 @@
     </div>
 
     <div ref="tableWrapRef" class="conv-table-wrap">
-      <el-table ref="tableRef" :data="items" stripe row-key="id" v-loading="loading" style="width: 100%"
-        @selection-change="onSelectionChange">
+      <el-table ref="tableRef" :data="items" stripe row-key="id" v-loading="loading" :fit="false"
+        style="width: 100%" @selection-change="onSelectionChange">
         <el-table-column prop="id" label="ID" :width="colWidths.id" />
         <el-table-column prop="username" label="用户名" :width="colWidths.username" show-overflow-tooltip />
         <el-table-column prop="title" label="对话标题" :width="colWidths.title" show-overflow-tooltip>
@@ -137,7 +137,8 @@ import { Search } from '@element-plus/icons-vue'
 import ConversationPreview from '@/components/admin/ConversationPreview.vue'
 import { adminApi } from '@/api/admin'
 import { formatUtcDateTime } from '@/utils/format'
-import { distributeWidth, type ColumnSpec } from '@/utils/tableLayout'
+import { COL_BASE, absorbMax, layoutColumns, textMax } from '@/utils/tableLayout'
+import { useTableWidth } from '@/composables/useTableWidth'
 import {
   adminConversationApi,
   type AdminConversationDetail,
@@ -218,62 +219,36 @@ function formatBeijingTime(ts: string | null | undefined): string {
   return `${bj.getUTCFullYear()}-${pad(bj.getUTCMonth() + 1)}-${pad(bj.getUTCDate())} ${pad(bj.getUTCHours())}:${pad(bj.getUTCMinutes())}:${pad(bj.getUTCSeconds())}`
 }
 
-/* 列宽分配：先按两组切分可用宽度，再在组内按比例分摊。
- * - A 组（多选框 / ID / 用户名 / 对话状态 / 附件 / 操作）占 44%；
- * - B 组（对话标题 / LLM模型 / 最近对话时间 / 失败消息）占 56%；
- * - 多选框固定 44、ID 固定 64：与改造前的列宽完全一致，保证复选框到 ID 的距离不变；
- * - A 组剩余宽度在用户名 / 状态 / 附件 / 操作间按 weight 等比分配，min 兜住不可压缩的列；
- * - B 组同理按 weight 等比分配；
- * - 分配结果总和严格等于可用宽度；不足 1040 时按 1040 计算并横向滚动。 */
-const COL_MIN_TOTAL = 1040
-const GROUP_A_SHARE = 0.44
-const SELECTION_COL_WIDTH = 44
-const ID_COL_WIDTH = 64
+/* 列宽：全部走全局基准（与其余四个后台表格同宽）。
+ * - 短列 ID 70 / 用户名 140 / 对话状态 100 / 最近对话时间 170 / 附件 70 / 失败消息 90 / 操作 72，
+ *   乘统一缩放系数 k 后跨表一致；
+ * - 对话标题（该表主文本列，上限 absorbMax = 可用宽 45%、硬顶 560）与 LLM 模型
+ *   （上限 min(220, textMax)）在上下限内分剩余宽度，顶到上限即停；
+ * - 超长文本靠 show-overflow-tooltip 省略 + 悬浮查看；表格 :fit="false"，余量留白不塞最后一列。 */
+const TABLE_FALLBACK_WIDTH = 1184
 
-const GROUP_A_COLUMNS: ColumnSpec<'username' | 'status' | 'attach' | 'action'>[] = [
-  { key: 'username', weight: 3.2, min: 110 },
-  { key: 'status', weight: 2.4, min: 88 },
-  { key: 'attach', weight: 1.5, min: 60 },
-  { key: 'action', weight: 1.4, min: 64 },
-]
+const { tableWrapRef, tableWidth } = useTableWidth()
 
-const GROUP_B_COLUMNS: ColumnSpec<'title' | 'model' | 'time' | 'failed'>[] = [
-  { key: 'title', weight: 4.2, min: 200 },
-  { key: 'model', weight: 2.5, min: 140 },
-  { key: 'time', weight: 2.6, min: 160 },
-  { key: 'failed', weight: 1.3, min: 80 },
-]
-
-const tableWrapRef = ref<HTMLElement | null>(null)
-const tableWidth = ref(0)
 const colWidths = computed(() => {
-  const total = Math.max(tableWidth.value || 1200, COL_MIN_TOTAL)
-  const groupATotal = Math.round(total * GROUP_A_SHARE)
-  const groupBTotal = total - groupATotal
-  const groupARest = groupATotal - SELECTION_COL_WIDTH - ID_COL_WIDTH
-  const [username, status, attach, action] = distributeWidth(groupARest, GROUP_A_COLUMNS)
-  const [title, model, time, failed] = distributeWidth(groupBTotal, GROUP_B_COLUMNS)
-  return {
-    selection: SELECTION_COL_WIDTH,
-    id: ID_COL_WIDTH,
-    username, status, attach, action,
-    title, model, time, failed,
-  }
+  const total = tableWidth.value || TABLE_FALLBACK_WIDTH
+  const cap = textMax(total)
+  return layoutColumns(
+    total,
+    [
+      { key: 'id', width: COL_BASE.id },
+      { key: 'username', width: COL_BASE.name },
+      { key: 'status', width: COL_BASE.short },
+      { key: 'time', width: COL_BASE.time },
+      { key: 'attach', width: COL_BASE.icon },
+      { key: 'failed', width: COL_BASE.count },
+      { key: 'action', width: COL_BASE.action },
+    ],
+    [
+      { key: 'title', weight: 4.2, min: 200, max: absorbMax(total) },
+      { key: 'model', weight: 2, min: 140, max: Math.min(220, cap) },
+    ],
+  ) as Record<'id' | 'username' | 'status' | 'time' | 'attach' | 'failed' | 'action' | 'title' | 'model', number>
 })
-
-let tableResizeObserver: ResizeObserver | null = null
-
-function watchTableWidth() {
-  const el = tableWrapRef.value
-  if (!el) return
-  tableWidth.value = el.clientWidth
-  if (typeof ResizeObserver === 'undefined') return
-  tableResizeObserver = new ResizeObserver((entries) => {
-    const width = entries[0]?.contentRect?.width
-    if (width) tableWidth.value = Math.round(width)
-  })
-  tableResizeObserver.observe(el)
-}
 
 async function loadHardDeleteFlag() {
   try {
@@ -503,15 +478,12 @@ function onKeydown(ev: KeyboardEvent) {
 onMounted(() => {
   loadHardDeleteFlag()
   fetchList(1)
-  watchTableWidth()
   window.addEventListener('keydown', onKeydown)
 })
 
 onUnmounted(() => {
   window.removeEventListener('keydown', onKeydown)
   if (searchTimer) window.clearTimeout(searchTimer)
-  tableResizeObserver?.disconnect()
-  tableResizeObserver = null
   revokeImages()
 })
 </script>

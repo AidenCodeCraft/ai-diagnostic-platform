@@ -22,67 +22,41 @@
       <el-button type="primary" :loading="loading" @click="fetch">刷新</el-button>
     </div>
 
-    <!-- 用途 / 记录范围 / 使用场景 -->
-    <div class="audit-intro">
-      <div class="intro-item">
-        <div class="intro-label">用途</div>
-        <div class="intro-body">
-          记录后台管理里「谁在什么时候改动过什么」，用于事后追责与变更回溯。它只读不改，
-          本身不会影响任何业务数据。
-        </div>
-      </div>
-      <div class="intro-item">
-        <div class="intro-label">记录范围</div>
-        <div class="intro-body">
-          仅记录管理侧的高影响写操作，共 6 类：新增用户、修改用户（角色 / 状态 / 密码）、
-          删除用户、用户权限管理、保存模型配置、保存系统参数。
-          每条包含操作人、动作、对象、结果、来源 IP、时间与详情 JSON（详情里不写密码与 API Key）。
-        </div>
-      </div>
-      <div class="intro-item">
-        <div class="intro-label">使用场景</div>
-        <div class="intro-body">
-          ① 排查「配置被谁改了」——按动作筛选「保存系统参数」「保存模型配置」，对比详情里的变更前后；
-          ② 账号异常核查——按操作人筛选，确认某个账号是否执行过删除或提权；
-          ③ 权限变更留痕——按动作筛选「用户权限管理」，核对谁给谁开了哪些模块权限；
-          ④ 失败操作追踪——结果筛「失败」，定位被拒绝或报错的写操作。
-        </div>
-      </div>
+    <div ref="tableWrapRef" class="op-table-wrap">
+      <el-table :data="items" stripe v-loading="loading" :fit="false" style="width: 100%">
+        <el-table-column label="时间" :width="colWidths.time">
+          <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
+        </el-table-column>
+        <el-table-column label="操作人" :width="colWidths.operator" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.operator_name || '—' }}</template>
+        </el-table-column>
+        <el-table-column label="动作" :width="colWidths.action" show-overflow-tooltip>
+          <template #default="{ row }">{{ actionText(row.action) }}</template>
+        </el-table-column>
+        <el-table-column label="对象" :width="colWidths.target" show-overflow-tooltip>
+          <template #default="{ row }">{{ targetText(row) }}</template>
+        </el-table-column>
+        <el-table-column label="结果" :width="colWidths.result">
+          <template #default="{ row }">
+            <el-tag :type="row.result === 'success' ? 'success' : 'danger'" size="small">
+              {{ row.result === 'success' ? '成功' : '失败' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="IP" :width="colWidths.ip">
+          <template #default="{ row }">{{ row.ip || '—' }}</template>
+        </el-table-column>
+        <el-table-column label="详情" :width="colWidths.detail">
+          <template #default="{ row }">
+            <el-button v-if="row.detail" link type="primary" size="small" @click="showDetail(row)">查看</el-button>
+            <span v-else>—</span>
+          </template>
+        </el-table-column>
+        <template #empty>
+          <div class="empty-hint">暂无操作记录</div>
+        </template>
+      </el-table>
     </div>
-
-    <el-table :data="items" stripe v-loading="loading">
-      <el-table-column label="时间" width="215">
-        <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
-      </el-table-column>
-      <el-table-column label="操作人" width="130">
-        <template #default="{ row }">{{ row.operator_name || '—' }}</template>
-      </el-table-column>
-      <el-table-column label="动作" width="190">
-        <template #default="{ row }">{{ actionText(row.action) }}</template>
-      </el-table-column>
-      <el-table-column label="对象" width="180">
-        <template #default="{ row }">{{ targetText(row) }}</template>
-      </el-table-column>
-      <el-table-column label="结果" width="90">
-        <template #default="{ row }">
-          <el-tag :type="row.result === 'success' ? 'success' : 'danger'" size="small">
-            {{ row.result === 'success' ? '成功' : '失败' }}
-          </el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column label="IP" width="140">
-        <template #default="{ row }">{{ row.ip || '—' }}</template>
-      </el-table-column>
-      <el-table-column label="详情" min-width="120">
-        <template #default="{ row }">
-          <el-button v-if="row.detail" link type="primary" size="small" @click="showDetail(row)">查看</el-button>
-          <span v-else>—</span>
-        </template>
-      </el-table-column>
-      <template #empty>
-        <div class="empty-hint">暂无操作记录</div>
-      </template>
-    </el-table>
 
     <!-- 左下快照时间 + 右下分页：与「黄金集」页同一套布局 -->
     <div class="conv-pager">
@@ -107,6 +81,8 @@ import { ElMessage } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
 import { adminApi, type AdminAuditLog } from '@/api/admin'
 import { formatUtcDateTime } from '@/utils/format'
+import { COL_BASE, layoutColumns, textMax } from '@/utils/tableLayout'
+import { useTableWidth } from '@/composables/useTableWidth'
 
 /** 动作英文标识 → 中文描述（表格与筛选下拉共用同一张表） */
 const ACTION_LABELS: Record<string, string> = {
@@ -130,6 +106,33 @@ const TARGET_LABELS: Record<string, string> = {
 const actionOptions = Object.entries(ACTION_LABELS).map(([value, label]) => ({ value, label }))
 
 const PAGE_SIZES = [10, 50, 100]
+
+/* 列宽：全部走全局基准（与其余四个后台表格同宽）。
+ * - 时间 170 / 操作人 140（名称类）/ 结果 100（状态类）/ IP 140 / 详情 120，乘统一缩放 k；
+ * - 动作与对象两个文本列权重相同，各自上限 textMax（可用宽 30%、硬顶 480px），
+ *   典型文本列走 480 顶，而不是像主文本列那样放宽到 560；
+ * - 超长动作名靠 show-overflow-tooltip 省略 + 悬浮查看；表格 :fit="false"，余量留白。 */
+const TABLE_FALLBACK_WIDTH = 1184
+
+const { tableWrapRef, tableWidth } = useTableWidth()
+
+const colWidths = computed(() => {
+  const total = tableWidth.value || TABLE_FALLBACK_WIDTH
+  return layoutColumns(
+    total,
+    [
+      { key: 'time', width: COL_BASE.time },
+      { key: 'operator', width: COL_BASE.name },
+      { key: 'result', width: COL_BASE.short },
+      { key: 'ip', width: COL_BASE.ip },
+      { key: 'detail', width: COL_BASE.detail },
+    ],
+    [
+      { key: 'action', weight: 1.4, min: 160, max: textMax(total) },
+      { key: 'target', weight: 1.4, min: 160, max: textMax(total) },
+    ],
+  ) as Record<'time' | 'operator' | 'action' | 'target' | 'result' | 'ip' | 'detail', number>
+})
 
 const items = ref<AdminAuditLog[]>([])
 const total = ref(0)
@@ -268,7 +271,18 @@ onMounted(fetch)
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
   margin-top: 16px;
+  flex-wrap: wrap;
+}
+
+/* 表格容器：与其余四个后台表格同一套外框（圆角、底色、裁切横向滚动条） */
+.op-table-wrap {
+  width: 100%;
+  background: var(--chat-popup-bg);
+  border: 1px solid var(--chat-popup-border);
+  border-radius: 10px;
+  overflow: hidden;
 }
 
 .snapshot-time {

@@ -6,55 +6,59 @@
 
     <!-- 工具栏 -->
     <div class="users-toolbar">
-      <el-input v-model="searchText" placeholder="搜索用户名..." clearable style="width:240px" @clear="doSearch" @keyup.enter="doSearch">
-        <template #prefix><el-icon><Search /></el-icon></template>
+      <el-input v-model="searchText" placeholder="搜索用户名..." clearable style="width:240px" @clear="doSearch"
+        @keyup.enter="doSearch">
+        <template #prefix><el-icon>
+            <Search />
+          </el-icon></template>
       </el-input>
       <el-button type="primary" @click="openCreate">新增用户</el-button>
     </div>
 
     <!-- 用户表格 -->
-    <div class="users-table-wrap">
-      <el-table :data="users" stripe v-loading="loading" row-key="id">
-        <el-table-column prop="id" label="ID" width="70" />
-        <el-table-column prop="username" label="用户名" width="140" />
-        <el-table-column prop="organization" label="企业/单位" min-width="160">
+    <div ref="tableWrapRef" class="users-table-wrap">
+      <el-table :data="users" stripe v-loading="loading" row-key="id" :fit="false" style="width: 100%">
+        <el-table-column prop="id" label="ID" :width="colWidths.id" />
+        <el-table-column prop="username" label="用户名" :width="colWidths.username" show-overflow-tooltip />
+        <!-- 企业/单位：超长名称省略 + 悬浮查看，列宽有上限，不再随内容撑开 -->
+        <el-table-column prop="organization" label="企业/单位" :width="colWidths.organization" show-overflow-tooltip>
           <template #default="{ row }">{{ row.organization || '—' }}</template>
         </el-table-column>
-        <el-table-column prop="role" label="角色" width="90">
+        <el-table-column prop="role" label="角色" :width="colWidths.role">
           <template #default="{ row }">{{ roleLabel(row.role) }}</template>
         </el-table-column>
         <!-- 权限列：展示「角色默认 + 额外配置」合并后的摘要，点文字进入该用户的独立权限配置 -->
-        <el-table-column label="权限" width="150" show-overflow-tooltip>
+        <el-table-column label="权限" :width="colWidths.permission" show-overflow-tooltip>
           <template #default="{ row }">
-            <span
-              class="cell-link"
-              role="button"
-              tabindex="0"
-              @click="handleRowAction('permissions', row)"
+            <span class="cell-link" role="button" tabindex="0" @click="handleRowAction('permissions', row)"
               @keydown.enter.prevent="handleRowAction('permissions', row)"
-              @keydown.space.prevent="handleRowAction('permissions', row)"
-            >{{ permissionLabel(row) }}</span>
+              @keydown.space.prevent="handleRowAction('permissions', row)">{{ permissionLabel(row) }}</span>
           </template>
         </el-table-column>
-        <el-table-column prop="is_active" label="状态" width="80">
+        <el-table-column prop="is_active" label="状态" :width="colWidths.status">
           <template #default="{ row }">
             <el-tag :type="row.is_active ? 'success' : 'info'" size="small">{{ row.is_active ? '启用' : '禁用' }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="created_at" label="创建时间" width="180">
+        <el-table-column prop="created_at" label="创建时间" :width="colWidths.time">
           <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="70" fixed="right">
+        <el-table-column label="操作" :width="colWidths.action" fixed="right" align="center">
           <template #default="{ row }">
             <el-dropdown trigger="click" @command="(cmd: string) => handleRowAction(cmd, row)">
               <button class="row-more-btn">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="12" cy="5" r="1" />
+                  <circle cx="12" cy="12" r="1" />
+                  <circle cx="12" cy="19" r="1" />
+                </svg>
               </button>
               <template #dropdown>
                 <el-dropdown-menu>
                   <el-dropdown-item command="permissions">🔐 权限</el-dropdown-item>
                   <el-dropdown-item command="edit" divided>✏️ 编辑</el-dropdown-item>
-                  <el-dropdown-item v-if="isDeveloper" command="delete" style="color:var(--chat-popup-danger-hover-text)">🗑️ 删除</el-dropdown-item>
+                  <el-dropdown-item v-if="isDeveloper" command="delete"
+                    style="color:var(--chat-popup-danger-hover-text)">🗑️ 删除</el-dropdown-item>
                 </el-dropdown-menu>
               </template>
             </el-dropdown>
@@ -65,30 +69,16 @@
 
     <!-- 分页：与「对话内容」同一版式（总数在分页条左侧，支持每页条数切换） -->
     <div class="conv-pager">
-      <el-pagination
-        background
-        layout="slot, prev, pager, sizes, next"
-        :total="total"
-        :page-size="pageSize"
-        :page-sizes="PAGE_SIZES"
-        :current-page="page"
-        :pager-count="7"
-        @size-change="onPageSizeChange"
-        @current-change="onPageChange"
-      >
+      <el-pagination background layout="slot, prev, pager, sizes, next" :total="total" :page-size="pageSize"
+        :page-sizes="PAGE_SIZES" :current-page="page" :pager-count="7" @size-change="onPageSizeChange"
+        @current-change="onPageChange">
         <span class="pager-total">共 {{ total }} 个用户</span>
       </el-pagination>
     </div>
 
     <!-- 新增 / 编辑 弹窗（共用） -->
-    <el-dialog
-      v-model="dialogVisible"
-      class="admin-dialog"
-      :title="dialogMode === 'create' ? '新增用户' : '编辑用户'"
-      width="480px"
-      :key="dialogMode + '-' + (editingUserId ?? 'new')"
-      destroy-on-close
-    >
+    <el-dialog v-model="dialogVisible" class="admin-dialog" :title="dialogMode === 'create' ? '新增用户' : '编辑用户'"
+      width="480px" :key="dialogMode + '-' + (editingUserId ?? 'new')" destroy-on-close>
       <el-form label-width="80px">
         <el-form-item label="用户名" required>
           <el-input v-model="form.username" placeholder="3-50 字符" maxlength="50" :disabled="dialogMode === 'edit'" />
@@ -96,8 +86,11 @@
         <el-form-item label="密码" :required="dialogMode === 'create'">
           <div style="width:100%">
             <div style="display:flex;gap:8px">
-              <el-input v-model="form.password" type="password" show-password :placeholder="dialogMode === 'create' ? '至少12位，含大小写字母+数字+特殊字符' : '留空则不修改密码'" maxlength="128" style="flex:1" />
-              <el-button v-if="dialogMode === 'create'" @click="generatePassword" :loading="generatingPwd">随机生成</el-button>
+              <el-input v-model="form.password" type="password" show-password
+                :placeholder="dialogMode === 'create' ? '至少12位，含大小写字母+数字+特殊字符' : '留空则不修改密码'" maxlength="128"
+                style="flex:1" />
+              <el-button v-if="dialogMode === 'create'" @click="generatePassword"
+                :loading="generatingPwd">随机生成</el-button>
             </div>
           </div>
         </el-form-item>
@@ -117,27 +110,16 @@
       </el-form>
       <template #footer>
         <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="submitting" @click="handleSubmit">{{ dialogMode === 'create' ? '创建' : '保存' }}</el-button>
+        <el-button type="primary" :loading="submitting" @click="handleSubmit">{{ dialogMode === 'create' ? '创建' : '保存'
+        }}</el-button>
       </template>
     </el-dialog>
 
     <!-- 独立权限配置：页面内侧边详情区（与「对话内容」查看同一交互，不使用弹窗） -->
-    <AdminDetailDrawer
-      v-model="permVisible"
-      title="权限配置"
-      :subtitle="permSubtitle"
-      storage-key="dsh:userPermissionDrawerWidth"
-      :preferred-width="640"
-      :min-width="480"
-      :loading="permLoading"
-      @closed="onPermClosed"
-    >
+    <AdminDetailDrawer v-model="permVisible" title="权限配置" :subtitle="permSubtitle"
+      storage-key="dsh:userPermissionDrawerWidth" :preferred-width="640" :min-width="480" :loading="permLoading"
+      @closed="onPermClosed">
       <div v-if="perm" class="perm-body">
-        <p class="perm-hint">
-          角色只提供<strong>默认权限</strong>；下面的勾选可以在此之上单独加授或收回（与角色默认不同的项会单独保存）。
-          保存后立即生效，用户下次请求即按新权限校验。开发者角色默认拥有全部权限，不可单独配置。
-        </p>
-
         <table class="perm-table">
           <thead>
             <tr>
@@ -152,10 +134,7 @@
                 <div class="perm-module-desc">{{ mod.description }}</div>
               </td>
               <td v-for="act in perm.actions" :key="act.key" class="perm-cell">
-                <el-checkbox
-                  v-model="editMatrix[mod.key][act.key]"
-                  :disabled="!perm.editable || permSaving"
-                />
+                <el-checkbox v-model="editMatrix[mod.key][act.key]" :disabled="!perm.editable || permSaving" />
                 <span v-if="isOverridden(mod.key, act.key)" class="perm-tag" :class="cellSourceClass(mod.key, act.key)">
                   {{ cellSourceLabel(mod.key, act.key) }}
                 </span>
@@ -166,14 +145,10 @@
 
         <div class="perm-foot">
           <el-button @click="resetToRoleDefault" :disabled="!perm.editable || permSaving">
-            全部恢复角色默认
+            恢复默认
           </el-button>
-          <el-button
-            type="primary"
-            :loading="permSaving"
-            :disabled="!perm.editable"
-            @click="savePermissions"
-          >保存</el-button>
+          <el-button type="primary" :loading="permSaving" :disabled="!perm.editable"
+            @click="savePermissions">保存</el-button>
         </div>
       </div>
     </AdminDetailDrawer>
@@ -188,6 +163,8 @@ import AdminDetailDrawer from '@/components/admin/AdminDetailDrawer.vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
 import { useUserStore } from '@/stores/user'
+import { COL_BASE, layoutColumns, textMax } from '@/utils/tableLayout'
+import { useTableWidth } from '@/composables/useTableWidth'
 
 const userStore = useUserStore()
 const isDeveloper = computed(() => userStore.user?.role === 'developer')
@@ -237,6 +214,34 @@ function permissionLabel(row: UserInfo) {
   if (row.role === 'developer') return '全部权限'
   return '角色默认'
 }
+
+/* 列宽：全部走全局基准（与其余四个后台表格同宽）。
+ * - ID 70 / 用户名 140 / 角色 100 / 权限 120 / 状态 100 / 创建时间 170 / 操作 72，乘统一缩放 k；
+ * - 企业/单位是这张表的文本列，也是此前「一列独大」的反例：旧实现靠 el-table 默认 fit 把
+ *   整表余量全塞给它。现在按**普通文本列**收敛到 textMax（可用宽 30%、硬顶 480px）——
+ *   它属于「短事实文本」，不该享受主文本列（对话标题/会话/问题）那条 560 的额度；
+ *   超长名称靠 show-overflow-tooltip 省略 + 悬浮查看，不再用列宽去容纳文本；
+ * - 表格 :fit="false"，顶到上限后余量表现为右侧留白，不再由某一列吞掉。 */
+const TABLE_FALLBACK_WIDTH = 1184
+
+const { tableWrapRef, tableWidth } = useTableWidth()
+
+const colWidths = computed(() => {
+  const total = tableWidth.value || TABLE_FALLBACK_WIDTH
+  return layoutColumns(
+    total,
+    [
+      { key: 'id', width: COL_BASE.id },
+      { key: 'username', width: COL_BASE.name },
+      { key: 'role', width: COL_BASE.short },
+      { key: 'permission', width: COL_BASE.permission },
+      { key: 'status', width: COL_BASE.short },
+      { key: 'time', width: COL_BASE.time },
+      { key: 'action', width: COL_BASE.action },
+    ],
+    [{ key: 'organization', weight: 3, min: 160, max: textMax(total) }],
+  ) as Record<'id' | 'username' | 'organization' | 'role' | 'permission' | 'status' | 'time' | 'action', number>
+})
 
 /** 该格是否被单独覆盖（与角色默认不同） */
 function isOverridden(module: string, action: string): boolean {
@@ -477,36 +482,132 @@ onMounted(fetchUsers)
 </script>
 
 <style scoped>
-.users-toolbar { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+.users-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
 
-.users-table-wrap { background: var(--chat-popup-bg); border: 1px solid var(--chat-popup-border); border-radius: 10px; overflow: hidden; }
+.users-table-wrap {
+  width: 100%;
+  background: var(--chat-popup-bg);
+  border: 1px solid var(--chat-popup-border);
+  border-radius: 10px;
+  overflow: hidden;
+}
 
-/* 分页区：与「对话内容」一致（贴右、总数在左侧 slot） */
-.conv-pager { display: flex; justify-content: flex-end; align-items: center; gap: 12px; margin-top: 16px; flex-wrap: wrap; }
-.pager-total { margin-right: 12px; font-size: 13px; color: var(--chat-source-muted); line-height: 32px; }
+/* 分页区：与其余四个后台表格一致（总数在左、分页在右） */
+.conv-pager {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-top: 16px;
+  flex-wrap: wrap;
+}
+
+.pager-total {
+  margin-right: 12px;
+  font-size: 13px;
+  color: var(--chat-source-muted);
+  line-height: 32px;
+}
 
 /* 更多按钮 */
-.row-more-btn { width: 28px; height: 28px; border-radius: 6px; border: none; background: transparent; color: var(--chat-copy-text); cursor: pointer; display: flex; align-items: center; justify-content: center; transition: background 0.12s; }
-.row-more-btn:hover { background: var(--chat-sidebar-icon-hover-bg); color: var(--chat-sidebar-icon-hover); }
+.row-more-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--chat-copy-text);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.12s;
+}
+
+.row-more-btn:hover {
+  background: var(--chat-sidebar-icon-hover-bg);
+  color: var(--chat-sidebar-icon-hover);
+}
 
 /* ── 权限配置抽屉正文 ─────────────────────────────────── */
-.perm-body { display: flex; flex-direction: column; gap: 16px; }
-.perm-hint { margin: 0; font-size: 12px; line-height: 1.7; color: var(--chat-source-muted); }
+.perm-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
 
-.perm-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.perm-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--chat-source-muted);
+}
+
+.perm-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
 .perm-table th,
-.perm-table td { border-bottom: 1px solid var(--chat-popup-border); padding: 10px 8px; text-align: center; }
-.perm-table thead th { font-weight: 600; color: var(--chat-layout-text); font-size: 12px; }
+.perm-table td {
+  border-bottom: 1px solid var(--chat-popup-border);
+  padding: 10px 8px;
+  text-align: center;
+}
+
+.perm-table thead th {
+  font-weight: 600;
+  color: var(--chat-layout-text);
+  font-size: 12px;
+}
+
 .perm-table th.perm-module,
-.perm-table td.perm-module { text-align: left; width: 46%; }
-.perm-module-name { font-weight: 600; color: var(--chat-layout-text); }
-.perm-module-desc { margin-top: 2px; font-size: 11px; color: var(--chat-source-muted); }
-.perm-cell { vertical-align: middle; }
+.perm-table td.perm-module {
+  text-align: left;
+  width: 46%;
+}
+
+.perm-module-name {
+  font-weight: 600;
+  color: var(--chat-layout-text);
+}
+
+.perm-module-desc {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--chat-source-muted);
+}
+
+.perm-cell {
+  vertical-align: middle;
+}
 
 /* 与角色默认不同的格子打标记，避免管理员误以为是角色自带 */
-.perm-tag { display: block; margin-top: 2px; font-size: 10px; line-height: 1.4; }
-.perm-tag.is-granted { color: var(--el-color-success); }
-.perm-tag.is-revoked { color: var(--el-color-danger); }
+.perm-tag {
+  display: block;
+  margin-top: 2px;
+  font-size: 10px;
+  line-height: 1.4;
+}
 
-.perm-foot { display: flex; justify-content: flex-end; gap: 8px; padding-top: 4px; }
+.perm-tag.is-granted {
+  color: var(--el-color-success);
+}
+
+.perm-tag.is-revoked {
+  color: var(--el-color-danger);
+}
+
+.perm-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 4px;
+}
 </style>

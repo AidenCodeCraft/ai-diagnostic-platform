@@ -48,6 +48,8 @@ export interface ReviewListResponse {
   page: number
   page_size: number
   type_options: FeedbackType[]
+  /** 本次查询的数据快照时间（UTC ISO 串），与运行监控 generated_at 同格式 */
+  snapshot_at: string | null
 }
 
 export interface KnowledgePathNode {
