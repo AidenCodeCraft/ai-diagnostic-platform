@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
   COL_BASE,
+  FLEX_FLOOR,
   MAX_SCALE,
+  MIN_SCALE,
   REF_WIDTH,
   absorbMax,
   columnScale,
@@ -132,9 +134,10 @@ const VIEWPORTS = FITTING_VIEWPORTS
 const MAX_SHARE = 0.6
 
 describe('后台表格列宽统一规范', () => {
-  it('统一缩放系数只取决于容器宽度，且落在 [1, MAX_SCALE]', () => {
+  it('统一缩放系数只取决于容器宽度，且落在 [MIN_SCALE, MAX_SCALE]', () => {
     expect(columnScale(0)).toBe(1)
-    expect(columnScale(900)).toBe(1)
+    expect(columnScale(300)).toBe(MIN_SCALE)
+    expect(columnScale(900)).toBeCloseTo(900 / REF_WIDTH, 5)
     expect(columnScale(REF_WIDTH)).toBe(1)
     expect(columnScale(1440)).toBeCloseTo(1440 / REF_WIDTH, 5)
     expect(columnScale(2560)).toBeCloseTo(2560 / REF_WIDTH, 5)
@@ -237,22 +240,45 @@ describe('后台表格列宽统一规范', () => {
     }
   })
 
-  it('窄屏放不下时退到 min、横向滚动，而不是继续压短列', () => {
-    const total = 900
-    const conv = build('对话内容', total)
-    // 列多的表：短列 + 文本列 min 已经超过容器 → 表格横向滚动
-    expect(sum(conv)).toBeGreaterThan(total)
-    expect(conv.id).toBe(COL_BASE.id)
-    expect(conv.time).toBe(COL_BASE.time)
-    expect(conv.title).toBe(200)
-    expect(conv.model).toBe(140)
+  it('窄屏（放得下）时整表等比收窄，仍然严格填满容器', () => {
+    // 1022px 是 1280 视口下的真实容器宽度，曾是唯一溢出的档位；
+    // 700px 对应 1024 笔记本视口扣掉侧栏后的极端容器
+    const NARROW = [700, 766, 860, 900, 1022, 1100]
+    for (const total of NARROW) {
+      for (const name of TABLE_NAMES) {
+        expect(sum(build(name, total)), `${name} @${total}`).toBe(total)
+      }
+    }
+  })
 
-    const tiny = build('黄金集待复核', 420)
-    expect(tiny.question).toBe(240)
-    expect(tiny.id).toBe(COL_BASE.id)
-    expect(tiny.category).toBe(COL_BASE.category)
+  it('窄屏下短列同步收窄，同类列跨表依旧同宽', () => {
+    for (const total of [900, 1022]) {
+      const conv = build('对话内容', total)
+      const feedback = build('用户反馈', total)
+      const users = build('用户管理', total)
+      const audit = build('操作审计', total)
+      const golden = build('黄金集全部', total)
 
-    expect(build('操作审计', 420).action).toBe(160)
+      expect(conv.id, `id @${total}`).toBe(golden.id)
+      expect(conv.id).toBe(users.id)
+      expect(conv.username).toBe(feedback.username)
+      expect(conv.time).toBe(feedback.time)
+      expect(conv.time).toBe(audit.time)
+      expect(conv.time).toBe(users.time)
+      expect(conv.action).toBe(users.action)
+    }
+  })
+
+  it('极端窄屏才退到横向滚动，且文本列不低于绝对下限', () => {
+    // 420px 连短列都放不下：短列保底 MIN_SCALE，文本列退到 FLEX_FLOOR
+    const tiny = build('对话内容', 300)
+    expect(sum(tiny)).toBeGreaterThan(300)
+    expect(tiny.title).toBeGreaterThanOrEqual(110)
+    expect(tiny.model).toBeGreaterThanOrEqual(110)
+    // 短列不会缩到 0
+    expect(build('操作审计', 300).ip).toBeGreaterThanOrEqual(
+      Math.round(COL_BASE.ip * MIN_SCALE),
+    )
   })
 
   it('视口变宽时每一列都只增不减', () => {

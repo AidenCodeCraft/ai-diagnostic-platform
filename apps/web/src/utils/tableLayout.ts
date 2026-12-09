@@ -9,9 +9,10 @@
  *
  * 1. **基准宽度**：每一类列在 `COL_BASE` 里有一个基准宽度（ID 70、名称 140、状态 100、
  *    时间 170、操作 72 ……）。同类列在五张表里引用**同一个常量**。
- * 2. **统一缩放**：所有短列乘以同一个系数 `k = clamp(表格可用宽度 / 1184, 1, 3.2)`。
+ * 2. **统一缩放**：所有短列乘以同一个系数 `k = clamp(表格可用宽度 / 1184, 0.62, 3.2)`。
  *    `k` 只取决于容器宽度，与表内数据、列数量无关 —— 因此同一屏下五张表的「时间列」
- *    永远是同一个像素值，这就是「同类列跨表同宽」的实现方式。
+ *    永远是同一个像素值，这就是「同类列跨表同宽」的实现方式。窄屏时 `k` 也一起变小，
+ *    五个表格同步收窄（绝不出现某张表缩、另一张表不缩的错位）。
  * 3. **文本列吸收余量**：短列定好之后，剩余宽度全部给文本列（按 `weight` 分配）。
  *    因为短列是等比例缩放的，文本列占整表的比例是**常数**：
  *    - 对话内容 → 对话标题 25%~35%、LLM 模型 15%→6%（到 1600px 触顶 220px 后不再增长）
@@ -22,7 +23,9 @@
  *    - 黄金集待复核（只有 4 列）→ 问题 79%，这是列数决定的，问题列本就是主体
  *    文本列另有 `textMax()` / `absorbMax()` 两道占比上限（45% / 60%）兜底，
  *    防止将来列结构调整后某一列失控。
- * 4. **超长内容**：一律靠 `show-overflow-tooltip` 省略 + 悬浮查看，不再用列宽容纳文本。
+ * 4. **窄屏仍平铺**：剩余宽度连文本列的 `min` 都放不下时，按各自 `min` 等比压缩
+ *    （下限 `FLEX_FLOOR`），而不是硬顶 min 把表格撑出横向滚动条。
+ * 5. **超长内容**：一律靠 `show-overflow-tooltip` 省略 + 悬浮查看，不再用列宽容纳文本。
  *
  * ⚠️ 五张表必须同时设 `:fit="false"`：el-table 的默认 `fit` 会把用不完的宽度偷偷塞给
  * 最后一列，那样就绕过了本模块的计算。关掉 fit 后每一列宽度完全由这里决定。
@@ -49,17 +52,25 @@ export const COL_BASE = {
 
 export type ColBaseKey = keyof typeof COL_BASE
 
-/** 基准宽度：k = 1 的临界点。窄于此宽度时短列不再压缩，表格横向滚动。 */
+/** 基准宽度：k = 1 的临界点。 */
 export const REF_WIDTH = 1184
 /** 短列放大系数上限。3.2 对应约 3790px 的容器，覆盖到 4K 全屏，再宽就转由文本列吸收。 */
 export const MAX_SCALE = 3.2
+/**
+ * 短列缩小系数下限（对应约 734px 的容器）。
+ * 低于基准宽度时不退化成「短列不动、文本列硬顶」，而是整表一起等比收窄 ——
+ * 这样窄屏下五张表的同类列依然同宽。
+ */
+export const MIN_SCALE = 0.62
+/** 文本列在极端窄屏下的绝对下限；再放不下就让表格横向滚动。 */
+export const FLEX_FLOOR = 110
 /** 短列数量达到此值的表，文本列才受 `absorbMax` 占比上限约束（列数太少的表本就需要一个主力列）。 */
 export const ABSORB_MIN_FIXED_COLUMNS = 4
 
 /** 统一缩放系数，只取决于表格可用宽度，与列内容无关。 */
 export function columnScale(total: number): number {
   const width = total > 0 ? total : REF_WIDTH
-  return Math.min(MAX_SCALE, Math.max(1, width / REF_WIDTH))
+  return Math.min(MAX_SCALE, Math.max(MIN_SCALE, width / REF_WIDTH))
 }
 
 /**
@@ -92,13 +103,59 @@ export interface FlexSpec<K extends string> {
 }
 
 /**
+ * 把 `budget` 差额摊到 `widths` 上：
+ * - `diff > 0`：优先把各列补回自己的 `min`（按权重），仍有余量再按权重上涨，单列不越过 `max`；
+ * - `diff < 0`：从最宽的列（且高于下限的）开始逐像素回收，尽量不让任何一列掉到下限以下。
+ */
+function rebalance(widths: number[], specs: readonly FlexSpec<string>[], budget: number): void {
+  let diff = budget - widths.reduce((sum, width) => sum + width, 0)
+  // 逐像素补齐/回收：单轮只动 1px，上限按差额再留余量（差额最多几千像素，远低于此值）。
+  let guard = Math.abs(diff) + 64
+  while (diff !== 0 && guard > 0) {
+    guard -= 1
+
+    if (diff > 0) {
+      const open = specs
+        .map((_spec, index) => index)
+        .filter((index) => widths[index] < specs[index].min)
+      if (open.length > 0) {
+        const index = open.reduce((best, cur) => (specs[cur].weight > specs[best].weight ? cur : best), open[0])
+        widths[index] += 1
+        diff -= 1
+        continue
+      }
+      const roomy = specs
+        .map((_spec, index) => index)
+        .filter((index) => widths[index] < specs[index].max)
+      if (roomy.length === 0) break
+      const index = roomy.reduce((best, cur) => (specs[cur].weight > specs[best].weight ? cur : best), roomy[0])
+      widths[index] += 1
+      diff -= 1
+      continue
+    }
+
+    // diff < 0：找最宽且仍高于下限的列回收
+    const shrinkable = specs
+      .map((_spec, index) => index)
+      .filter((index) => widths[index] > FLEX_FLOOR)
+    if (shrinkable.length === 0) break
+    const index = shrinkable.reduce((best, cur) => (widths[cur] > widths[best] ? cur : best), shrinkable[0])
+    widths[index] -= 1
+    diff += 1
+  }
+}
+
+/**
  * 在 `[min, max]` 内按权重分配 `budget`：先给到各列 min，再按权重逐轮上涨直到预算用尽
  * 或全部封顶。
  */
 function distribute(budget: number, specs: readonly FlexSpec<string>[]): number[] {
   const widths = specs.map((spec) => spec.min)
   let extra = budget - widths.reduce((sum, width) => sum + width, 0)
-  if (extra <= 0) return widths
+  if (extra <= 0) {
+    rebalance(widths, specs, budget)
+    return widths
+  }
 
   let guard = specs.length * 8 + 16
   while (extra > 0 && guard > 0) {
@@ -130,6 +187,17 @@ function distribute(budget: number, specs: readonly FlexSpec<string>[]): number[
     }
     extra -= moved
   }
+
+  rebalance(widths, specs, budget)
+  return widths
+}
+
+/** 预算连各列 min 都放不下时：按 min 等比压缩，下限 `FLEX_FLOOR`。 */
+function shrinkToBudget(budget: number, specs: readonly FlexSpec<string>[]): number[] {
+  const minSum = specs.reduce((sum, spec) => sum + spec.min, 0) || 1
+  const ratio = Math.min(1, budget / minSum)
+  const widths = specs.map((spec) => Math.max(FLEX_FLOOR, Math.floor(spec.min * ratio)))
+  rebalance(widths, specs, budget)
   return widths
 }
 
@@ -156,58 +224,49 @@ export function layoutColumns(
     fixedSum += columnWidth
   }
 
-  // 短列之外的全部宽度交给文本列；窄屏（放不下）时预算退到各列 min，表格横向滚动
-  const minFlexSum = flex.reduce((sum, spec) => sum + spec.min, 0)
-  const budget = Math.max(width - fixedSum, minFlexSum)
-
-  // 列数充足的表才启用占比上限；列数极少的表（如黄金集待复核只有 4 列）需要主力列兜住整表
-  const capped = fixed.length >= ABSORB_MIN_FIXED_COLUMNS
-  const specs = flex.map((spec) =>
-    capped ? spec : { ...spec, max: Math.max(spec.max, width) },
-  )
-
-  const flexWidths = distribute(budget, specs)
-  flex.forEach((spec, index) => {
-    result[spec.key] = flexWidths[index]
-  })
-
-  // 取整残差（最多几像素）与文本列全部封顶后剩余的宽度：保证总和严格等于容器宽度。
-  let leftover = width - fixedSum - flexWidths.reduce((sum, columnWidth) => sum + columnWidth, 0)
-
-  if (leftover > 0 && flex.length > 0) {
-    const weightSum = flex.reduce((sum, spec) => sum + spec.weight, 0) || 1
-    let distributed = 0
-    flex.forEach((spec) => {
-      const give = Math.floor((leftover * spec.weight) / weightSum)
-      if (give > 0) {
-        result[spec.key] += give
-        distributed += give
+  // 没有文本列的极端表：整表都是短列，余量（或缺口）按基准比例摊回去，仍然保证平铺
+  if (flex.length === 0) {
+    const gap = width - fixedSum
+    if (gap > 0 && fixed.length > 0) {
+      const baseSum = fixed.reduce((sum, spec) => sum + spec.width, 0) || 1
+      let distributed = 0
+      fixed.forEach((spec) => {
+        const give = Math.floor((gap * spec.width) / baseSum)
+        if (give > 0) {
+          result[spec.key] += give
+          distributed += give
+        }
+      })
+      const rest = gap - distributed
+      if (rest !== 0) {
+        const target = [...fixed].sort((a, b) => b.width - a.width)[0]
+        result[target.key] += rest
       }
-    })
-    leftover -= distributed
-    if (leftover !== 0) {
-      const target = [...flex].sort((a, b) => b.weight - a.weight)[0]
-      result[target.key] += leftover
     }
     return result
   }
 
-  // 没有文本列的极端表：残差按基准比例摊给短列（仅限还有余量时；窄屏溢出不压缩短列）
-  if (leftover > 0 && fixed.length > 0) {
-    const baseSum = fixed.reduce((sum, spec) => sum + spec.width, 0) || 1
-    let distributed = 0
-    fixed.forEach((spec) => {
-      const give = Math.floor((leftover * spec.width) / baseSum)
-      if (give > 0) {
-        result[spec.key] += give
-        distributed += give
-      }
-    })
-    leftover -= distributed
-    if (leftover !== 0) {
-      const target = [...fixed].sort((a, b) => b.width - a.width)[0]
-      result[target.key] += leftover
-    }
+  // 短列之外的全部宽度交给文本列；连 min 都放不下时等比压缩（不再硬顶 min 撑出滚动条）
+  const remaining = width - fixedSum
+  const minFlexSum = flex.reduce((sum, spec) => sum + spec.min, 0)
+
+  // 列数充足的表才启用占比上限；列数极少的表（如黄金集待复核只有 4 列）需要主力列兜住整表
+  const capped = fixed.length >= ABSORB_MIN_FIXED_COLUMNS
+  const specs = flex.map((spec) => (capped ? spec : { ...spec, max: Math.max(spec.max, width) }))
+
+  const flexWidths =
+    remaining >= minFlexSum ? distribute(remaining, specs) : shrinkToBudget(remaining, specs)
+
+  flex.forEach((spec, index) => {
+    result[spec.key] = flexWidths[index]
+  })
+
+  // 取整残差（最多几像素）：补给权重最大的文本列，保证总和严格等于容器宽度。
+  // 负残差只会出现在「连下限都放不下」的极端窄屏（此时允许横向滚动），不再回吃文本列。
+  const leftover = width - fixedSum - flexWidths.reduce((sum, columnWidth) => sum + columnWidth, 0)
+  if (leftover > 0) {
+    const target = [...flex].sort((a, b) => b.weight - a.weight)[0]
+    result[target.key] += leftover
   }
 
   return result
