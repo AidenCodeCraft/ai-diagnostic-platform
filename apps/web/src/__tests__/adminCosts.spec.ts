@@ -159,13 +159,12 @@ describe('费用页', () => {
     expect(wrapper.text()).toContain('快照时间：')
   })
 
-  it('会话 Top N 带账号与时间列，并声明单价来源', async () => {
+  it('会话 Top N 带账号与时间列，并在供应商分布上声明单价来源', async () => {
     const wrapper = mount(Costs, { global: { stubs } })
     await flushPromises()
     const text = wrapper.text()
-    expect(text).toContain('自动匹配')
-    expect(text).toContain('价格来源')
-    expect(text).toContain('更新频率')
-    expect(text).toContain('降级')
+    // 单价来源由「供应商分布与单价来源」表按行给出（定价注释块已按需求下线）
+    expect(text).toContain('供应商分布与单价来源')
+    expect(text).toContain('单价来源')
   })
 })

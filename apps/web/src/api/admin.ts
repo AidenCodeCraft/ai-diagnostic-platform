@@ -183,6 +183,8 @@ export const adminApi = {
       total: number
       page: number
       page_size: number
+      /** 本次查询的快照时间（UTC ISO 串），前端统一按本地时区渲染 */
+      snapshot_at?: string | null
     }>('/admin/audit-logs', { params })
   },
 

@@ -68,3 +68,37 @@ class TestAdminAudit:
         entry = next(i for i in logs["items"] if i["action"] == "config.system.save")
         assert entry["target_type"] == "system_config"
         assert "max_upload_mb" in (entry["detail"] or "")
+
+    def test_list_returns_snapshot_time_and_honors_page_size(
+        self, client, admin_headers,
+    ):
+        """列表返回快照时间，且 page_size 生效（前端「每页条数」选项为 10/50/100）。"""
+        for idx in range(3):
+            client.post(
+                "/api/v1/users",
+                json={
+                    "username": f"audit_page_{idx}",
+                    "password": "Str0ng!Passw0rd",
+                    "role": "user",
+                    "is_active": True,
+                },
+                headers=admin_headers,
+            )
+
+        first = client.get(
+            "/api/v1/admin/audit-logs",
+            params={"page": 1, "page_size": 10},
+            headers=admin_headers,
+        ).json()
+        assert first["page_size"] == 10
+        assert len(first["items"]) <= 10
+        # 快照时间是 UTC ISO 串，前端按本地时区渲染
+        assert first["snapshot_at"]
+        assert "T" in first["snapshot_at"]
+
+        second = client.get(
+            "/api/v1/admin/audit-logs",
+            params={"page": 1, "page_size": 50},
+            headers=admin_headers,
+        ).json()
+        assert second["page_size"] == 50

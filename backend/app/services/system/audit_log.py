@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
 from fastapi import Request
@@ -101,4 +102,5 @@ def list_operations(
         "total": total,
         "page": page,
         "page_size": page_size,
+        "snapshot_at": datetime.now(timezone.utc).isoformat(),
     }
