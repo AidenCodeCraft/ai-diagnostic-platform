@@ -269,7 +269,80 @@ def test_suggest_category_reuses_existing_sample_category(db_session):
         db_session, {"doc_id": doc.id, "doc_type": "faq", "title": "线路"},
     )
     assert category == "线路"
-    assert source == "existing_sample"
+    assert source == "sample_majority"
+
+
+def test_suggest_category_prefers_doc_own_category(db_session):
+    """文档自己的 category 最权威 —— 那是知识库维护者填的，不是样本作者猜的。"""
+    from app.services.quality.golden_sample_authoring import _suggest_category
+
+    doc = _doc_with_section(db_session, title="长沙")
+    doc.category = "现场问题"
+    db_session.commit()
+
+    # 候选 dict 与 KnowledgeService.search 的返回结构一致（含 category）
+    category, source = _suggest_category(
+        db_session, {"doc_id": doc.id, "doc_type": "faq", "title": "长沙", "category": doc.category},
+    )
+    assert category == "现场问题"
+    assert source == "doc_category"
+
+
+def test_suggest_category_normalizes_alias_from_doc_category(db_session):
+    """文档里写成「苏标协议」也要归一化成词表里的「苏标」。"""
+    from app.services.quality.golden_sample_authoring import _suggest_category
+
+    doc = _doc_with_section(db_session, title="某个文档")
+    doc.category = "苏标协议"
+    db_session.commit()
+
+    category, _ = _suggest_category(
+        db_session,
+        {"doc_id": doc.id, "doc_type": "faq", "title": "某个文档", "category": doc.category},
+    )
+    assert category == "苏标"
+
+
+def test_suggest_category_uses_majority_vote_not_first(db_session):
+    """一个文档横跨多域时按多数票，而不是「取第一个」。
+
+    doc 32 实测是 {协议: 3, 录像: 2}；取第一个等于按录入顺序随机决定，
+    换个录入顺序预填结果就变。
+    """
+    from app.services.quality.golden_sample_authoring import _suggest_category
+
+    doc = _doc_with_section(db_session, title="JT1078")
+    for i, category in enumerate(["录像", "协议", "协议", "录像", "协议"]):
+        db_session.add(GoldenSample(
+            question=f"横跨多域 {i}", status="approved", category=category,
+            kb_expected=[{"doc_id": doc.id, "section": "显示异常排查"}],
+        ))
+    db_session.commit()
+
+    category, source = _suggest_category(
+        db_session, {"doc_id": doc.id, "doc_type": "faq", "title": "JT1078"},
+    )
+    assert category == "协议"
+    assert source == "sample_majority"
+
+
+def test_suggest_category_skips_vote_on_tie(db_session):
+    """平票不裁决：转由标题或人决定，避免二选一随机。"""
+    from app.services.quality.golden_sample_authoring import _suggest_category
+
+    doc = _doc_with_section(db_session, title="录像")  # 标题归一到「录像」
+    for i, category in enumerate(["协议", "录像"]):
+        db_session.add(GoldenSample(
+            question=f"平票 {i}", status="approved", category=category,
+            kb_expected=[{"doc_id": doc.id, "section": "显示异常排查"}],
+        ))
+    db_session.commit()
+
+    category, source = _suggest_category(
+        db_session, {"doc_id": doc.id, "doc_type": "faq", "title": "录像"},
+    )
+    assert category == "录像"
+    assert source == "doc_title"  # 平票没给结论，靠标题
 
 
 def test_suggest_category_falls_back_to_leaf_doc_title(db_session):
@@ -448,7 +521,69 @@ def _headers_for(username="admin", role="admin"):
 def test_vocabulary_endpoint(client):
     resp = client.get(f"{BASE}/vocabulary", headers=_headers_for())
     assert resp.status_code == 200, resp.text
-    assert resp.json()["keys"][0] == "city"
+    body = resp.json()
+    assert body["keys"][0] == "city"
+    # 业务域词表随词汇接口一起下发，前端不再写死一套
+    assert "线路" in body["categories"]
+    assert body["category_descriptions"]["线路"]
+
+
+def test_vocabulary_categories_match_db_usage():
+    """词表必须覆盖库里实际用过的业务域，否则按域筛选会漏掉既有样本。
+
+    口径：词表只收录真实出现过的域，不预先发明没有数据的分类。
+    """
+    from app.services.knowledge.business_domains import BUSINESS_DOMAINS
+
+    used = {
+        "线路", "超速", "客流", "录像", "算法", "协议", "平台对接",
+        "设备端", "日志搜索", "通讯", "苏标", "GB28787", "TMP",
+        "现场问题", "负样本",
+    }
+    missing = used - set(BUSINESS_DOMAINS)
+    assert not missing, f"词表缺了库里在用的域：{sorted(missing)}"
+
+
+def test_validate_warns_out_of_vocab_category(db_session):
+    """词表外的类别只提示不拦截 —— 挡死会让人绕过界面直接改库。"""
+    from app.services.quality.golden_sample_authoring import validate_payload
+
+    result = validate_payload(db_session, payload={
+        "question": "这个词表外的问题",
+        "expected_answer": "随便答一句",
+        "expected_conclusion": "answered",
+        "category": "苏标协议",
+    })
+    codes = {i["code"] for i in result["issues"]}
+    assert "CATEGORY_OUT_OF_VOCAB" in codes
+    assert result["ok"] is True  # warning 不阻断
+
+    issue = next(i for i in result["issues"] if i["code"] == "CATEGORY_OUT_OF_VOCAB")
+    assert "苏标" in issue["suggested"]
+
+
+def test_validate_accepts_vocab_category(db_session):
+    from app.services.quality.golden_sample_authoring import validate_payload
+
+    result = validate_payload(db_session, payload={
+        "question": "词表内的问题",
+        "expected_answer": "随便答一句",
+        "expected_conclusion": "answered",
+        "category": "线路",
+    })
+    assert "CATEGORY_OUT_OF_VOCAB" not in {i["code"] for i in result["issues"]}
+
+
+def test_validate_warns_empty_category(db_session):
+    from app.services.quality.golden_sample_authoring import validate_payload
+
+    result = validate_payload(db_session, payload={
+        "question": "没填类别的问题",
+        "expected_answer": "随便答一句",
+        "expected_conclusion": "answered",
+    })
+    assert "CATEGORY_EMPTY" in {i["code"] for i in result["issues"]}
+    assert result["ok"] is True
 
 
 def test_validate_endpoint(client):

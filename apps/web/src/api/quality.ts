@@ -166,6 +166,10 @@ export interface SlotVocabulary {
   cities: string[]
   phenomenons: string[]
   legacy_keys: Record<string, string>
+  /** 受控业务域词表（与知识文档 category 共用一套口径） */
+  categories: string[]
+  /** 每个业务域收什么题 —— 只给词名出题人分不清「协议」和「苏标」 */
+  category_descriptions: Record<string, string>
 }
 
 export interface PrefillCandidate {

@@ -33,6 +33,13 @@ from app.services.chat.slot_gate import (
     SLOT_LABELS,
     extract_slots,
 )
+from app.services.knowledge.business_domains import (
+    BUSINESS_DOMAINS,
+    DOMAIN_DESCRIPTIONS,
+    domain_suggestions,
+    majority_domain,
+    normalize_domain,
+)
 
 logger = get_logger(__name__)
 
@@ -213,43 +220,52 @@ def _suggest_category(
 ) -> Tuple[Optional[str], str]:
     """推断样本类别（业务域），返回 (类别, 依据)。
 
-    为什么不能直接用知识文档的 category：生产库 knowledge_documents.category
-    全空（active 16 条里 14 条 NULL、2 条空串），而 golden_samples.category 用的是
-    人约定的业务域（线路 / TMP / 协议 / 苏标 …）。两者同名不同义，直接取文档
-    category 恒为 None，等于没预填。
+    类别必须是受控词表（`app.services.knowledge.business_domains`）里的值 ——
+    自由填字会让同一件事出现「苏标」「苏标协议」「JT1078」三种写法，既无法按域
+    筛选，也无法据域统计覆盖率。
 
-    因此按可靠性从高到低取，取到即返回：
+    依据按可靠性排序，取到即返回：
       1. 无候选章节 → 「负样本」：库里 7 条负样本的 kb_expected 都是 []，
          这是既有口径，可直接沿用；
-      2. 该文档已被人工归过类 → 沿用那份口径（同一份文档不该出现两种类别）；
-      3. 命中文档本身是叶子文档且标题即业务域（线路 / TMP / 苏标 / GB28787）
-         → 用标题；folder 不参与（Mango / FAQ / 代码逻辑 是目录名，不是业务域）；
-      4. 都没命中 → 留空，交给人填 —— 不猜。
+      2. 该文档的 category（由回填脚本或人工维护）—— 优先用文档自己的归类；
+      3. 引用该文档的样本多数票 —— 文档标题不含域名时（如「长沙」）靠这个；
+      4. 命中文档标题归一化后的域（「线路」「超速规则」→ 线路 / 超速）；
+         folder 不参与（Mango / FAQ 是目录名，不是业务域）；
+      5. 都没有 → 留空，交给人填 —— 不猜。
     """
     if not top:
         return "负样本", "no_candidates"
 
     doc_id = top.get("doc_id")
-    if doc_id:
-        # 2) 该文档已有的归类（样本表很小，走内存比对比 JSON 包含查询更可移植）
-        rows = (
-            db.query(GoldenSample.category, GoldenSample.kb_expected)
-            .filter(GoldenSample.category.isnot(None))
-            .filter(GoldenSample.category != "")
-            .all()
-        )
-        for category, refs in rows:
-            if any(
-                isinstance(ref, dict) and ref.get("doc_id") == doc_id
-                for ref in (refs or [])
-            ):
-                return category, "existing_sample"
+    if not doc_id:
+        return None, ""
 
-        # 3) 叶子文档的标题即业务域
-        if top.get("doc_type") != "folder":
-            title = (top.get("title") or "").strip()
-            if title and not title.startswith("[自进化候选]"):
-                return title, "doc_title"
+    # 2) 文档自身的类别（知识库维护者填的，最权威）
+    doc_domain = normalize_domain(top.get("category"))
+    if doc_domain:
+        return doc_domain, "doc_category"
+
+    rows = (
+        db.query(GoldenSample.category, GoldenSample.kb_expected)
+        .filter(GoldenSample.category.isnot(None))
+        .filter(GoldenSample.category != "")
+        .all()
+    )
+    refs_of_doc = [
+        category for category, refs in rows
+        if any(isinstance(ref, dict) and ref.get("doc_id") == doc_id for ref in (refs or []))
+    ]
+
+    # 3) 同文档样本的多数票（平票/未过半不裁决，交给标题或人）
+    voted = majority_domain(refs_of_doc)
+    if voted:
+        return voted, "sample_majority"
+
+    # 4) 叶子文档标题归一化
+    if top.get("doc_type") not in ("folder", "case"):
+        title_domain = normalize_domain(top.get("title") or "")
+        if title_domain:
+            return title_domain, "doc_title"
 
     return None, ""
 
@@ -338,6 +354,27 @@ def validate_payload(
             add("warning", "slots", "SLOT_MISSING",
                 f"缺 {missing_labels}；结论不是 ask_slot，回归时该题可能因缺项被判成追问")
 
+    category = (payload.get("category") or "").strip()
+    if not category:
+        add("warning", "category", "CATEGORY_EMPTY",
+            "未填业务域：该题仍可提交，但按域筛选与按域统计覆盖率时看不到它。"
+            f"可选值：{'、'.join(BUSINESS_DOMAINS)}")
+    elif category not in BUSINESS_DOMAINS:
+        # 认得出别名（「苏标协议」→ 苏标）就只建议改写法；认不出才是真·词表外。
+        canonical = normalize_domain(category)
+        if canonical:
+            message = (
+                f"业务域「{category}」不是词表里的规范写法，建议改成「{canonical}」——"
+                "同一件事多种写法会让按域筛选漏题"
+            )
+        else:
+            message = (
+                f"业务域「{category}」不在受控词表内：同一件事容易被写成多种说法，"
+                "导致按域筛选漏题。建议换成词表里的值"
+            )
+        add("warning", "category", "CATEGORY_OUT_OF_VOCAB", message,
+            suggested=domain_suggestions(category))
+
     for index, ref in enumerate(payload.get("kb_expected") or []):
         if not isinstance(ref, dict):
             add("blocking", "kb_expected", "KB_EXPECTED_TYPE",
@@ -393,13 +430,20 @@ def validate_payload(
 
 
 def slot_vocabulary() -> Dict[str, Any]:
-    """槽位口径字典 —— 前端下拉/提示与文档共用一份，避免三套定义。"""
+    """槽位与业务域口径字典 —— 前端下拉/提示与文档共用一份，避免三套定义。
+
+    `categories` 是受控业务域词表（15 个域）；`category_descriptions` 说明每个域
+    收什么题（只给词名出题人分不清「协议」和「苏标」）；两者都由
+    `business_domains` 派生，前端不再写死。
+    """
     return {
         "keys": list(SLOT_KEYS),
         "labels": {key: SLOT_LABELS.get(key, key) for key in SLOT_KEYS},
         "cities": list(DEFAULT_CITIES),
         "phenomenons": list(PHENOMENON_KEYWORDS),
         "legacy_keys": dict(LEGACY_SLOT_KEYS),
+        "categories": list(BUSINESS_DOMAINS),
+        "category_descriptions": dict(DOMAIN_DESCRIPTIONS),
     }
 
 

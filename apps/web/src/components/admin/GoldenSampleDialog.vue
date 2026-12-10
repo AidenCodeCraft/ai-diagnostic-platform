@@ -99,8 +99,21 @@
         </div>
         <div class="form-col">
           <label class="form-label">类别</label>
-          <el-input v-model="form.category" size="small" placeholder="如：线路 / TMP / 协议" />
+          <el-select v-model="form.category" size="small" filterable allow-create clearable
+            default-first-option placeholder="选择业务域（可输入词表外的值）">
+            <el-option v-for="item in vocab.categories" :key="item" :label="item" :value="item">
+              <span class="cat-opt">{{ item }}</span>
+              <span v-if="vocab.category_descriptions[item]" class="cat-opt-desc">
+                {{ vocab.category_descriptions[item] }}
+              </span>
+            </el-option>
+          </el-select>
           <div v-if="categoryHint" class="form-hint">{{ categoryHint }}</div>
+          <div v-if="categoryOutOfVocab" class="form-hint form-hint-warn">
+            「{{ form.category }}」不在词表内，按域筛选会漏掉该题{{ categorySuggest ? `，是否改用「${categorySuggest}」？` : '' }}
+            <el-button v-if="categorySuggest" link type="primary" size="small"
+              @click="form.category = categorySuggest">改用</el-button>
+          </div>
         </div>
         <div class="form-col">
           <label class="form-label">设备型号</label>
@@ -254,6 +267,8 @@ const vocab = reactive<SlotVocabulary>({
   cities: [],
   phenomenons: [],
   legacy_keys: {},
+  categories: [],
+  category_descriptions: {},
 })
 
 const form = reactive({
@@ -291,13 +306,31 @@ const categoryHint = computed(() => {
   switch (categorySource.value) {
     case 'no_candidates':
       return '自动判为负样本（没有命中任何知识条目）'
-    case 'existing_sample':
-      return '沿用同文档已有样本的类别'
+    case 'doc_category':
+      return '取自命中文档的类别（知识库维护者填的那个）'
+    case 'sample_majority':
+      return '沿用了引用该文档的样本的多数类别'
     case 'doc_title':
       return '取自命中文档的标题'
     default:
       return ''
   }
+})
+
+/** 词表外的类别：只提示不拦截 —— 挡死会让人绕过界面直接改库 */
+const categoryOutOfVocab = computed(() => {
+  const value = form.category.trim()
+  return !!value && !vocab.categories.includes(value)
+})
+
+/** 词表外写法的近似建议（「苏标协议」→「苏标」），供一键替换 */
+const categorySuggest = computed(() => {
+  const value = form.category.trim()
+  if (!value) return ''
+  const hit = vocab.categories.find(
+    (item) => value.includes(item) || item.includes(value),
+  )
+  return hit && hit !== value ? hit : ''
 })
 
 /** 日志期望：由已选中章节的诊断剧本带出（同一文档取一次） */
@@ -327,6 +360,8 @@ async function loadVocabulary() {
     vocab.cities = data.cities || []
     vocab.phenomenons = data.phenomenons || []
     vocab.legacy_keys = data.legacy_keys || {}
+    vocab.categories = data.categories || []
+    vocab.category_descriptions = data.category_descriptions || {}
     vocabLoaded = true
   } catch {
     /* 词表拉不到不影响手填 */
@@ -596,6 +631,21 @@ watch(
   margin-top: 4px;
   font-size: 12px;
   color: var(--chat-source-muted, #909399);
+}
+
+.form-hint-warn {
+  color: #b88230;
+}
+
+.cat-opt {
+  display: inline-block;
+  min-width: 72px;
+}
+
+.cat-opt-desc {
+  margin-left: 12px;
+  font-size: 12px;
+  color: #909399;
 }
 
 .form-hint-block {

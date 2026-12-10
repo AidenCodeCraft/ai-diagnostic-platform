@@ -465,6 +465,8 @@ const vocab = reactive<SlotVocabulary>({
   cities: [],
   phenomenons: [],
   legacy_keys: {},
+  categories: [],
+  category_descriptions: {},
 })
 const slotLabelMap = computed<Record<string, string>>(() => {
   const out: Record<string, string> = {}
