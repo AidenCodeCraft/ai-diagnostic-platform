@@ -41,3 +41,6 @@
 
 - 编码规范中*推荐*使用 Black / Ruff / MyPy / Bandit，但这些工具均未在本仓库安装或配置（不在 `requirements.txt` 中，也无配置文件）。不要假设 `ruff` / `black` / `mypy` 可用 — 它们在此处并未接入。
 - 工具版本需锁定：`requirements.txt` 中固定为 `pytest==8.3.3`。仓库中存在 pytest 9.x 的缓存，请始终使用锁定版本。
+- 本机重建镜像用 `deploy/rebuild.ps1`，不要手敲 `docker compose up -d --build`：未设 `HF_CACHE_DIR` 时 BGE 挂载会静默变空、容器照样 healthy，只是检索退化成哈希词形匹配（不报错）。脚本先校验缓存目录与合并后 config，再构建。
+- 本机 venv 在仓库根的 `backend/.venv`（worktree 内没有）。在 worktree 里跑 `backend/` 的脚本或单测必须显式用该解释器并设 `PYTHONPATH=<worktree>/backend`，否则 `ModuleNotFoundError: No module named 'app'`。
+- 编码坑：PowerShell 控制台默认 GBK，`Invoke-RestMethod` / `docker exec python -c` 打印中文会乱码，看日志时容易把「配置正确」误判成「配置错误」。读取中文响应或输出时，让 Python 侧 `sys.stdout=io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')` 或 `WebClient.DownloadData` + `UTF8.GetString` 落文件再看；写 `.ps1` 含中文必须存 UTF-8 **带 BOM**，否则 `powershell -File` 解析会因中文注释报「缺少字符串结束符」。

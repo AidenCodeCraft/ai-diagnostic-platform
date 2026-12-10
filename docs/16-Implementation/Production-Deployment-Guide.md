@@ -137,6 +137,15 @@ curl -s http://localhost:8000/api/v1/vector/health
 
 **本机一键启动（可选）**：在 `deploy/` 下放两个本地文件（均已被 `.gitignore` 忽略）——`.env` 写 `HF_CACHE_DIR=...`，`docker-compose.override.yml` 写 `include: [docker-compose.bge.yml]` 并给 backend/worker 加 `build.provenance: false`。之后在 `deploy/` 目录直接执行 `docker compose up -d --build` 就会自动带上本地 BGE，不用每次加 `-f`。注意必须在 `deploy/` 目录执行；从仓库根目录用 `-f deploy/docker-compose.yml` 时 Compose 不会自动加载 override，会退回 `EMBEDDING_PROVIDER=auto` 的无 ML 镜像。
 
+**重建脚本（推荐替代手敲 compose）**：`deploy/rebuild.ps1` 把上面两步的静默降级变成显式报错——`HF_CACHE_DIR` 缺失或缓存里没有 `models--BAAI--bge-large-zh-v1.5` 直接退出；`docker compose config` 里查不到 `INSTALL_ML=true ×2` / `EMBEDDING_PROVIDER=local` / `HF_HUB_OFFLINE=1` / 缓存挂载源也直接退出。校验通过才构建、重建、等 healthy。
+
+```powershell
+$env:HF_CACHE_DIR = "$env:USERPROFILE\.cache\huggingface"
+.\deploy\rebuild.ps1              # backend + worker + frontend，构建后重启并等 healthy
+.\deploy\rebuild.ps1 -Check      # 只校验配置，不构建（改完 compose 先跑这个）
+.\deploy\rebuild.ps1 -Only backend -NoUp   # 只构建后端镜像，不动容器
+```
+
 ## 4. Worker 部署要点
 
 worker 跑预处理链（`ingest` 队列）与向量化（`embed` 队列）：
