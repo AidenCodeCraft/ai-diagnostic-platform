@@ -51,3 +51,4 @@ backend/reports/
 # Local git worktrees（本地工作树，不得入库；分支通过远端共享）
 .worktrees/
 .agents/worktrees/
+.agents/scratch/
