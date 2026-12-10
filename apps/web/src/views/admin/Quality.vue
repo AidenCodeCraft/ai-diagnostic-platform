@@ -21,6 +21,7 @@
         <el-option label="已失效" value="superseded" />
       </el-select>
       <el-button type="primary" @click="openCreate">新增</el-button>
+      <el-button type="primary" @click="openImport">批量导入</el-button>
       <el-button type="primary" @click="refresh">刷新</el-button>
     </div>
 
@@ -206,69 +207,48 @@
       </el-tab-pane>
     </el-tabs>
 
-    <!-- 新增 / 编辑黄金集 -->
-    <el-dialog v-model="createVisible" class="admin-dialog" :title="editingId === null ? '新增黄金集' : '编辑黄金集样本'"
-      width="720px" top="6vh">
+    <!-- 新增 / 编辑黄金集：实现全部在独立组件里，本页只持有开关与回显数据 -->
+    <GoldenSampleDialog v-model="createVisible" :sample="editingSample" @saved="onSampleSaved" />
+
+    <!-- 批量导入：先预演看清单，再提交落库 -->
+    <el-dialog v-model="importVisible" class="admin-dialog" title="批量导入黄金集" width="780px" top="6vh">
       <div class="create-form">
         <div class="form-row">
-          <label class="form-label">问题 <em>*</em></label>
-          <el-input v-model="form.question" type="textarea" :rows="2" placeholder="用户会怎么问，原样写下来，不要改写成语义等价句" />
-        </div>
-        <div class="form-row form-row-inline">
-          <div class="form-col">
-            <label class="form-label">期望结论 <em>*</em></label>
-            <el-select v-model="form.expected_conclusion" style="width:100%">
-              <el-option label="answered（应作答）" value="answered" />
-              <el-option label="refused（应拒答）" value="refused" />
-              <el-option label="ask_slot（应追问）" value="ask_slot" />
-              <el-option label="time_mismatch（时间不符）" value="time_mismatch" />
-            </el-select>
-          </div>
-          <div class="form-col">
-            <label class="form-label">类别</label>
-            <el-input v-model="form.category" placeholder="如：显示异常" />
-          </div>
-          <div class="form-col">
-            <label class="form-label">设备型号</label>
-            <el-input v-model="form.device_model" placeholder="如：L10" />
+          <label class="form-label">导入文件</label>
+          <el-upload :auto-upload="false" :limit="1" :on-change="onImportFileChange" :on-remove="onImportFileClear"
+            accept=".md,.markdown,.csv,.jsonl,.txt" drag>
+            <div class="upload-hint">
+              拖入或点击选择：Markdown 管道表 / CSV（首行表头）/ JSONL（每行一个对象）
+            </div>
+          </el-upload>
+          <div class="form-hint">
+            <el-button link type="primary" @click="downloadTemplate">下载模板</el-button>
+            可看到全部列名与示例行。列名支持中文别名（问题 / 标准答案 / 城市 / 现象 / 文档ID / 章节）。
           </div>
         </div>
-        <div class="form-row">
-          <label class="form-label">期望章节 kb_expected</label>
-          <el-input v-model="form.kb_expected" type="textarea" :rows="3"
-            placeholder='[{"doc_id": 17, "section": "日志搜索版本号"}]' />
-          <div class="form-hint">JSON 数组；每项至少含 <code>doc_id</code>，可选 <code>section</code>、<code>pk</code>。</div>
-        </div>
-        <div class="form-row">
-          <label class="form-label">期望日志 log_expected</label>
-          <el-input v-model="form.log_expected" type="textarea" :rows="3"
-            placeholder='{"time_range": ["2026-11-26 11:00", "2026-11-26 11:10"], "must_hit_patterns": ["MASTER_Start"]}' />
-        </div>
-        <div class="form-row">
-          <label class="form-label">槽位 slots</label>
-          <el-input v-model="form.slots" type="textarea" :rows="3"
-            placeholder='{"city": "深圳", "device": "L10", "phenomenon": "黑屏", "time_beijing": "2026-11-26 11:05", "has_attachment": true}' />
-        </div>
-        <div class="form-row">
-          <label class="form-label">备注 note</label>
-          <el-input v-model="form.note" type="textarea" :rows="2" placeholder="标注依据、证据链接等" />
-        </div>
-        <div v-if="editingId === null" class="form-row">
-          <el-checkbox v-model="form.submit">直接提交审核（不勾选则存为草稿）</el-checkbox>
-        </div>
-        <div v-else class="form-hint">
-          保存后样本版本号 +1，并重新回到审核链起点等待审核；「已失效」样本不会因编辑而自动复效。
-        </div>
-        <div class="form-hint form-hint-block">
-          提交后按你的角色进入审核链：管理员直接生效；开发 → 管理员终审；
-          测试 → 开发 → 管理员；普通用户 → 测试 → 开发 → 管理员。只有
-          <strong>已生效</strong> 的样本参与 CI 回归。
+
+        <div v-if="importResult" class="import-result">
+          <div class="import-summary">
+            共 {{ importResult.total }} 行 · 可导入 <strong>{{ importResult.valid }}</strong> 行 · 有问题
+            <strong>{{ importResult.invalid }}</strong> 行
+            <span v-if="importResult.committed">· 已创建 {{ importResult.created }} 条</span>
+          </div>
+          <div class="import-rows">
+            <div v-for="row in importResult.rows" :key="row.row" class="import-row"
+              :class="row.ok ? 'import-row-ok' : 'import-row-bad'">
+              <span class="import-row-no">第 {{ row.row }} 行</span>
+              <span class="import-row-q">{{ row.question || '（无问题文本）' }}</span>
+              <span class="import-row-state">{{ row.ok ? '可导入' : row.errors.join('；') }}</span>
+            </div>
+          </div>
         </div>
       </div>
       <template #footer>
-        <el-button @click="createVisible = false">取消</el-button>
-        <el-button type="primary" :loading="creating" @click="submitCreate">
-          {{ editingId === null ? '提交' : '保存并重新提交审核' }}
+        <el-button @click="importVisible = false">关闭</el-button>
+        <el-button :loading="importing" :disabled="!importFile" @click="doImport(false)">预演</el-button>
+        <el-button type="primary" :loading="importing"
+          :disabled="!importResult || importResult.valid === 0 || importResult.committed" @click="doImport(true)">
+          确认导入 {{ importResult ? importResult.valid : 0 }} 条
         </el-button>
       </template>
     </el-dialog>
@@ -279,6 +259,10 @@
       <div v-if="current">
         <el-descriptions :column="1" border size="small">
           <el-descriptions-item label="问题">{{ current.question }}</el-descriptions-item>
+          <el-descriptions-item label="标准答案">
+            <pre v-if="current.expected_answer" class="json-block">{{ current.expected_answer }}</pre>
+            <span v-else class="missing-answer">未填写 —— 该样本无法判定答案对错</span>
+          </el-descriptions-item>
           <el-descriptions-item label="期望结论">{{ conclusionLabel(current.expected_conclusion) }}</el-descriptions-item>
           <el-descriptions-item label="类别 / 设备">
             {{ current.category || '—' }} / {{ current.device_model || '—' }}
@@ -294,10 +278,21 @@
             </span>
           </el-descriptions-item>
           <el-descriptions-item label="槽位">
-            <pre class="json-block">{{ pretty(current.slots) }}</pre>
+            <div v-if="current.slots" class="slot-readout">
+              <span v-for="(label, key) in slotLabelMap" :key="key" class="slot-readout-item"
+                v-show="current.slots[key] != null && current.slots[key] !== ''">
+                {{ label }}：{{ current.slots[key] }}
+              </span>
+            </div>
+            <span v-else>—</span>
           </el-descriptions-item>
           <el-descriptions-item label="期望章节">
-            <pre class="json-block">{{ pretty(current.kb_expected) }}</pre>
+            <div v-if="Array.isArray(current.kb_expected) && current.kb_expected.length" class="kb-chips">
+              <el-tag v-for="(ref, i) in current.kb_expected" :key="i" size="small" type="success">
+                #{{ ref.doc_id }} · {{ ref.section || '整篇' }}
+              </el-tag>
+            </div>
+            <span v-else>—</span>
           </el-descriptions-item>
           <el-descriptions-item label="期望日志">
             <pre class="json-block">{{ pretty(current.log_expected) }}</pre>
@@ -341,9 +336,11 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
 import {
   confirmGoldenSample,
-  createGoldenSample,
   deleteGoldenSample,
+  getImportTemplate,
   getRetrievalTrace,
+  getSlotVocabulary,
+  importGoldenSamples,
   listGoldenSamples,
   listPendingSamples,
   listSampleReviews,
@@ -351,15 +348,17 @@ import {
   roleLabel,
   sampleStatusLabel,
   supersedeGoldenSample,
-  updateGoldenSample,
   type GoldenSample,
+  type ImportResult,
   type RetrievalTrace,
   type SampleReviewItem,
+  type SlotVocabulary,
 } from '@/api/quality'
 import { formatUtcDateTime } from '@/utils/format'
 import { COL_BASE, absorbMax, layoutColumns, type FixedSpec, type FlexSpec } from '@/utils/tableLayout'
 import { useTableWidth } from '@/composables/useTableWidth'
 import AdminDetailDrawer from '@/components/admin/AdminDetailDrawer.vue'
+import GoldenSampleDialog from '@/components/admin/GoldenSampleDialog.vue'
 
 const activeTab = ref<'pending' | 'recheck' | 'all'>('pending')
 const loading = ref(false)
@@ -453,20 +452,61 @@ const reviews = ref<SampleReviewItem[]>([])
 const trace = ref<RetrievalTrace | null>(null)
 
 const createVisible = ref(false)
-const creating = ref(false)
-/** 非 null 表示当前弹窗处于「编辑已失效样本」模式，值为样本 id。 */
-const editingId = ref<number | null>(null)
-const form = reactive({
-  question: '',
-  expected_conclusion: 'answered',
-  category: '',
-  device_model: '',
-  kb_expected: '',
-  log_expected: '',
-  slots: '',
-  note: '',
-  submit: true,
+/** 非 null 表示弹窗处于「编辑已失效样本」模式。表单状态、校验、预填全部封在
+ * 《GoldenSampleDialog.vue》里，本页只传入开关与要编辑的样本，避免同一套出题口径在两处各写一份。 */
+const editingSample = ref<GoldenSample | null>(null)
+
+/* ---- 详情区展示用：槽位五键与词表 ---- */
+const SLOT_KEYS = ['city', 'device', 'phenomenon', 'time', 'attachment'] as const
+
+const vocab = reactive<SlotVocabulary>({
+  keys: [...SLOT_KEYS],
+  labels: {},
+  cities: [],
+  phenomenons: [],
+  legacy_keys: {},
 })
+const slotLabelMap = computed<Record<string, string>>(() => {
+  const out: Record<string, string> = {}
+  for (const key of SLOT_KEYS) out[key] = vocab.labels[key] || key
+  return out
+})
+
+/** 词表只拉一次：五个槽位键与后端 slot_gate 同源，避免前端自己抄一份 */
+let vocabLoaded = false
+async function loadVocabulary() {
+  if (vocabLoaded) return
+  try {
+    const data = await getSlotVocabulary()
+    vocab.keys = data.keys?.length ? data.keys : [...SLOT_KEYS]
+    vocab.labels = data.labels || {}
+    vocab.cities = data.cities || []
+    vocab.phenomenons = data.phenomenons || []
+    vocab.legacy_keys = data.legacy_keys || {}
+    vocabLoaded = true
+  } catch {
+    /* 词表拉不到不影响手填 */
+  }
+}
+
+function openCreate() {
+  editingSample.value = null
+  createVisible.value = true
+  void loadVocabulary()
+}
+
+/** 编辑：仅「已失效」样本可进。保存后版本号 +1 并重回审核链起点。 */
+function openEdit(row: GoldenSample) {
+  editingSample.value = row
+  createVisible.value = true
+  void loadVocabulary()
+}
+
+/** 子组件保存成功：清空编辑态并拉回最新列表 */
+async function onSampleSaved() {
+  editingSample.value = null
+  await refresh()
+}
 
 function conclusionLabel(value: string): string {
   switch (value) {
@@ -732,104 +772,60 @@ async function doDelete(row: GoldenSample) {
   }
 }
 
-function openCreate() {
-  editingId.value = null
-  form.question = ''
-  form.expected_conclusion = 'answered'
-  form.category = ''
-  form.device_model = ''
-  form.kb_expected = ''
-  form.log_expected = ''
-  form.slots = ''
-  form.note = ''
-  form.submit = true
-  createVisible.value = true
+/* ---- 批量导入 ---- */
+const importVisible = ref(false)
+const importing = ref(false)
+const importFile = ref<File | null>(null)
+const importResult = ref<ImportResult | null>(null)
+
+function openImport() {
+  importResult.value = null
+  importFile.value = null
+  importVisible.value = true
 }
 
-/** 把任意值渲染成 textarea 里的 JSON 文本；空值给空串。 */
-function toJsonText(value: unknown): string {
-  if (value == null) return ''
-  if (typeof value === 'string') return value
-  try {
-    return JSON.stringify(value, null, 2)
-  } catch {
-    return String(value)
-  }
+function onImportFileChange(uploadFile: { raw?: File }) {
+  importFile.value = uploadFile.raw || null
+  importResult.value = null
 }
 
-/**
- * 编辑：仅「已失效」样本可进。
- * 改写后由后端把样本送回审核链起点（sample_version +1），因此这里要求重新审核，
- * 不存在「原地复效」。
- */
-function openEdit(row: GoldenSample) {
-  editingId.value = row.id
-  form.question = row.question || ''
-  form.expected_conclusion = row.expected_conclusion || 'answered'
-  form.category = row.category || ''
-  form.device_model = row.device_model || ''
-  form.kb_expected = toJsonText(row.kb_expected)
-  form.log_expected = toJsonText(row.log_expected)
-  form.slots = toJsonText(row.slots)
-  form.note = row.note || ''
-  form.submit = true
-  createVisible.value = true
+function onImportFileClear() {
+  importFile.value = null
+  importResult.value = null
 }
 
-function parseJsonField(label: string, raw: string): unknown {
-  const text = (raw || '').trim()
-  if (!text) return null
+async function doImport(commit: boolean) {
+  if (!importFile.value) return
+  importing.value = true
   try {
-    return JSON.parse(text)
-  } catch {
-    throw new Error(label + ' 不是合法 JSON')
-  }
-}
-
-async function submitCreate() {
-  if (!form.question.trim()) {
-    ElMessage.warning('问题不能为空')
-    return
-  }
-  let payload: Parameters<typeof createGoldenSample>[0]
-  try {
-    payload = {
-      question: form.question.trim(),
-      expected_conclusion: form.expected_conclusion,
-      category: form.category.trim() || null,
-      device_model: form.device_model.trim() || null,
-      kb_expected: parseJsonField('期望章节', form.kb_expected) as any,
-      log_expected: parseJsonField('期望日志', form.log_expected) as any,
-      slots: parseJsonField('槽位', form.slots) as any,
-      note: form.note.trim() || null,
-      submit: form.submit,
-    }
-  } catch (error: any) {
-    ElMessage.error(error?.message || 'JSON 格式有误')
-    return
-  }
-  creating.value = true
-  try {
-    if (editingId.value === null) {
-      const sample = await createGoldenSample(payload)
-      ElMessage.success(sample.status === 'approved' ? '已创建并生效' : '已提交，等待审核')
+    const result = await importGoldenSamples(importFile.value, { commit, submit: true })
+    importResult.value = result
+    if (commit) {
+      ElMessage.success(`已导入 ${result.created} 条`)
+      await refresh()
     } else {
-      const { submit: _submit, ...changes } = payload
-      const sample = await updateGoldenSample(editingId.value, changes)
-      ElMessage.success(
-        sample.status === 'approved' ? '已保存并生效（管理员样本）' : '已保存，重新提交审核',
-      )
+      ElMessage.info(`预演完成：${result.valid} 行可导入，${result.invalid} 行需修正`)
     }
-    createVisible.value = false
-    editingId.value = null
-    await refresh()
   } catch (error: any) {
-    ElMessage.error(
-      (editingId.value === null ? '创建失败：' : '保存失败：')
-      + (error?.response?.data?.detail || error?.message || '未知错误'),
-    )
+    ElMessage.error('导入失败：' + (error?.response?.data?.detail || error?.message || '未知错误'))
   } finally {
-    creating.value = false
+    importing.value = false
+  }
+}
+
+/** 下载模板：用后端给的原始 Markdown，列名与导入解析器同源，不会对不上 */
+async function downloadTemplate() {
+  try {
+    const tpl = await getImportTemplate()
+    const blob = new Blob([tpl.markdown], { type: 'text/markdown;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = 'golden-samples-template.md'
+    a.click()
+    URL.revokeObjectURL(url)
+  } catch (error: any) {
+    ElMessage.error('获取模板失败：' + (error?.response?.data?.detail || error?.message || '未知错误'))
   }
 }
 
@@ -882,14 +878,6 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 12px;
   margin-bottom: 16px;
-}
-
-.tab-tip {
-  margin-bottom: 10px;
-  padding: 8px 12px;
-  font-size: 12px;
-  background: var(--el-fill-color-light, #f5f7fa);
-  border-radius: 4px;
 }
 
 /* 三个页签的表格统一圆角容器：与「对话内容」页 .conv-table-wrap 保持一致 */
@@ -984,16 +972,6 @@ onBeforeUnmount(() => {
   margin-bottom: 14px;
 }
 
-.form-row-inline {
-  display: flex;
-  gap: 12px;
-}
-
-.form-col {
-  flex: 1;
-  min-width: 0;
-}
-
 .form-label {
   display: block;
   margin-bottom: 6px;
@@ -1012,8 +990,75 @@ onBeforeUnmount(() => {
   color: var(--chat-source-muted, #909399);
 }
 
-.form-hint-block {
-  margin-top: 10px;
-  line-height: 1.7;
+.kb-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
 }
-</style>
+
+.slot-readout {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.slot-readout-item {
+  font-size: 12px;
+}
+
+.missing-answer {
+  font-size: 12px;
+  color: #f56c6c;
+}
+
+.upload-hint {
+  padding: 12px 0;
+  font-size: 13px;
+  color: #909399;
+}
+
+.import-result {
+  margin-top: 8px;
+}
+
+.import-summary {
+  margin-bottom: 6px;
+  font-size: 13px;
+}
+
+.import-rows {
+  max-height: 240px;
+  overflow: auto;
+  font-size: 12px;
+}
+
+.import-row {
+  display: flex;
+  gap: 10px;
+  padding: 3px 6px;
+  line-height: 1.6;
+}
+
+.import-row-ok {
+  color: #67c23a;
+}
+
+.import-row-bad {
+  color: #f56c6c;
+  background: #fef0f0;
+}
+
+.import-row-no {
+  flex: 0 0 64px;
+  color: #909399;
+}
+
+.import-row-q {
+  flex: 1;
+  min-width: 0;
+  color: #303133;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}</style>

@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db_session
@@ -32,6 +32,7 @@ def _serialize(sample) -> Dict[str, Any]:
     return {
         "id": sample.id,
         "question": sample.question,
+        "expected_answer": sample.expected_answer,
         "slots": sample.slots,
         "kb_expected": sample.kb_expected,
         "log_expected": sample.log_expected,
@@ -72,6 +73,7 @@ def create_sample(
             actor_id=user.id,
             actor_role=user.role,
             actor_name=user.username,
+            expected_answer=body.get("expected_answer"),
             slots=body.get("slots"),
             kb_expected=body.get("kb_expected"),
             log_expected=body.get("log_expected"),
@@ -152,6 +154,116 @@ def flag_documents_changed(
         actor_name=user.username,
     )
     return {"affected": affected}
+
+
+@router.get("/vocabulary")
+def slot_vocabulary(
+    user: User = Depends(get_current_user),  # noqa: ARG001 — 仅校验登录
+) -> Dict[str, Any]:
+    """槽位口径（键名、中文标签、城市白名单、现象词表）。
+
+    前端下拉与校验共用这一份，避免出现「前端一套词表、后端另一套词表」。
+    """
+    from app.services.quality.golden_sample_authoring import slot_vocabulary as _vocab
+
+    return _vocab()
+
+
+@router.post("/validate")
+def validate_sample(
+    body: Dict[str, Any],
+    db: Session = Depends(get_db_session),
+    user: User = Depends(get_current_user),  # noqa: ARG001
+) -> Dict[str, Any]:
+    """出题前的阻断式校验：不落库，只返回 blocking / warning 清单。
+
+    前端在提交前先调本接口；有 blocking 项即禁止提交。之所以不把同样的规则
+    塞进 create() 做硬校验：存量 47 条种子样本没有标准答案，硬校验会让它们
+    在下次编辑时无法保存，也会挡住 seed 脚本。
+    """
+    from app.services.quality.golden_sample_authoring import validate_payload
+
+    sample_id = body.get("sample_id")
+    try:
+        sample_id = int(sample_id) if sample_id is not None else None
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="sample_id 必须是整数")
+    return validate_payload(db, payload=body, sample_id=sample_id)
+
+
+@router.post("/prefill")
+def prefill_sample(
+    body: Dict[str, Any],
+    db: Session = Depends(get_db_session),
+    user: User = Depends(get_current_user),  # noqa: ARG001
+) -> Dict[str, Any]:
+    """一句自然语言问题 → 预填草稿（槽位 + 候选章节 + 推断类别）。"""
+    from app.services.quality.golden_sample_authoring import prefill
+
+    question = (body.get("question") or "").strip()
+    if not question:
+        raise HTTPException(status_code=400, detail="question 不能为空")
+    try:
+        limit = int(body.get("limit") or 5)
+    except (TypeError, ValueError):
+        limit = 5
+    return prefill(
+        db,
+        question=question,
+        expected_answer=body.get("expected_answer"),
+        has_attachment=bool(body.get("has_attachment", False)),
+        limit=max(1, min(limit, 20)),
+    )
+
+
+@router.get("/template")
+def import_template(
+    user: User = Depends(get_current_user),  # noqa: ARG001
+) -> Dict[str, Any]:
+    """导入模板（列名、别名、Markdown 示例）。
+
+    放在 `/{sample_id}` 之前声明，否则会被当成 sample_id 解析。
+    """
+    from app.services.quality.golden_sample_authoring import import_template as _tpl
+
+    return _tpl()
+
+
+@router.post("/import")
+async def import_samples(
+    file: UploadFile = File(...),
+    commit: bool = Form(False),
+    submit: bool = Form(True),
+    db: Session = Depends(get_db_session),
+    user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """批量导入（Markdown 表 / CSV / JSONL）。
+
+    `commit=false`（默认）只预演：返回逐行能否导入、错在哪、以及汇总；
+    `commit=true` 才真正落库。分成两步是因为导入不可逆，先看清单再写库，
+    比写进去以后再清理便宜。
+    """
+    from app.services.quality.golden_sample_authoring import import_file
+
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="上传文件为空")
+    if len(content) > 8 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="导入文件不得超过 8MB")
+
+    try:
+        return import_file(
+            db,
+            content=content,
+            filename=file.filename or "",
+            actor_id=user.id,
+            actor_role=user.role,
+            actor_name=user.username,
+            commit=commit,
+            submit=submit,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/{sample_id}")

@@ -42,11 +42,23 @@ class GoldenSample(Base):
 
     id = Column(Integer, primary_key=True)
     question = Column(Text, nullable=False)
-    # 五项槽位：{city, device, phenomenon, time_beijing, has_attachment, log_id}
+    # 标准答案正文 —— 黄金集作为「考卷」必须自带答案，否则无法判定回答对错。
+    # 只有人的判断可信：让模型写答案等于模型给自己判卷（循环论证），所以此列
+    # 不接受自动生成，只由出题人填写。
+    expected_answer = Column(Text, nullable=True)
+    # 五项槽位（键名与 services/chat/slot_gate.py 的 live 抽取完全一致）：
+    #   {city, device, phenomenon, time, attachment}
+    # 可选扩展：{version, image_evidence, log_hint}
+    #   - time 为北京时间 naive 字符串 "YYYY-MM-DD HH:mm"，不是 time_beijing；
+    #   - attachment 为 bool，不是 has_attachment；
+    #   - log_hint 仅供人看，不参与匹配。
     slots = Column(JSON, nullable=True)
     # 应命中的章节：[{doc_id, section, pk}]
     kb_expected = Column(JSON, nullable=True)
-    # 应命中的日志：{time_range, line_ranges, must_hit_patterns}
+    # 【已废弃，保留列不删】应命中的日志：{time_range, line_ranges, must_hit_patterns}
+    # 全仓无任何读取方（回归与生成链路都不读），内容与 kb_expected 所选章节的
+    # 诊断剧本（KnowledgeDiagnosisProfile.log_patterns / log_keywords）重复。
+    # 新流程由章节自动带出、只读展示，不再让用户手写。
     log_expected = Column(JSON, nullable=True)
     # answered / refused / ask_slot / time_mismatch
     expected_conclusion = Column(String(24), nullable=False, default="answered")

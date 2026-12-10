@@ -40,8 +40,9 @@ from app.services.quality.review_policy import (
 
 # 允许通过 update 修改的业务字段（状态/审核相关字段只能走流程）
 _EDITABLE_FIELDS = (
-    "question", "slots", "kb_expected", "log_expected", "expected_conclusion",
-    "category", "device_model", "note", "replay_snapshot_ref",
+    "question", "expected_answer", "slots", "kb_expected", "log_expected",
+    "expected_conclusion", "category", "device_model", "note",
+    "replay_snapshot_ref",
 )
 
 
@@ -68,6 +69,7 @@ class GoldenSampleService:
         actor_id: Optional[int],
         actor_role: Optional[str],
         actor_name: Optional[str] = None,
+        expected_answer: Optional[str] = None,
         slots: Optional[Dict[str, Any]] = None,
         kb_expected: Optional[List[Dict[str, Any]]] = None,
         log_expected: Optional[Dict[str, Any]] = None,
@@ -89,6 +91,7 @@ class GoldenSampleService:
         chain = list(required_review_roles(actor_role))
         sample = GoldenSample(
             question=question.strip(),
+            expected_answer=(expected_answer or "").strip() or None,
             slots=slots,
             kb_expected=kb_expected,
             log_expected=log_expected,
@@ -432,6 +435,7 @@ class GoldenSampleService:
             {
                 "id": s.id,
                 "question": s.question,
+                "expected_answer": s.expected_answer,
                 "slots": s.slots,
                 "kb_expected": s.kb_expected,
                 "log_expected": s.log_expected,

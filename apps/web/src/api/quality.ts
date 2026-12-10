@@ -4,6 +4,8 @@ import client from './client'
 export interface GoldenSample {
   id: number
   question: string
+  /** 标准答案正文 —— 只有人能写；期望结论为 answered 时必须有 */
+  expected_answer: string | null
   slots: Record<string, unknown> | null
   kb_expected: Array<{ doc_id?: number; section?: string; pk?: string }> | null
   log_expected: Record<string, unknown> | null
@@ -90,6 +92,7 @@ export async function listPendingSamples(params?: {
 
 export async function createGoldenSample(payload: {
   question: string
+  expected_answer?: string | null
   slots?: Record<string, unknown> | null
   kb_expected?: Array<{ doc_id?: number; section?: string; pk?: string }> | null
   log_expected?: Record<string, unknown> | null
@@ -107,6 +110,7 @@ export async function updateGoldenSample(
   id: number,
   payload: {
     question?: string
+    expected_answer?: string | null
     slots?: Record<string, unknown> | null
     kb_expected?: Array<{ doc_id?: number; section?: string; pk?: string }> | null
     log_expected?: Record<string, unknown> | null
@@ -148,6 +152,142 @@ export async function listSampleReviews(id: number): Promise<{ items: SampleRevi
 
 export async function getRetrievalTrace(id: number): Promise<RetrievalTrace> {
   const { data } = await client.get(`/quality/traces/${id}`)
+  return data
+}
+
+/* -------------------------------------------------------------------------
+ * 出题辅助：槽位词表 / 校验 / 预填 / 批量导入
+ * 口径全部来自后端 golden_sample_authoring，前端不再各写一套。
+ * --------------------------------------------------------------------- */
+
+export interface SlotVocabulary {
+  keys: string[]
+  labels: Record<string, string>
+  cities: string[]
+  phenomenons: string[]
+  legacy_keys: Record<string, string>
+}
+
+export interface PrefillCandidate {
+  doc_id: number | null
+  title: string | null
+  section: string | null
+  category: string | null
+  doc_type: string | null
+  score: number | null
+  snippet: string
+  has_profile: boolean
+  log_keywords?: string[]
+  log_patterns?: string[]
+  negative_patterns?: string[]
+}
+
+export interface PrefillResult {
+  slots: Record<string, unknown>
+  missing: string[]
+  complete: boolean
+  labels: Record<string, string>
+  candidates: PrefillCandidate[]
+  derived: {
+    category: string | null
+    device_model: string | null
+    expected_conclusion: string
+  }
+  warnings: string[]
+}
+
+export interface ValidateIssue {
+  level: 'blocking' | 'warning'
+  field: string
+  code: string
+  message: string
+  doc_id?: number
+  available?: Array<{ section_key: string; title: string }>
+  duplicate_sample_id?: number
+}
+
+export interface ValidateResult {
+  ok: boolean
+  issues: ValidateIssue[]
+  blocking_count: number
+  warning_count: number
+}
+
+export async function getSlotVocabulary(): Promise<SlotVocabulary> {
+  const { data } = await client.get('/quality/golden-samples/vocabulary')
+  return data
+}
+
+/** 出题辅助：一句自然语言 → 预填草稿（槽位、候选章节、推断类别） */
+export async function prefillGoldenSample(payload: {
+  question: string
+  expected_answer?: string | null
+  has_attachment?: boolean
+  limit?: number
+}): Promise<PrefillResult> {
+  const { data } = await client.post('/quality/golden-samples/prefill', payload)
+  return data
+}
+
+/** 提交前校验：不落库，只回 blocking / warning 清单 */
+export async function validateGoldenSample(payload: {
+  question?: string
+  expected_answer?: string | null
+  slots?: Record<string, unknown> | null
+  kb_expected?: Array<{ doc_id?: number; section?: string; pk?: string }> | null
+  expected_conclusion?: string
+  sample_id?: number | null
+}): Promise<ValidateResult> {
+  const { data } = await client.post('/quality/golden-samples/validate', payload)
+  return data
+}
+
+export interface ImportRowResult {
+  row: number
+  question: string
+  ok: boolean
+  errors: string[]
+  warnings: string[]
+}
+
+export interface ImportResult {
+  format: string
+  total: number
+  valid: number
+  invalid: number
+  committed: boolean
+  created: number
+  sample_ids: number[]
+  rows: ImportRowResult[]
+  errors: Array<{ row: number; question?: string; message: string; field?: string | null; code?: string }>
+}
+
+/**
+ * 批量导入（Markdown 表 / CSV / JSONL）。
+ * `commit=false` 只预演：先看逐行清单，确认后才真正落库。
+ */
+export async function importGoldenSamples(
+  file: File, options: { commit?: boolean; submit?: boolean } = {},
+): Promise<ImportResult> {
+  const form = new FormData()
+  form.append('file', file)
+  form.append('commit', String(options.commit ?? false))
+  form.append('submit', String(options.submit ?? true))
+  const { data } = await client.post('/quality/golden-samples/import', form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  })
+  return data
+}
+
+export interface ImportTemplate {
+  columns: string[]
+  aliases: Record<string, string>
+  markdown: string
+  notes: string[]
+}
+
+export async function getImportTemplate(): Promise<ImportTemplate> {
+  const { data } = await client.get('/quality/golden-samples/template')
   return data
 }
 

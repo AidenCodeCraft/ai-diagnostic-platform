@@ -68,6 +68,8 @@ def _apply_compat_migrations() -> None:
         ("users", "permissions", "JSON"),
         ("knowledge_diagnosis_profiles", "reject_reason", "TEXT"),
         ("knowledge_diagnosis_profiles", "rejected_at", "TIMESTAMP WITHOUT TIME ZONE"),
+        # 黄金集标准答案：考卷必须自带答案，否则无法判定回答对错
+        ("golden_samples", "expected_answer", "TEXT"),
     ]
 
     try:

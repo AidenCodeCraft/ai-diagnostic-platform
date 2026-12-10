@@ -26,7 +26,9 @@ class RetrievalTrace(Base):
     log_id = Column(Integer, ForeignKey("logs.id"), nullable=True)
 
     question = Column(Text, nullable=False)
-    # 五项槽位：{city, device, phenomenon, time_beijing, has_attachment}
+    # 五项槽位：{city, device, phenomenon, time, attachment}
+    # 键名以 services/chat/slot_gate.py 的 extract_slots 为准；历史数据里的
+    # time_beijing / has_attachment 为旧名，运行时只读 time / attachment。
     slots = Column(JSON, nullable=True)
     # 知识库召回：{candidates: [{pk, doc_id, section, score}], top_k, fused_k}
     kb_candidates = Column(JSON, nullable=True)
