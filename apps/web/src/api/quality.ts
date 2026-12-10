@@ -190,6 +190,8 @@ export interface PrefillResult {
   candidates: PrefillCandidate[]
   derived: {
     category: string | null
+    /** 类别是怎么来的：no_candidates / existing_sample / doc_title / 空串（没推断出） */
+    category_source?: string
     device_model: string | null
     expected_conclusion: string
   }
@@ -204,6 +206,8 @@ export interface ValidateIssue {
   doc_id?: number
   available?: Array<{ section_key: string; title: string }>
   duplicate_sample_id?: number
+  /** 现象词表外的说法：给出的近似词表项，点一下就替换 */
+  suggested?: string[]
 }
 
 export interface ValidateResult {

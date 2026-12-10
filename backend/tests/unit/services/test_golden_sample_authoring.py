@@ -141,6 +141,7 @@ def test_validate_accepts_matching_section(db_session):
 
 
 def test_validate_warns_when_phenomenon_not_in_vocab(db_session):
+    """词表外说法只提示、不阻断 —— 以前的 blocking 会挡住「E102 报错」这类真实说法。"""
     report = validate_payload(
         db_session,
         payload={
@@ -148,7 +149,28 @@ def test_validate_warns_when_phenomenon_not_in_vocab(db_session):
             "slots": {"phenomenon": "机器性格暴躁"},
         },
     )
-    assert "PHENOMENON_NOT_IN_VOCAB" in {i["code"] for i in report["issues"]}
+    issue = next(i for i in report["issues"] if i["code"] == "PHENOMENON_NOT_IN_VOCAB")
+    assert issue["level"] == "warning"
+    assert report["ok"] is True
+
+
+def test_validate_phenomenon_warning_offers_alternatives(db_session):
+    """词表外说法要给出可点的近似词，否则人只能自己猜该改成什么。"""
+    report = validate_payload(
+        db_session,
+        payload={"question": "Q", "expected_answer": "A", "slots": {"phenomenon": "全黑无画面"}},
+    )
+    issue = next(i for i in report["issues"] if i["code"] == "PHENOMENON_NOT_IN_VOCAB")
+    assert "黑屏" in issue["suggested"]
+
+
+def test_validate_accepts_generic_failure_word(db_session):
+    """「E102 报错」这类真实工单说法应算作合格的现象描述，不进警告。"""
+    report = validate_payload(
+        db_session,
+        payload={"question": "Q", "expected_answer": "A", "slots": {"phenomenon": "E102 报错"}},
+    )
+    assert "PHENOMENON_NOT_IN_VOCAB" not in {i["code"] for i in report["issues"]}
 
 
 def test_validate_missing_slots_is_warning(db_session):
@@ -212,6 +234,64 @@ def test_validate_rejects_bad_conclusion(db_session):
 def test_validate_empty_question_blocks(db_session):
     report = validate_payload(db_session, payload={"question": "  "})
     assert "QUESTION_REQUIRED" in {i["code"] for i in report["issues"]}
+
+
+# ---------------------------------------------------------------------------
+# 类别推断（预填的一部分）
+# ---------------------------------------------------------------------------
+
+
+def test_suggest_category_no_candidates_is_negative_sample(db_session):
+    """没有候选章节就是负样本 —— 库里 7 条负样本的 kb_expected 都是 []。"""
+    from app.services.quality.golden_sample_authoring import _suggest_category
+
+    category, source = _suggest_category(db_session, {})
+    assert category == "负样本"
+    assert source == "no_candidates"
+
+
+def test_suggest_category_reuses_existing_sample_category(db_session):
+    """同一份文档已被人工归过类，就沿用它 —— 不让一份文档出现两种类别。
+
+    这条替代了原先「取知识文档 category」的做法：生产库 knowledge_documents.category
+    全空，取它恒为 None，等于预填没生效。
+    """
+    from app.services.quality.golden_sample_authoring import _suggest_category
+
+    doc = _doc_with_section(db_session, title="线路")
+    db_session.add(GoldenSample(
+        question="已有归类", status="approved", category="线路",
+        kb_expected=[{"doc_id": doc.id, "section": "显示异常排查"}],
+    ))
+    db_session.commit()
+
+    category, source = _suggest_category(
+        db_session, {"doc_id": doc.id, "doc_type": "faq", "title": "线路"},
+    )
+    assert category == "线路"
+    assert source == "existing_sample"
+
+
+def test_suggest_category_falls_back_to_leaf_doc_title(db_session):
+    """没人归过类时用叶子文档标题 —— 知识库叶子文档本身就是按业务域命名的。"""
+    from app.services.quality.golden_sample_authoring import _suggest_category
+
+    category, source = _suggest_category(
+        db_session, {"doc_id": 999, "doc_type": "faq", "title": "TMP"},
+    )
+    assert category == "TMP"
+    assert source == "doc_title"
+
+
+def test_suggest_category_ignores_folder_title(db_session):
+    """folder 是目录名（Mango / FAQ），不是业务域，不能拿来当类别。"""
+    from app.services.quality.golden_sample_authoring import _suggest_category
+
+    category, source = _suggest_category(
+        db_session, {"doc_id": 1, "doc_type": "folder", "title": "Mango"},
+    )
+    assert category is None
+    assert source == ""
 
 
 # ---------------------------------------------------------------------------

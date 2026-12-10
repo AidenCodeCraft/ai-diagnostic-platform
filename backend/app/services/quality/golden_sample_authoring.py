@@ -177,8 +177,10 @@ def prefill(
         warnings.append("未检索到候选章节：可能是知识库暂无相关条目，或该题应作为负样本")
 
     top = candidates[0] if candidates else {}
+    category, category_source = _suggest_category(db, top)
     derived: Dict[str, Any] = {
-        "category": top.get("category"),
+        "category": category,
+        "category_source": category_source,
         "device_model": slots.get("device"),
         "expected_conclusion": _suggest_conclusion(
             slots=slots, expected_answer=expected_answer, has_candidates=bool(candidates),
@@ -206,6 +208,52 @@ def prefill(
     }
 
 
+def _suggest_category(
+    db: Session, top: Dict[str, Any],
+) -> Tuple[Optional[str], str]:
+    """推断样本类别（业务域），返回 (类别, 依据)。
+
+    为什么不能直接用知识文档的 category：生产库 knowledge_documents.category
+    全空（active 16 条里 14 条 NULL、2 条空串），而 golden_samples.category 用的是
+    人约定的业务域（线路 / TMP / 协议 / 苏标 …）。两者同名不同义，直接取文档
+    category 恒为 None，等于没预填。
+
+    因此按可靠性从高到低取，取到即返回：
+      1. 无候选章节 → 「负样本」：库里 7 条负样本的 kb_expected 都是 []，
+         这是既有口径，可直接沿用；
+      2. 该文档已被人工归过类 → 沿用那份口径（同一份文档不该出现两种类别）；
+      3. 命中文档本身是叶子文档且标题即业务域（线路 / TMP / 苏标 / GB28787）
+         → 用标题；folder 不参与（Mango / FAQ / 代码逻辑 是目录名，不是业务域）；
+      4. 都没命中 → 留空，交给人填 —— 不猜。
+    """
+    if not top:
+        return "负样本", "no_candidates"
+
+    doc_id = top.get("doc_id")
+    if doc_id:
+        # 2) 该文档已有的归类（样本表很小，走内存比对比 JSON 包含查询更可移植）
+        rows = (
+            db.query(GoldenSample.category, GoldenSample.kb_expected)
+            .filter(GoldenSample.category.isnot(None))
+            .filter(GoldenSample.category != "")
+            .all()
+        )
+        for category, refs in rows:
+            if any(
+                isinstance(ref, dict) and ref.get("doc_id") == doc_id
+                for ref in (refs or [])
+            ):
+                return category, "existing_sample"
+
+        # 3) 叶子文档的标题即业务域
+        if top.get("doc_type") != "folder":
+            title = (top.get("title") or "").strip()
+            if title and not title.startswith("[自进化候选]"):
+                return title, "doc_title"
+
+    return None, ""
+
+
 def _suggest_conclusion(
     *, slots: Dict[str, Any], expected_answer: Optional[str], has_candidates: bool,
 ) -> str:
@@ -215,6 +263,26 @@ def _suggest_conclusion(
     if any(not slots.get(key) for key in SLOT_KEYS):
         return "ask_slot"
     return "answered"
+
+
+def _closest_phenomenons(text: str, limit: int = 3) -> List[str]:
+    """给词表外说法推荐最接近的词表项，让人一键改成可归组的说法。
+
+    只用字符重合度排序，不引第三方相似度库：目的是「给出可点的替代」而不是
+    语义等价判断，重合度高到能被认出来就够。
+    """
+    needle = set(text or "")
+    if not needle:
+        return []
+    scored = []
+    for word in PHENOMENON_KEYWORDS:
+        if not word:
+            continue
+        overlap = len(needle & set(word))
+        if overlap:
+            scored.append((overlap / max(len(word), 1), word))
+    scored.sort(reverse=True)
+    return [word for _, word in scored[:limit]]
 
 
 def validate_payload(
@@ -254,8 +322,11 @@ def validate_payload(
 
     phenomenon = str(slots.get("phenomenon") or "")
     if phenomenon and not any(word and word in phenomenon for word in PHENOMENON_KEYWORDS):
-        add("blocking", "slots.phenomenon", "PHENOMENON_NOT_IN_VOCAB",
-            "现象描述未命中现象词表，请改用词表内的说法或先扩充词表")
+        add("warning", "slots.phenomenon", "PHENOMENON_NOT_IN_VOCAB",
+            "现象描述未命中现象词表：仍可提交，但该题不会按现象归组，"
+            "按现象筛选的回归集看不到它。词表外的真实说法（如「E102 报错」）"
+            "建议先用 allow-create 直接写入，再考虑扩充词表",
+            suggested=_closest_phenomenons(phenomenon))
 
     missing = [key for key in SLOT_KEYS if not slots.get(key)]
     if missing:

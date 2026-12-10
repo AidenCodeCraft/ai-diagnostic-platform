@@ -99,7 +99,8 @@
         </div>
         <div class="form-col">
           <label class="form-label">类别</label>
-          <el-input v-model="form.category" size="small" placeholder="如：显示异常" />
+          <el-input v-model="form.category" size="small" placeholder="如：线路 / TMP / 协议" />
+          <div v-if="categoryHint" class="form-hint">{{ categoryHint }}</div>
         </div>
         <div class="form-col">
           <label class="form-label">设备型号</label>
@@ -178,6 +179,12 @@
           <span>{{ issue.message }}</span>
           <div v-if="issue.available && issue.available.length" class="issue-extra">
             该文档可用章节：{{ issue.available.map((a) => a.title).join('、') }}
+          </div>
+          <!-- 现象词表外的说法：给出近似词，点一下就替换，不必自己猜该改成什么 -->
+          <div v-if="issue.suggested && issue.suggested.length" class="issue-extra">
+            改成词表内的说法：
+            <el-tag v-for="word in issue.suggested" :key="word" size="small" type="info"
+              class="suggest-tag" @click="applyPhenomenon(word)">{{ word }}</el-tag>
           </div>
         </div>
       </div>
@@ -275,8 +282,23 @@ const creating = ref(false)
 const issues = ref<ValidateIssue[]>([])
 const manualDocId = ref('')
 const manualSection = ref('')
+/** 类别推断依据：让「填了的类别是哪来的」可见，避免人以为是自己填的 */
+const categorySource = ref('')
 
 const hasBlocking = computed(() => issues.value.some((i) => i.level === 'blocking'))
+
+const categoryHint = computed(() => {
+  switch (categorySource.value) {
+    case 'no_candidates':
+      return '自动判为负样本（没有命中任何知识条目）'
+    case 'existing_sample':
+      return '沿用同文档已有样本的类别'
+    case 'doc_title':
+      return '取自命中文档的标题'
+    default:
+      return ''
+  }
+})
 
 /** 日志期望：由已选中章节的诊断剧本带出（同一文档取一次） */
 const logHints = computed(() => {
@@ -317,6 +339,7 @@ function resetForm() {
   form.expected_conclusion = 'answered'
   form.category = ''
   form.device_model = ''
+  categorySource.value = ''
   applySlots(null)
   form.note = ''
   form.submit = true
@@ -425,7 +448,10 @@ async function doPrefill() {
     applySlots(result.slots)
     candidates.value = result.candidates || []
     prefillWarnings.value = result.warnings || []
-    if (result.derived?.category && !form.category.trim()) form.category = result.derived.category
+    if (result.derived?.category && !form.category.trim()) {
+      form.category = result.derived.category
+      categorySource.value = result.derived.category_source || ''
+    }
     if (result.derived?.device_model && !form.device_model.trim()) {
       form.device_model = result.derived.device_model
     }
@@ -439,6 +465,12 @@ async function doPrefill() {
   } finally {
     prefilling.value = false
   }
+}
+
+/** 点一下把现象换成词表内的说法，并立刻重校验（建议项点了就该消失） */
+async function applyPhenomenon(word: string) {
+  form.slots.phenomenon = word
+  await runValidate()
 }
 
 async function runValidate(): Promise<boolean> {
@@ -512,6 +544,7 @@ watch(
       form.expected_answer = sample.expected_answer || ''
       form.expected_conclusion = sample.expected_conclusion || 'answered'
       form.category = sample.category || ''
+      categorySource.value = ''
       form.device_model = sample.device_model || ''
       applySlots(sample.slots)
       form.note = sample.note || ''
@@ -762,5 +795,9 @@ watch(
 .issue-extra {
   padding-left: 8px;
   color: #909399;
+}
+.suggest-tag {
+  margin: 0 4px;
+  cursor: pointer;
 }
 </style>
