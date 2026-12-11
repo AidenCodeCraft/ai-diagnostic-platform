@@ -270,7 +270,13 @@ def _object_key(payload: Dict[str, Any], sample_id: Optional[int]) -> str:
 
 
 def save_snapshot(payload: Dict[str, Any], *, sample_id: Optional[int] = None) -> Optional[str]:
-    """写快照；返回引用（minio://bucket/key 或本地绝对路径），失败返回 None。"""
+    """写快照；返回引用（`minio://bucket/key` 或 `local://key`），失败返回 None。
+
+    本地引用刻意用 `local://` 前缀 + 相对键，而不是绝对路径：绝对路径把「快照
+    在哪台机器、哪个目录」写死进了样本，回填脚本在宿主机跑出来的 `G:\\...` 引用
+    在容器里读不到（实测踩过），换个部署目录同样读不到。相对键由 `_local_root()`
+    在读取时解析，引用本身与运行位置无关。
+    """
     key = _object_key(payload, sample_id)
     body = json.dumps(payload, ensure_ascii=False, indent=2, default=str).encode("utf-8")
     content_type = "application/json"
@@ -289,7 +295,7 @@ def save_snapshot(payload: Dict[str, Any], *, sample_id: Optional[int] = None) -
         path = _local_root() / key
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(body)
-        return str(path)
+        return f"local://{key}"
     except OSError as exc:
         logger.warning("[snapshot] 写入本地失败: %s", exc)
         return None
@@ -319,7 +325,12 @@ def load_snapshot(reference: str) -> Optional[Dict[str, Any]]:
             logger.warning("[snapshot] 读取 MinIO 快照失败: %s", exc)
             return None
     else:
-        path = Path(reference)
+        # local://key 是当前口径；裸绝对路径是旧数据（回填首版写进库的），
+        # 仍按原样读，但不再产生新的绝对路径引用。
+        if reference.startswith("local://"):
+            path = _local_root() / reference[len("local://"):]
+        else:
+            path = Path(reference)
         if not path.exists():
             return None
         try:

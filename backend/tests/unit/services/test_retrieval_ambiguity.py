@@ -80,3 +80,18 @@ class TestRetrievalAmbiguity:
         ]
         result = find_ambiguous_candidates(candidates, "报错了怎么办")
         assert len(result) == 2
+
+    def test_second_candidate_named_is_enough(self):
+        """用户点名的是次优候选时也不该反问。
+
+        黄金集 #16 线上失败样本：问句里明确写了 TMP，但检索分最高的是一条
+        「关键字」章节伪命中（标题与问句字面相近、内容无关），旧逻辑只检查 top，
+        于是把用户已经给出的信息又问了一遍。
+        """
+        candidates = [
+            _candidate(32, "某文档", "关键字", 1.0),
+            _candidate(30, "TMP收到0x20003更改车辆编号、线路号信息", "2. TMP收到", 1.0),
+            _candidate(33, "苏标", "关键字", 0.75),
+        ]
+        query = "TMP 收到 0x20003 修改车辆编号和线路号怎么办"
+        assert find_ambiguous_candidates(candidates, query) == []

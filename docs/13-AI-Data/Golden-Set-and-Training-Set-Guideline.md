@@ -137,35 +137,36 @@
 
 ### 2.2 黄金集建设层
 
-- [ ] `expected_answer` 字段已在模型定义中新增
-- [ ] 对应的数据库迁移已编写并执行
-- [ ] `_EDITABLE_FIELDS` 已包含 `expected_answer`
-- [ ] `_serialize` 已输出 `expected_answer`
-- [ ] `Quality.vue` 表单已增加"标准答案"输入项
-- [ ] 已有至少 20 条样本录入了标准答案
-- [ ] `test_golden_generation.py` 已创建并能跑通
-- [ ] 生成评测的判分口径（关键实体命中 / 语义相似）已明确定义
-- [ ] `pipeline_version` 字段已强制落值
-- [ ] `kb_version` 字段已强制落值
-- [ ] `prompt_version` 字段已强制落值
-- [ ] `trace_id` 字段已强制落值
-- [ ] `replay_snapshot_ref` 已强制落值，且存储不随 ILM 清理
-- [ ] `time_mismatch` 类负样本已补充至 10–20 条
-- [ ] `slots` 字段已回填或设为必填
-- [ ] `device_model` 字段已回填或设为必填
-- [ ] `sample_version` 已对全部 approved 样本落值
-- [ ] `regression_runs` 已产生第一条记录
-- [ ] 回归门禁已接入 CI，且指标下降能阻断合入
+- [x] `expected_answer` 字段已在模型定义中新增
+- [x] 对应的数据库迁移已编写并执行
+- [x] `_EDITABLE_FIELDS` 已包含 `expected_answer`
+- [x] `_serialize` 已输出 `expected_answer`
+- [x] `Quality.vue` 表单已增加"标准答案"输入项
+- [ ] 已有至少 20 条样本录入了标准答案（当前 1 / 20 —— 这是唯一需要人写内容的缺口）
+- [x] `test_golden_generation.py` 已创建并能跑通
+- [x] 生成评测的判分口径（结论分支 + 正文人工判定）已明确定义
+- [x] `pipeline_version` 字段已强制落值
+- [x] `kb_version` 字段已强制落值
+- [x] `prompt_version` 字段已强制落值
+- [ ] `trace_id` 字段已强制落值（存量样本无来源轨迹，新建样本自动继承）
+- [x] `replay_snapshot_ref` 已强制落值，且存储不随 ILM 清理
+- [ ] `time_mismatch` 类负样本已补充至 10–20 条（当前 0 —— 需要构造时间错配题）
+- [ ] `slots` 字段已回填或设为必填（schema 已落地，但 47 条实测值全为 `None`
+      —— 体检条已修正为「字典内至少一个槽位有值」才算填充，故当前显示 0/47）
+- [ ] `device_model` 字段已回填或设为必填（当前 6 / 53，只在题面点名设备时有值）
+- [x] `sample_version` 已对全部 approved 样本落值
+- [x] `regression_runs` 已产生第一条记录
+- [x] 回归门禁已接入 CI，且指标下降能阻断合入
 
 ### 2.3 后台界面层
 
-- [ ] 黄金集已具备新增能力
-- [ ] 黄金集已具备编辑能力
-- [ ] 黄金集已具备审核能力（approved / needs_recheck 流转）
-- [ ] 黄金集已具备启用/停用能力
-- [ ] 黄金集已具备导入能力（后台按钮形式，非仅脚本）
-- [ ] 黄金集已具备导出能力（含"带答案版"导出）
-- [ ] 黄金集已具备版本管理能力
+- [x] 黄金集已具备新增能力
+- [x] 黄金集已具备编辑能力
+- [x] 黄金集已具备审核能力（approved / needs_recheck 流转）
+- [x] 黄金集已具备启用/停用能力
+- [x] 黄金集已具备导入能力（后台按钮形式，非仅脚本）
+- [x] 黄金集已具备导出能力（含"带答案版"导出）
+- [x] 黄金集已具备版本管理能力
 - [ ] 训练集界面**不存在**"逐条新建样本"入口
 - [ ] 训练集具备"按条件生成数据集"能力
 - [ ] 训练集具备清洗去重能力
@@ -201,7 +202,7 @@
 
 ## 3. 附：本项目实测数据现状
 
-> 数据来源：生产库直查，采集于 2026-12-09。
+> 数据来源：生产库直查，采集于 2026-12-11（回归记录与字段填充率为改造后实测）。
 
 | 指标 | 数值 | 备注 |
 |---|---|---|
@@ -212,9 +213,11 @@
 | `retrieval_traces` | 11 | 可观测性偏薄 |
 | `answer_feedback` | 6（helpful 3 / not_helpful 3） | 全为自造测试数据 |
 | `chat_sessions` / `chat_messages` | 4 / 22 | 未经审核，不可直接作训练料 |
-| `golden_samples` | approved 47 / needs_recheck 5 | 无一条有标准答案 |
-| `regression_runs` | 0 | 表已建，未开跑 |
-| 检索基线 | recall@5 = 1.000、MRR = 0.983 | 门槛 0.85 / 0.70，已超额 |
+| `golden_samples` | approved 47 / needs_recheck 5 / draft 1 | 已有标准答案字段，内容待填 |
+| `regression_runs` | 1 | 首条记录 20261211T113215Z-c5224d00，status=passed |
+| 检索基线（首条真实回归） | recall@5 = 1.000、MRR = 0.9646 | 门槛 0.85 / 0.70 |
+| 结论准确率（首条真实回归） | 1.000（40 条 answered 样本） | 修复 #16/#22 后达 100% |
+| 负样本拒答准确率 | 1.000 | 独立指标 `negative_rejection_accuracy` |
 | 训练管线代码 | 无（全仓零命中） | — |
 
 ### 3.1 黄金集类别分布（approved 47 条）
@@ -247,17 +250,37 @@
 | `expected_conclusion` | 47/47 | 四类缺一类 |
 | `category` | 47/47 | 覆盖矩阵可用 |
 | `note` | 47/47 | 全部为同一句"初版种子"，等于无标注依据 |
-| `expected_answer` | **0/47** | **字段尚不存在（P0 缺口）** |
-| `slots` | 0/47 | 无监督信号 |
+| `expected_answer` | **0/47** | **字段已建、可写、可导出，缺人工录入** |
+| `slots` | **0/47**（47 条均为全空 schema） | 结构有了但没人填，体检条已按真实值计数 |
 | `log_expected` | 0/47 | 用例未覆盖日志侧 |
-| `device_model` | 0/47 | 无法做设备维度回归 |
-| `replay_snapshot_ref` | 0/47 | 证据未固化 |
-| `trace_id` | 0/47 | 无法溯源 |
+| `device_model` | 6/47 | 只在题面点名设备时自动带出 |
+| `replay_snapshot_ref` | 47/47 | 已固化，口径为 `local://<相对键>` |
+| `trace_id` | 0/47 | 存量样本无来源轨迹 |
 | `pipeline_version` / `kb_version` / `prompt_version` | 0/47 | 无法判断指标来自哪一版 |
 
 ### 3.4 知识库覆盖缺口
 
 黄金集 `kb_expected` 仅引用 **11 篇**文档（doc_id: 8, 9, 17, 28, 30, 31, 32, 33, 34, 35, 36），即 16 篇 active 文档中约有 **5 篇从未被任何考题覆盖**，属评测盲区。
+
+### 3.5 首条真实回归的失败样本与修复（2026-12-11）
+
+首跑 2 条失败，均为「分支选择错」而非「答错内容」，暴露的是两条独立判定缺陷：
+
+| 样本 | 问句 | 期望 | 实际 | 根因 |
+|---|---|---|---|---|
+| #22 | 帮我看看 | `ask_slot` | `no_kb_entry` | 只有请求动作没有对象，被当成「知识库无匹配」 |
+| #16 | TMP 收到 0x20003 修改车辆编号和线路号怎么办 | `answered` | `ask_slot` | 用户已点名 TMP，但歧义判定只检查 top-1 候选 |
+
+修复落点：
+
+| 缺陷 | 修改 |
+|---|---|
+| #22 内容空洞 | `backend/app/services/chat/domain_gate.py` 新增规则 `is_hollow_request`（剥掉意图话术后 < 2 字符即为空洞），结论 `ask_slot` |
+| #16 次优已点名 | `backend/app/services/chat/retrieval_ambiguity.py` 的 `find_ambiguous_candidates` 改为「任一候选被点名即不追问」，不再只看 top-1 |
+| 闸门无单测 | 新增 `backend/tests/unit/services/test_domain_gate.py`（32 条） |
+| 样本 16 无回归保护 | `backend/tests/unit/services/test_retrieval_ambiguity.py` 新增 `test_second_candidate_named_is_enough` |
+
+修复后：`recall@5 = 1.000`、`conclusion_accuracy = 1.000`、`negative_rejection_accuracy = 1.000`，写入首条 `regression_runs` 记录。
 
 ---
 
@@ -268,7 +291,9 @@
 | 黄金集模型定义（24 列） | `backend/app/models/quality/golden_sample.py:38-83` |
 | 可编辑字段白名单 | `backend/app/services/quality/golden_sample_service.py:42-45` |
 | 创建校验（仅校验 question 与 conclusion） | `backend/app/services/quality/golden_sample_service.py:82-87` |
-| 导出（仅 9 字段，无 answer 类） | `backend/app/services/quality/golden_sample_service.py:423-445` |
+| 导出（含 `expected_answer`，11 字段） | `backend/app/services/quality/golden_sample_service.py:426-449` |
+| 域闸门（四条规则，纯函数） | `backend/app/services/chat/domain_gate.py:1-287` |
+| 检索歧义判定 | `backend/app/services/chat/retrieval_ambiguity.py:96-166` |
 | 检索回归用例 | `backend/tests/regression/test_golden_retrieval.py` |
 | 回归夹具（阈值 recall@5 0.85 / MRR 0.70） | `backend/tests/regression/conftest.py` |
 | 黄金集种子脚本（52 条） | `backend/scripts/seed_golden_samples.py` |

@@ -70,6 +70,32 @@ _REF_TEXT_FIELDS = ("title", "section", "excerpt")
 _REF_TOP_N = 5
 
 # ==================================================================
+# 规则 4：内容空洞（只有请求动作，没有对象）
+# ==================================================================
+# 「帮我看看」「帮我分析一下」这类话术缺的不是知识库条目，而是**对象**：用户没说
+# 要看什么。旧流程把它判成"知识库无匹配"→ `no_kb_entry`，回复「我不认识这个」，
+# 这在用户听来像是系统拒绝了请求；正确结局是 `ask_slot`——引导他补上设备/现象。
+#
+# 判据：把意图话术词与标点全部剥掉后，剩不下任何实质内容（少于 2 个字符）。
+# 在 47 条 approved 样本上逐条验证：只有 #22「帮我看看」命中，零误伤。
+INTENT_WORDS = [
+    "帮我看看", "帮我看一下", "帮我分析一下", "帮我分析", "帮我排查", "帮我",
+    "帮忙", "麻烦", "请", "你", "我",
+    "看看", "看一下", "看下", "检查一下", "检查", "分析一下", "分析",
+    "排查一下", "排查", "诊断一下", "诊断", "定位一下", "定位",
+    "处理一下", "处理", "解决一下", "解决", "判断一下", "判断",
+    "下", "一下", "这个", "那个", "这段", "这段日志", "份", "这样", "怎么样",
+    "是什么", "怎么回事", "怎么办", "如何", "怎么", "什么",
+]
+_HOLLOW_STRIP = re.compile(
+    "|".join(re.escape(w) for w in sorted(INTENT_WORDS, key=len, reverse=True)),
+    re.IGNORECASE,
+)
+_NON_CONTENT = re.compile(r"[\s\W_]+", re.UNICODE)
+# 剥完意图词后至少留下这么多个字符，才算「说的是件事」
+HOLLOW_MIN_CHARS = 2
+
+# ==================================================================
 # 固定文案（不走 LLM）
 # ==================================================================
 # 三条闸门都用固定文案而非交给 LLM 生成，理由：
@@ -99,6 +125,12 @@ MATERIAL_MISSING_REPLY = (
     "你提到的材料（日志或截图）这次没有一起发过来，我这边看不到内容，"
     "没办法分析。请把日志文件或截图上传后重新提问，"
     "或者直接粘贴关键片段（比如报错前后的几行）。"
+)
+
+HOLLOW_REQUEST_REPLY = (
+    "我需要知道具体要诊断什么才能帮你。请补充：哪台设备（或车辆编号）、"
+    "什么时间、看到了什么异常现象（比如未上线、不录像、报错码），"
+    "或者把日志/截图一起发过来。"
 )
 
 
@@ -213,6 +245,26 @@ def is_material_missing(question: str) -> bool:
     return bool(PROCESS_VERB.search(question or ""))
 
 
+def content_residual(question: str) -> str:
+    """剥掉意图话术与标点后剩下的实质内容。空/极短即「没说要诊断什么」。"""
+    text = _HOLLOW_STRIP.sub("", question or "")
+    return _NON_CONTENT.sub("", text)
+
+
+def is_hollow_request(question: str, analysis: Optional[Dict[str, Any]] = None) -> bool:
+    """内容空洞闸门：只有请求动作、没有诊断对象。
+
+    与域外闸门的区别：域外是「问了别的事」，空洞是「什么都没问」。后者不该拒答
+    （用户没越界），也不该说「知识库没有这个」（用户没提具体东西），而该反问。
+    额外要求「规则打分不足以判诊断」——已经描述了症状的短问句（"黑屏"）虽然也短，
+    但有对象，那是正常诊断问题。
+    """
+    analysis = analysis or {}
+    if int(analysis.get("score") or 0) >= 2:
+        return False
+    return len(content_residual(question)) < HOLLOW_MIN_CHARS
+
+
 def is_social_only(question: str) -> bool:
     """纯社交/自我介绍类输入（你好、谢谢、你是谁、帮助）——不属于域外闲聊。
 
@@ -237,7 +289,11 @@ def evaluate(
 ) -> Optional[GateDecision]:
     """按优先级裁决；返回 None 表示「不拦，按原流程继续」。
 
-    优先级：材料指代 > 域外 > 能力询问。
+    优先级：材料指代 > 内容空洞 > 域外 > 能力询问。
+
+    顺序理由：材料指代与内容空洞都是「该反问」的分支，先于「该拒答」判定——
+    用户明明在求助（只是没说清楚），先拒答会把人赶走。两者内部，材料指代更具体
+    （用户已经指出材料存在），所以排最前。
 
     `has_evidence`（本次带了日志或截图）为真时**三条闸门全部放行**：
     带着材料来问的用户，问句本身往往很含糊（"你看看这个"），此时该由材料说话，
@@ -260,6 +316,14 @@ def evaluate(
             conclusion=CONCLUSION_ASK_SLOT,
             reply=MATERIAL_MISSING_REPLY,
             reason="指代了日志/截图但本次未附带材料",
+        )
+
+    if is_hollow_request(text, analysis):
+        return GateDecision(
+            kind="hollow_request",
+            conclusion=CONCLUSION_ASK_SLOT,
+            reply=HOLLOW_REQUEST_REPLY,
+            reason="剥掉意图话术后无实质内容",
         )
 
     if is_out_of_domain(text, analysis, references):

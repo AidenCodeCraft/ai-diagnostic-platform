@@ -29,6 +29,21 @@ def _snapshot_time() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _has_signal(value: Any) -> bool:
+    """判断一个字段值是否携带真实信息（字典视为有值，除非内部全空）。"""
+    if isinstance(value, dict):
+        return any(_has_signal(item) for item in value.values())
+    if isinstance(value, (list, tuple, set)):
+        return any(_has_signal(item) for item in value)
+    if isinstance(value, bool):
+        # `attachment: False` 是「明确没有附件」而不是「填了附件」；
+        # 布尔值只有在 True 时才算信号，否则空槽位掩码一样能骗过体检条。
+        return value
+    if isinstance(value, str):
+        return bool(value.strip())
+    return value is not None
+
+
 def _serialize(sample) -> Dict[str, Any]:
     return {
         "id": sample.id,
@@ -355,7 +370,23 @@ def golden_stats(
     total = len(rows)
 
     def _filled(attr: str) -> int:
-        return sum(1 for row in rows if getattr(row, attr, None) not in (None, "", {}, []))
+        """算「真正有值」的条数。
+
+        `slots` 是全校举字典，回填器会写出 `{"city": null, "device": null, ...}`
+        —— 字典本身非空，但每个槽位都是空值。若只判断「不是 None / 空字典」，
+        体检条会显示 53/53 已填满，实际一条监督信号都没有，属于最坏的那种谎报：
+        数字好看、缺口被盖住。因此字典类型额外要求至少一个槽位有值。
+        """
+        filled = 0
+        for row in rows:
+            value = getattr(row, attr, None)
+            if isinstance(value, dict):
+                if not any(_has_signal(item) for item in value.values()):
+                    continue
+            elif not _has_signal(value):
+                continue
+            filled += 1
+        return filled
 
     conclusion_counts: Dict[str, int] = {}
     category_counts: Dict[str, int] = {}

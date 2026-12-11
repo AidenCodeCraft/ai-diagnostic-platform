@@ -156,11 +156,16 @@ def find_ambiguous_candidates(
     if top.score <= 0 or second.score / top.score < ratio:
         return []
 
-    # 用户已在问题里点名 top → 直接按它回答，不要再问。
+    # 用户已在问题里点名了**任何一个**候选 → 直接按它回答，不要再问。
+    # 只看 top 是不够的：检索分最高的那条可能是伪命中（章节标题与问句字面相近但
+    # 内容无关），而用户真正点名的是次优那条。「TMP 收到 0x20003 修改车辆编号怎么办」
+    # 里用户明明写了 TMP，top 却是另一篇的「关键字」章节——此时追问「你要问哪个」
+    # 等于把用户已经给出的信息再要一遍。
     # 判定含「标题字面覆盖率」，因为用户不会照着章节标题逐字复述：
     # 「超速逻辑是怎么样子的」已经完整覆盖了「超速/限速逻辑」，
     # 只是凑不出「Mango 超速/限速逻辑说明 > 4. 备注」这一整串。
-    if _is_named_by_query(top, query):
+    options = per_doc[:max_options]
+    if any(_is_named_by_query(candidate, query) for candidate in options):
         return []
 
-    return per_doc[:max_options]
+    return options

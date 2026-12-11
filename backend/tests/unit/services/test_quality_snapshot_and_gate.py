@@ -132,7 +132,10 @@ def test_save_and_load_snapshot_roundtrip(db_session, monkeypatch, tmp_path):
     payload = {"schema": "golden-replay-snapshot/1", "question": "往返测试", "kb_evidence": []}
     reference = replay_snapshot.save_snapshot(payload, sample_id=42)
     assert reference is not None
-    assert Path(reference).exists()
+    # 引用必须是相对键而不是绝对路径：绝对路径会把「哪台机器、哪个目录」写死进
+    # 样本，容器里读不到（宿主机回填踩过）。这里锁死口径，防止退回 str(path)。
+    assert reference.startswith("local://")
+    assert (tmp_path / reference[len("local://"):]).exists()
 
     loaded = replay_snapshot.load_snapshot(reference)
     assert loaded is not None
@@ -160,7 +163,8 @@ def test_capture_for_sample_writes_reference(db_session, monkeypatch, tmp_path):
         db_session, sample_id=7, question="抓一份快照", kb_expected=None, slots={"city": "深圳"}, trace_id=None,
     )
     assert reference is not None
-    saved = json.loads(Path(reference).read_text(encoding="utf-8"))
+    assert reference.startswith("local://")
+    saved = json.loads((tmp_path / reference[len("local://"):]).read_text(encoding="utf-8"))
     assert saved["sample_id"] == 7
     assert saved["slots"] == {"city": "深圳"}
 
@@ -178,7 +182,9 @@ def test_sample_create_attaches_snapshot(db_session, monkeypatch, tmp_path):
         actor_role="admin",
     )
     assert sample.replay_snapshot_ref
-    assert Path(sample.replay_snapshot_ref).exists()
+    assert sample.replay_snapshot_ref.startswith("local://")
+    key = sample.replay_snapshot_ref[len("local://"):]
+    assert (tmp_path / key).exists()
 
 
 def test_sample_revision_recaptures_snapshot(db_session, monkeypatch, tmp_path):
