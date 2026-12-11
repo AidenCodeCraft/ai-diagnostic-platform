@@ -26,6 +26,8 @@ def _serialize(trace: RetrievalTrace) -> Dict[str, Any]:
         "timings": trace.timings,
         "conclusion": trace.conclusion,
         "pipeline_version": trace.pipeline_version,
+        "kb_version": trace.kb_version,
+        "prompt_version": trace.prompt_version,
         "created_at": trace.created_at,
     }
 

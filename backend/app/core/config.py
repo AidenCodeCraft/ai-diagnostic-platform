@@ -87,6 +87,12 @@ class Settings(BaseSettings):
     IMAGE_URL_TTL_SECONDS: int = 3600
     MAX_IMAGE_SIZE_MB: int = 10
 
+    # ── 黄金集证据快照（独立于日志桶，不随 ILM 清理） ─────────
+    # 为什么单独一个桶：日志走 30 天 ILM，而黄金集样本要长期可重放；
+    # 混在同一个桶里，清理策略一改就把样本的证据基础删掉了。
+    MINIO_SNAPSHOT_BUCKET: str = "replay-snapshots"
+    SNAPSHOT_DIR: str = "data/replay_snapshots"
+
     # ── Ollama (Local LLM) ──────────────────────────────────
     OLLAMA_ENABLED: bool = False
     OLLAMA_HOST: str = "http://localhost:11434"
@@ -106,6 +112,11 @@ class Settings(BaseSettings):
     # ── Object storage ───────────────────────────────────────
     # 预签名 URL 有效期：15 分钟（文档 P3.4 口径）；桶必须私有
     MINIO_PRESIGN_TTL_SECONDS: int = 900
+    # 黄金集证据快照：独立桶，**不受日志 ILM 清理影响**——快照的作用正是让样本
+    # 在原始日志过期之后仍可重放，跟日志放同一个桶等于白做。
+    MINIO_SNAPSHOT_BUCKET: str = "replay-snapshots"
+    # 快照本地回退目录（MinIO 不可用时用；单机开发无需对象存储即可跑通）
+    SNAPSHOT_DIR: str = "data/replay_snapshots"
 
     # ── Security ─────────────────────────────────────────────
     SECRET_KEY: str = "CHANGE_ME_IN_PRODUCTION_GENERATE_RANDOM_64_CHAR"

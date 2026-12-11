@@ -33,6 +33,12 @@ const qualityApi = vi.hoisted(() => ({
   confirmGoldenSample: vi.fn(),
   supersedeGoldenSample: vi.fn(),
   listRecheckSamples: vi.fn(),
+  // 质量页挂载即会拉体检数字与回归门禁，缺 mock 会产生未处理 rejection
+  getGoldenStats: vi.fn(),
+  getRegressionGate: vi.fn(),
+  getSampleSnapshot: vi.fn(),
+  captureSampleSnapshot: vi.fn(),
+  goldenExportUrl: () => '/api/v1/quality/golden-samples/export?format=jsonl',
 }))
 const messages = vi.hoisted(() => ({
   success: vi.fn(),
@@ -225,6 +231,9 @@ describe('黄金集：三个页签的问题列点击查看', () => {
     qualityApi.listGoldenSamples.mockResolvedValue(payload([sample]))
     qualityApi.listSampleReviews.mockResolvedValue({ items: [] })
     qualityApi.getRetrievalTrace.mockResolvedValue({})
+    qualityApi.getGoldenStats.mockResolvedValue(null)
+    qualityApi.getRegressionGate.mockResolvedValue(null)
+    qualityApi.getSampleSnapshot.mockResolvedValue(null)
   })
 
   it('问题列渲染成可点击元素，且三个页签的表格都覆盖到', async () => {

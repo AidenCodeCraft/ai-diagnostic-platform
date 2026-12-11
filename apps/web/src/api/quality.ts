@@ -26,6 +26,10 @@ export interface GoldenSample {
   approved_at: string | null
   trace_id: number | null
   replay_snapshot_ref: string | null
+  /** 三版本溯源：区分「代码退化」与「知识库被改」的唯一依据 */
+  pipeline_version: string | null
+  kb_version: string | null
+  prompt_version: string | null
   note: string | null
   created_at: string | null
   updated_at: string | null
@@ -323,4 +327,115 @@ export function roleLabel(role: string | null): string {
     case 'user': return '用户'
     default: return role || '—'
   }
+}
+
+// ---------------------------------------------------------------------------
+// 体检数字 / 证据快照 / 回归门禁
+// ---------------------------------------------------------------------------
+
+/** 黄金集体检：训练与回归到底「还差什么」一屏可见 */
+export interface GoldenStats {
+  total: number
+  approved: number
+  by_status: Record<string, number>
+  by_conclusion: Record<string, number>
+  by_category: Record<string, number>
+  coverage: {
+    expected_answer: number
+    slots: number
+    device_model: number
+    trace_id: number
+    replay_snapshot_ref: number
+    pipeline_version: number
+    kb_version: number
+    prompt_version: number
+  }
+  targets: { with_answer: number; time_mismatch: number }
+  missing_conclusions: string[]
+}
+
+export async function getGoldenStats(): Promise<GoldenStats> {
+  const { data } = await client.get('/quality/golden-samples/stats')
+  return data
+}
+
+/** 导出下载：直接让浏览器拿文件，不经前端内存 */
+export function goldenExportUrl(format: 'jsonl' | 'json' | 'md', includeAnswer = true): string {
+  const base = client.defaults.baseURL || '/api/v1'
+  return `${base}/quality/golden-samples/export?format=${format}&include_answer=${includeAnswer}`
+}
+
+export interface ReplaySnapshot {
+  schema: string
+  captured_at: string
+  sample_id: number | null
+  trace_id: number | null
+  question: string | null
+  slots: Record<string, unknown> | null
+  kb_expected: unknown
+  kb_evidence: Array<{
+    doc_id: number
+    doc_title: string
+    doc_category: string | null
+    doc_updated_at: string | null
+    section: string | null
+    section_key: string | null
+    section_title: string | null
+    text: string
+  }>
+  retrieval: Record<string, unknown> | null
+  log_evidence: {
+    status: string
+    log_id?: number
+    filename?: string
+    total_lines?: number
+    slices?: Array<{ line_start: number; line_end: number; text: string }>
+    error?: string
+  } | null
+}
+
+export async function getSampleSnapshot(id: number): Promise<{ reference: string; snapshot: ReplaySnapshot }> {
+  const { data } = await client.get(`/quality/golden-samples/${id}/snapshot`)
+  return data
+}
+
+export async function captureSampleSnapshot(id: number): Promise<{ reference: string }> {
+  const { data } = await client.post(`/quality/golden-samples/${id}/snapshot`)
+  return data
+}
+
+/** 回归记录 —— 「上周 recall@5 是多少」可查，而不是只留在 CI 日志里 */
+export interface RegressionRun {
+  id: number
+  run_id: string
+  commit_sha: string | null
+  triggered_by: string
+  golden_version: string | null
+  pipeline_version: string | null
+  kb_version: string | null
+  total_samples: number
+  passed: number
+  failed: number
+  metrics: Record<string, number | null>
+  status: string
+  failure_detail: Array<Record<string, unknown>> | null
+  report_ref: string | null
+  started_at: string | null
+  finished_at: string | null
+}
+
+export async function listRegressionRuns(params: { status?: string; limit?: number; page?: number } = {}) {
+  const { data } = await client.get('/quality/regression-runs', { params })
+  return data as { items: RegressionRun[]; total: number; page: number; page_size: number }
+}
+
+export async function getRegressionGate(): Promise<{
+  latest: RegressionRun[]
+  last_status: string | null
+  consecutive_failures: number
+  total: number
+  gates: Record<string, number>
+}> {
+  const { data } = await client.get('/quality/regression-runs/gate')
+  return data
 }

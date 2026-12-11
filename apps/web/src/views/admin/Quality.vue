@@ -22,7 +22,69 @@
       </el-select>
       <el-button type="primary" @click="openCreate">新增</el-button>
       <el-button type="primary" @click="openImport">批量导入</el-button>
+      <el-dropdown trigger="click" @command="onExport">
+        <el-button type="primary">
+          导出<el-icon class="el-icon--right"><ArrowDown /></el-icon>
+        </el-button>
+        <template #dropdown>
+          <el-dropdown-menu>
+            <el-dropdown-item command="jsonl">JSONL（CI 用，带标准答案）</el-dropdown-item>
+            <el-dropdown-item command="json">JSON（人工审阅）</el-dropdown-item>
+            <el-dropdown-item command="md">Markdown 表格（贴文档）</el-dropdown-item>
+          </el-dropdown-menu>
+        </template>
+      </el-dropdown>
       <el-button type="primary" @click="refresh">刷新</el-button>
+    </div>
+
+    <!-- 体检条：把检查清单里的硬性项做成一眼可见的进度，不用翻文档对数字 -->
+    <div v-if="stats" class="quality-health">
+      <div class="health-cell">
+        <span class="health-label">已生效样本</span>
+        <span class="health-value">{{ stats.approved }}<span class="health-sub">/ {{ stats.total }}</span></span>
+      </div>
+      <div class="health-cell">
+        <span class="health-label">标准答案覆盖</span>
+        <span class="health-value" :class="ratioClass(stats.coverage.expected_answer, stats.total, 0.6)">
+          {{ stats.coverage.expected_answer }}<span class="health-sub">/ {{ stats.total }}</span>
+        </span>
+      </div>
+      <div class="health-cell">
+        <span class="health-label">证据快照</span>
+        <span class="health-value" :class="ratioClass(stats.coverage.replay_snapshot_ref, stats.total, 1)">
+          {{ stats.coverage.replay_snapshot_ref }}<span class="health-sub">/ {{ stats.total }}</span>
+        </span>
+      </div>
+      <div class="health-cell">
+        <span class="health-label">三版本溯源</span>
+        <span class="health-value" :class="ratioClass(stats.coverage.pipeline_version, stats.total, 1)">
+          {{ stats.coverage.pipeline_version }}<span class="health-sub">/ {{ stats.total }}</span>
+        </span>
+      </div>
+      <div class="health-cell">
+        <span class="health-label">槽位标注</span>
+        <span class="health-value" :class="ratioClass(stats.coverage.slots, stats.total, 1)">
+          {{ stats.coverage.slots }}<span class="health-sub">/ {{ stats.total }}</span>
+        </span>
+      </div>
+      <div class="health-cell health-wide">
+        <span class="health-label">结论缺口</span>
+        <span v-if="stats.missing_conclusions.length === 0" class="health-value health-ok">五类均已覆盖</span>
+        <span v-else class="health-value health-warn">
+          {{ stats.missing_conclusions.map(conclusionLabel).join('、') }}
+        </span>
+      </div>
+      <div class="health-cell health-wide">
+        <span class="health-label">上次回归</span>
+        <span v-if="!gate || !gate.last_status" class="health-value health-sub">尚无记录</span>
+        <span v-else class="health-value"
+          :class="gate.consecutive_failures > 0 ? 'health-bad' : 'health-ok'">
+          {{ gate.last_status === 'passed' ? '通过' : gate.last_status === 'failed' ? '未通过' : gate.last_status }}
+          <span v-if="gate.consecutive_failures > 0" class="health-sub">
+            连续失败 {{ gate.consecutive_failures }} 次
+          </span>
+        </span>
+      </div>
     </div>
 
     <el-tabs v-model="activeTab" @tab-change="onTabChange">
@@ -297,6 +359,18 @@
           <el-descriptions-item label="期望日志">
             <pre class="json-block">{{ pretty(current.log_expected) }}</pre>
           </el-descriptions-item>
+          <el-descriptions-item label="溯源">
+            <div class="trace-stamp">
+              <span>样本 v{{ current.sample_version }}</span>
+              <span>轨迹 #{{ current.trace_id ?? '—' }}</span>
+              <span>流水线 {{ current.pipeline_version || '—' }}</span>
+              <span>知识库 {{ current.kb_version || '—' }}</span>
+              <span>提示词 {{ current.prompt_version || '—' }}</span>
+            </div>
+            <div class="form-hint">
+              三个版本用于区分「模型退化」与「知识库被改」——只对得上其中之一才能定位病因。
+            </div>
+          </el-descriptions-item>
         </el-descriptions>
 
         <h4 class="section-title">审核轨迹</h4>
@@ -325,6 +399,45 @@
           </div>
           <div v-else class="empty-hint">加载中…</div>
         </template>
+
+        <!-- 证据快照：日志有 30 天 ILM，过期后这里是唯一能证明「当时凭什么这么判」的东西 -->
+        <h4 class="section-title">证据快照</h4>
+        <div class="snapshot-block">
+          <div class="snapshot-head">
+            <span v-if="current.replay_snapshot_ref" class="snapshot-ref">
+              已固化：{{ current.replay_snapshot_ref }}
+            </span>
+            <span v-else class="missing-answer">未固化 —— 日志过期后该样本将无法重放</span>
+            <el-button link type="primary" size="small" :loading="snapshotLoading" @click="reloadSnapshot">
+              {{ current.replay_snapshot_ref ? '重新读取' : '立即固化' }}
+            </el-button>
+          </div>
+          <div v-if="snapshot" class="snapshot-body">
+            <div class="snapshot-line">
+              采集于 {{ formatTime(snapshot.captured_at) }} ·
+              期望章节 {{ snapshot.kb_evidence.length }} 段 ·
+              日志证据 {{ snapshot.log_evidence?.slices?.length || 0 }} 片
+            </div>
+            <div v-if="snapshot.log_evidence && snapshot.log_evidence.status !== 'ok'" class="snapshot-warn">
+              日志不可用：{{ snapshot.log_evidence.status }}
+              <span v-if="snapshot.log_evidence.error">（{{ snapshot.log_evidence.error }}）</span>
+              —— 这正是快照存在的意义：原始日志已不在，但证据副本还在。
+            </div>
+            <div v-for="(blk, i) in snapshot.kb_evidence" :key="'kb' + i" class="snapshot-card">
+              <div class="snapshot-card-title">
+                知识库 #{{ blk.doc_id }} · {{ blk.doc_title }}
+                <span v-if="blk.section_title"> › {{ blk.section_title }}</span>
+              </div>
+              <pre class="json-block snapshot-text">{{ blk.text }}</pre>
+            </div>
+            <div v-for="(blk, i) in (snapshot.log_evidence?.slices || [])" :key="'log' + i" class="snapshot-card">
+              <div class="snapshot-card-title">
+                日志 {{ blk.line_start }}–{{ blk.line_end }} 行
+              </div>
+              <pre class="json-block snapshot-text">{{ blk.text }}</pre>
+            </div>
+          </div>
+        </div>
       </div>
     </AdminDetailDrawer>
   </div>
@@ -333,13 +446,18 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Search } from '@element-plus/icons-vue'
+import { Search, ArrowDown } from '@element-plus/icons-vue'
 import {
   confirmGoldenSample,
+  captureSampleSnapshot,
   deleteGoldenSample,
+  getGoldenStats,
   getImportTemplate,
+  getRegressionGate,
   getRetrievalTrace,
+  getSampleSnapshot,
   getSlotVocabulary,
+  goldenExportUrl,
   importGoldenSamples,
   listGoldenSamples,
   listPendingSamples,
@@ -349,7 +467,10 @@ import {
   sampleStatusLabel,
   supersedeGoldenSample,
   type GoldenSample,
+  type GoldenStats,
   type ImportResult,
+  type RegressionRun,
+  type ReplaySnapshot,
   type RetrievalTrace,
   type SampleReviewItem,
   type SlotVocabulary,
@@ -365,6 +486,36 @@ const loading = ref(false)
 const statusFilter = ref<string | undefined>(undefined)
 /** 问题文本模糊搜索关键词（与对话内容页搜索框同一套交互） */
 const keyword = ref('')
+
+/* ── 体检条与回归门禁 ─────────────────────────────────────────────
+ * 数字由后端 `/stats` 与 `/regression-runs/gate` 提供，前端不自己算：
+ * 口径只有一处，才不会出现「页面说达标、CI 说没达标」。 */
+const stats = ref<GoldenStats | null>(null)
+const gate = ref<{
+  latest: RegressionRun[]
+  last_status: string | null
+  consecutive_failures: number
+  total: number
+  gates: Record<string, number>
+} | null>(null)
+
+async function loadHealth() {
+  // 两者都不阻断页面主体：拿不到数字就不显示体检条，绝不能因此打不开黄金集
+  const [statsResult, gateResult] = await Promise.allSettled([getGoldenStats(), getRegressionGate()])
+  stats.value = statsResult.status === 'fulfilled' ? statsResult.value : null
+  gate.value = gateResult.status === 'fulfilled' ? gateResult.value : null
+}
+
+/** 覆盖率配色：达标记绿，不达标记橙（阈值按项目约定传入，避免各处口径不一） */
+function ratioClass(done: number, total: number, target: number): string {
+  if (!total) return ''
+  return done / total >= target ? 'health-ok' : 'health-warn'
+}
+
+function onExport(format: string) {
+  const kind = (format === 'json' || format === 'md') ? format : 'jsonl'
+  window.open(goldenExportUrl(kind, true), '_blank')
+}
 
 const pending = ref<GoldenSample[]>([])
 const pendingTotal = ref(0)
@@ -634,6 +785,8 @@ async function refresh() {
   loading.value = true
   try {
     await Promise.all([loadPending(), loadRecheck(), loadAll()])
+    // 体检条随数据一起刷新：样本变了覆盖率就变了，两边不能不同步
+    void loadHealth()
   } catch (error: any) {
     ElMessage.error('刷新失败：' + (error?.response?.data?.detail || error?.message || '未知错误'))
   } finally {
@@ -838,6 +991,7 @@ async function openDetail(row: GoldenSample) {
   detailVisible.value = true
   reviews.value = []
   trace.value = null
+  snapshot.value = null
   try {
     const data = await listSampleReviews(row.id)
     reviews.value = data.items
@@ -850,6 +1004,49 @@ async function openDetail(row: GoldenSample) {
     } catch {
       trace.value = null
     }
+  }
+  void loadSnapshot(row)
+}
+
+/* ── 证据快照 ─────────────────────────────────────────────────────
+ * 读取是只读的；「立即固化」才会写一份新快照。这两个操作分开，是因为查看详情
+ * 属于日常高频操作，不该顺手产生写副作用。 */
+const snapshot = ref<ReplaySnapshot | null>(null)
+const snapshotLoading = ref(false)
+
+async function loadSnapshot(row: GoldenSample) {
+  if (!row.replay_snapshot_ref) {
+    snapshot.value = null
+    return
+  }
+  snapshotLoading.value = true
+  try {
+    const data = await getSampleSnapshot(row.id)
+    snapshot.value = data.snapshot
+  } catch {
+    // 快照引用失效（对象被清、桶换过）不应打断详情查看，只在区块内提示
+    snapshot.value = null
+  } finally {
+    snapshotLoading.value = false
+  }
+}
+
+/** 「重新读取」与「立即固化」共用按钮：没快照就固化，有快照就重读 */
+async function reloadSnapshot() {
+  const row = current.value
+  if (!row) return
+  snapshotLoading.value = true
+  try {
+    const result = await captureSampleSnapshot(row.id)
+    row.replay_snapshot_ref = result.reference
+    const data = await getSampleSnapshot(row.id)
+    snapshot.value = data.snapshot
+    ElMessage.success('证据快照已固化')
+    void loadHealth()
+  } catch (error: any) {
+    ElMessage.error('固化失败：' + (error?.response?.data?.detail || error?.message || '未知错误'))
+  } finally {
+    snapshotLoading.value = false
   }
 }
 
@@ -867,6 +1064,7 @@ function onDetailClosed() {
   current.value = null
   reviews.value = []
   trace.value = null
+  snapshot.value = null
 }
 
 onMounted(refresh)
@@ -1014,6 +1212,119 @@ onBeforeUnmount(() => {
 .missing-answer {
   font-size: 12px;
   color: #f56c6c;
+}
+
+/* ── 体检条 ──────────────────────────────────────────────────────
+ * 一行放 5~7 小格：用 flex-wrap 而不是固定网格，窄屏自动折行而不挤压数字。 */
+.quality-health {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  padding: 12px 16px;
+  margin-bottom: 16px;
+  background: var(--chat-source-bg, #fafafa);
+  border: 1px solid var(--chat-source-border, #ebeef5);
+  border-radius: 6px;
+}
+
+.health-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 96px;
+}
+
+.health-label {
+  font-size: 12px;
+  color: var(--chat-source-muted, #909399);
+}
+
+.health-value {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--el-text-color-primary, #303133);
+}
+
+.health-sub {
+  margin-left: 4px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--chat-source-muted, #909399);
+}
+
+.health-ok { color: #67c23a; }
+.health-warn { color: #e6a23c; }
+.health-bad { color: #f56c6c; }
+
+/* 结论缺口 / 上次回归占位后，文字比数字长，单独放宽 */
+.health-wide { min-width: 140px; }
+.health-wide .health-value { font-size: 14px; font-weight: 500; }
+
+/* ── 溯源戳与证据快照 ─────────────────────────────────────────── */
+.trace-stamp {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: 12px;
+  font-family: var(--app-mono-font, ui-monospace, SFMono-Regular, Menlo, monospace);
+  color: var(--chat-source-muted, #909399);
+}
+
+.snapshot-block {
+  margin-top: 4px;
+}
+
+.snapshot-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.snapshot-ref {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--chat-source-muted, #909399);
+}
+
+.snapshot-line {
+  margin-bottom: 8px;
+  font-size: 12px;
+  color: var(--chat-source-muted, #909399);
+}
+
+.snapshot-warn {
+  padding: 8px 10px;
+  margin-bottom: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #b88230;
+  background: #fdf6ec;
+  border-radius: 4px;
+}
+
+.snapshot-card {
+  margin-bottom: 8px;
+}
+
+.snapshot-card-title {
+  margin-bottom: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--el-text-color-regular, #606266);
+}
+
+/* 证据原文可能很长：限高+滚动，避免详情抽屉被一份章节正文撑爆 */
+.snapshot-text {
+  max-height: 220px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
 }
 
 .upload-hint {

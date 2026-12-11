@@ -11,6 +11,12 @@ const api = vi.hoisted(() => ({
   confirmGoldenSample: vi.fn(),
   supersedeGoldenSample: vi.fn(),
   deleteGoldenSample: vi.fn(),
+  // 体检条与回归门禁：页面挂载时会并行拉取，未 mock 会抛未处理的 rejection
+  getGoldenStats: vi.fn(),
+  getRegressionGate: vi.fn(),
+  getSampleSnapshot: vi.fn(),
+  captureSampleSnapshot: vi.fn(),
+  goldenExportUrl: () => '/api/v1/quality/golden-samples/export?format=jsonl',
   roleLabel: (role: string) => role,
   sampleStatusLabel: (status: string) => status,
 }))
@@ -82,6 +88,24 @@ beforeEach(() => {
   api.listPendingSamples.mockResolvedValue({ ...paged })
   api.listSampleReviews.mockResolvedValue({ items: [] })
   api.getRetrievalTrace.mockResolvedValue(null)
+  // 体检条：给一份「全空」的统计，让断言只关心工具栏与分页，不被数字干扰
+  api.getGoldenStats.mockResolvedValue({
+    total: 0,
+    approved: 0,
+    by_status: {},
+    by_conclusion: {},
+    by_category: {},
+    coverage: {
+      expected_answer: 0, slots: 0, device_model: 0, trace_id: 0,
+      replay_snapshot_ref: 0, pipeline_version: 0, kb_version: 0, prompt_version: 0,
+    },
+    targets: { with_answer: 20, time_mismatch: 10 },
+    missing_conclusions: [],
+  })
+  api.getRegressionGate.mockResolvedValue({
+    latest: [], last_status: null, consecutive_failures: 0, total: 0, gates: {},
+  })
+  api.getSampleSnapshot.mockResolvedValue({ reference: '', snapshot: null })
 })
 
 afterEach(() => {

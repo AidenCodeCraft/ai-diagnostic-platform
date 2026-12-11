@@ -24,6 +24,7 @@ from app.models.quality.golden_sample import (
     GoldenSample,
     SampleReview,
 )
+from app.models.chat.retrieval_trace import RetrievalTrace
 from app.services.quality.review_policy import (
     STATUS_APPROVED,
     STATUS_IN_REVIEW,
@@ -89,6 +90,9 @@ class GoldenSampleService:
             )
 
         chain = list(required_review_roles(actor_role))
+        # 版本溯源：优先继承来源轨迹的三版本（样本是从那一次真实对话里出的题，
+        # 期望值就是对着当时那套代码/知识库判定的）；没有轨迹才取当前快照。
+        stamp = self._version_stamp_for(trace_id)
         sample = GoldenSample(
             question=question.strip(),
             expected_answer=(expected_answer or "").strip() or None,
@@ -101,6 +105,9 @@ class GoldenSampleService:
             note=note,
             replay_snapshot_ref=replay_snapshot_ref,
             trace_id=trace_id,
+            pipeline_version=stamp["pipeline_version"],
+            kb_version=stamp["kb_version"],
+            prompt_version=stamp["prompt_version"],
             submitted_by=actor_id,
             submitted_at=datetime.now(timezone.utc),
             review_chain=chain,
@@ -114,6 +121,20 @@ class GoldenSampleService:
 
         self.db.add(sample)
         self.db.flush()
+        # 证据快照：日志有 30 天 ILM，不固化则样本过了保留期就无法重放。
+        # 必须在 flush 之后（要样本 id 做对象键），失败不影响落库。
+        if not sample.replay_snapshot_ref:
+            from app.services.quality.replay_snapshot import capture_for_sample
+
+            sample.replay_snapshot_ref = capture_for_sample(
+                self.db,
+                sample_id=sample.id,
+                question=sample.question,
+                kb_expected=sample.kb_expected,
+                slots=sample.slots,
+                trace_id=sample.trace_id,
+            )
+            self.db.flush()
         self._audit(
             sample, actor_id, actor_name, normalize_role(actor_role),
             "submit" if submit else "draft",
@@ -179,6 +200,11 @@ class GoldenSampleService:
         for field, value in applied.items():
             setattr(sample, field, value)
         sample.sample_version = (sample.sample_version or 1) + 1
+        # 期望值被改写 → 溯源必须跟着改，否则样本会挂着「旧代码算出的期望」
+        stamp = self._version_stamp_for(sample.trace_id)
+        sample.pipeline_version = stamp["pipeline_version"]
+        sample.kb_version = stamp["kb_version"]
+        sample.prompt_version = stamp["prompt_version"]
 
         # 任何内容变更都使既有审核失效：回到链路起点重审
         # superseded（已失效）同样走这里——失效样本被改写后要重新进入审核链，
@@ -193,6 +219,22 @@ class GoldenSampleService:
             sample.approved_by = None
             sample.approved_at = None
             sample.submitted_at = datetime.now(timezone.utc)
+
+        # 内容改了，证据必须跟着重拍：旧快照抄的是改之前的章节正文与日志切片，
+        # 留着它比没有更糟——会让人以为证据对得上，实则对不上。
+        if {"question", "kb_expected", "slots"} & set(applied):
+            from app.services.quality.replay_snapshot import capture_for_sample
+
+            refreshed = capture_for_sample(
+                self.db,
+                sample_id=sample.id,
+                question=sample.question,
+                kb_expected=sample.kb_expected,
+                slots=sample.slots,
+                trace_id=sample.trace_id,
+            )
+            if refreshed:
+                sample.replay_snapshot_ref = refreshed
 
         self._audit(sample, actor_id, actor_name, role, "revise", reason=None)
         self.db.commit()
@@ -238,6 +280,20 @@ class GoldenSampleService:
         if new_status == STATUS_APPROVED:
             sample.approved_by = actor_id
             sample.approved_at = datetime.now(timezone.utc)
+            # 生效即定稿：此刻补一次快照，把「最终被批准的期望」连同证据一起冻住。
+            # 早前创建时的快照可能对应着后来被改过的内容，不能代表生效版本。
+            from app.services.quality.replay_snapshot import capture_for_sample
+
+            refreshed = capture_for_sample(
+                self.db,
+                sample_id=sample.id,
+                question=sample.question,
+                kb_expected=sample.kb_expected,
+                slots=sample.slots,
+                trace_id=sample.trace_id,
+            )
+            if refreshed:
+                sample.replay_snapshot_ref = refreshed
 
         self._audit(
             sample, actor_id, actor_name, role,
@@ -424,7 +480,12 @@ class GoldenSampleService:
         return {"items": mine[start:start + page_size], "total": total, "page": page, "page_size": page_size}
 
     def export_approved(self) -> List[Dict[str, Any]]:
-        """导出 CI 用的 approved 样本（不含审核内部字段）。"""
+        """导出 CI 用的 approved 样本（不含审核内部字段）。
+
+        带上三版本与 trace_id：CI 重放出现红灯时，必须能一眼看出「这条样本是在
+        哪套代码、哪版知识库、哪版提示词下定的期望」，否则无法判断是代码退化
+        还是标尺漂移。
+        """
         rows = (
             self.db.query(GoldenSample)
             .filter(GoldenSample.status == STATUS_APPROVED)
@@ -444,6 +505,10 @@ class GoldenSampleService:
                 "device_model": s.device_model,
                 "replay_snapshot_ref": s.replay_snapshot_ref,
                 "sample_version": s.sample_version,
+                "trace_id": s.trace_id,
+                "pipeline_version": s.pipeline_version,
+                "kb_version": s.kb_version,
+                "prompt_version": s.prompt_version,
             }
             for s in rows
         ]
@@ -457,6 +522,28 @@ class GoldenSampleService:
         allowed = STATUS_TRANSITIONS.get(old, ())
         if new not in allowed:
             raise GoldenSampleError(f"非法状态流转：{old} → {new}")
+
+    def _version_stamp_for(self, trace_id: Optional[int]) -> Dict[str, Optional[str]]:
+        """取三版本：有来源轨迹就继承轨迹上的，否则落当前快照。
+
+        继承而不重算的理由：样本的期望结论是出题人**对着当时那次检索结果**写的，
+        把它记成「出题时刻」的版本会让溯源指向错误的代码与知识库。
+        """
+        from app.services.quality.versions import version_stamp
+
+        if trace_id is not None:
+            trace = (
+                self.db.query(RetrievalTrace)
+                .filter(RetrievalTrace.id == trace_id)
+                .first()
+            )
+            if trace is not None and trace.pipeline_version:
+                return {
+                    "pipeline_version": trace.pipeline_version,
+                    "kb_version": trace.kb_version,
+                    "prompt_version": trace.prompt_version,
+                }
+        return version_stamp(self.db)
 
     def _audit(
         self,

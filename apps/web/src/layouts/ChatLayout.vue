@@ -470,9 +470,14 @@ async function selectChat(id: number, options: { navigate?: boolean; silent?: bo
     if (navigate) router.push('/chat')
     setLoadingPhase(id, 'idle')
 
-    // 等待DOM更新后滚动到底部
+    // 等待DOM更新后滚动到底部。用可选方法调用而非直接调用：消息列表组件在
+    // 加载失败/被测试桩替换时不一定会暴露 scrollToBottom，直接调用会在定时器里
+    // 抛出一个无人接的 TypeError（不影响界面，但会污染测试输出）。
     await nextTick()
-    setTimeout(() => msgListRef.value?.scrollToBottom(), 150)
+    setTimeout(() => {
+      const list = msgListRef.value as { scrollToBottom?: () => void } | null
+      if (typeof list?.scrollToBottom === 'function') list.scrollToBottom()
+    }, 150)
   } catch (err: any) {
     console.error('[selectChat] error:', err)
     if (err?.response?.status === 404) {

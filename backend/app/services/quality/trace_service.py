@@ -65,6 +65,12 @@ def record_trace(
 ) -> Optional[RetrievalTrace]:
     """记录一次检索轨迹；失败返回 None，绝不抛异常。"""
     try:
+        # 三版本溯源：只记 pipeline_version 无法区分「代码退化」与「知识库被改」，
+        # 这两者的处置完全不同（改代码 vs 重标样本），所以必须一起记。
+        # 延迟导入：versions 反向依赖本模块的 PIPELINE_VERSION，模块级互相 import
+        # 会成环；调用点导入不影响任何一方。
+        from app.services.quality.versions import kb_version, prompt_version
+
         trace = RetrievalTrace(
             session_id=session_id,
             message_id=message_id,
@@ -80,6 +86,8 @@ def record_trace(
             timings=timings or {},
             conclusion=conclusion,
             pipeline_version=PIPELINE_VERSION,
+            kb_version=kb_version(db),
+            prompt_version=prompt_version(),
         )
         with db.begin_nested():
             db.add(trace)

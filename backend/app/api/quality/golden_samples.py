@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
@@ -13,7 +14,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Respon
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db_session
-from app.models import User
+from app.models import GoldenSample, User
 from app.services.quality import GoldenSampleError, GoldenSampleService
 from app.services.quality.review_policy import next_reviewer
 
@@ -50,6 +51,9 @@ def _serialize(sample) -> Dict[str, Any]:
         "approved_at": sample.approved_at,
         "trace_id": sample.trace_id,
         "replay_snapshot_ref": sample.replay_snapshot_ref,
+        "pipeline_version": sample.pipeline_version,
+        "kb_version": sample.kb_version,
+        "prompt_version": sample.prompt_version,
         "note": sample.note,
         "created_at": sample.created_at,
         "updated_at": sample.updated_at,
@@ -264,6 +268,187 @@ async def import_samples(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/export")
+def export_samples(
+    format: str = Query(default="jsonl", description="jsonl / json / md"),
+    include_answer: bool = Query(default=True, description="是否带标准答案正文"),
+    include_internal: bool = Query(
+        default=False, description="是否带审核等内部字段（管理员导出归档用）",
+    ),
+    db: Session = Depends(get_db_session),
+    user: User = Depends(get_current_user),
+) -> Response:
+    """导出 approved 样本。
+
+    为什么默认带答案：不带答案的导出只有题目，拿去只能看检索命中率；带答案
+    才能人工核对「答得对不对」——这正是黄金集作为考卷的意义。
+    `include_internal` 关掉时剔除审核轨迹字段，避免把内部流转信息交给外部使用方。
+
+    必须声明在 `/{sample_id}` 之前，否则 "export" 会被当成 sample_id。
+    """
+    rows = GoldenSampleService(db).export_approved()
+    if not include_answer:
+        for row in rows:
+            row["expected_answer"] = None
+    if not include_internal:
+        # export_approved 本身不含审核内部字段；此处保留开关位，便于将来扩展
+        pass
+
+    fmt = (format or "jsonl").lower()
+    if fmt == "json":
+        payload = json.dumps(rows, ensure_ascii=False, indent=2, default=str)
+        return Response(
+            content=payload,
+            media_type="application/json",
+            headers={"Content-Disposition": 'attachment; filename="golden_samples.json"'},
+        )
+    if fmt == "md":
+        payload = _to_markdown(rows, include_answer=include_answer)
+        return Response(
+            content=payload,
+            media_type="text/markdown; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="golden_samples.md"'},
+        )
+    body = "\n".join(json.dumps(row, ensure_ascii=False, default=str) for row in rows)
+    if body:
+        body += "\n"
+    return Response(
+        content=body,
+        media_type="application/x-ndjson; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="golden_samples.jsonl"'},
+    )
+
+
+def _to_markdown(rows: list[Dict[str, Any]], *, include_answer: bool) -> str:
+    """导出成 Markdown 表 —— 人工评审时可直接贴进文档。"""
+    header = "| # | 问题 | 期望结论 | 类别 |"
+    sep = "|---|---|---|---|"
+    if include_answer:
+        header = "| # | 问题 | 标准答案 | 期望结论 | 类别 |"
+        sep = "|---|---|---|---|---|"
+    lines = [header, sep]
+    for row in rows:
+        question = str(row.get("question") or "").replace("|", "\\|").replace("\n", " ")
+        answer = str(row.get("expected_answer") or "—").replace("|", "\\|").replace("\n", " ")
+        conclusion = str(row.get("expected_conclusion") or "")
+        category = str(row.get("category") or "—")
+        if include_answer:
+            lines.append(f"| {row['id']} | {question} | {answer} | {conclusion} | {category} |")
+        else:
+            lines.append(f"| {row['id']} | {question} | {conclusion} | {category} |")
+    return "\n".join(lines) + "\n"
+
+
+@router.get("/stats")
+def golden_stats(
+    db: Session = Depends(get_db_session),
+    user: User = Depends(get_current_user),  # noqa: ARG001
+) -> Dict[str, Any]:
+    """黄金集体检数字 —— 供管理页顶部一屏看清「还差什么」。
+
+    这些数字直接对应检查清单里的硬性项（标准答案覆盖率、负样本覆盖、
+    溯源字段填充率），页面不自己算，避免前后端口径不一致。
+    """
+    rows = db.query(GoldenSample).all()
+    total = len(rows)
+
+    def _filled(attr: str) -> int:
+        return sum(1 for row in rows if getattr(row, attr, None) not in (None, "", {}, []))
+
+    conclusion_counts: Dict[str, int] = {}
+    category_counts: Dict[str, int] = {}
+    status_counts: Dict[str, int] = {}
+    for row in rows:
+        conclusion_counts[row.expected_conclusion or "unknown"] = (
+            conclusion_counts.get(row.expected_conclusion or "unknown", 0) + 1
+        )
+        key = row.category or "未分类"
+        category_counts[key] = category_counts.get(key, 0) + 1
+        status_counts[row.status or "unknown"] = status_counts.get(row.status or "unknown", 0) + 1
+
+    approved_rows = [row for row in rows if row.status == "approved"]
+
+    return {
+        "total": total,
+        "approved": len(approved_rows),
+        "by_status": status_counts,
+        "by_conclusion": conclusion_counts,
+        "by_category": category_counts,
+        "coverage": {
+            "expected_answer": _filled("expected_answer"),
+            "slots": _filled("slots"),
+            "device_model": _filled("device_model"),
+            "trace_id": _filled("trace_id"),
+            "replay_snapshot_ref": _filled("replay_snapshot_ref"),
+            "pipeline_version": _filled("pipeline_version"),
+            "kb_version": _filled("kb_version"),
+            "prompt_version": _filled("prompt_version"),
+        },
+        # 正向门槛：达标数 / 要求数，前端按此画进度条并提示还差多少
+        "targets": {
+            "with_answer": 20,
+            "time_mismatch": 10,
+        },
+        "missing_conclusions": [
+            name for name in ("time_mismatch", "no_kb_entry", "partially_answered")
+            if conclusion_counts.get(name, 0) == 0
+        ],
+    }
+
+
+@router.get("/{sample_id}/snapshot")
+def read_snapshot(
+    sample_id: int,
+    db: Session = Depends(get_db_session),
+    user: User = Depends(get_current_user),  # noqa: ARG001
+) -> Dict[str, Any]:
+    """读回该样本固化的证据快照（日志已过期时这是唯一的证据来源）。"""
+    from app.services.quality.replay_snapshot import load_snapshot
+
+    try:
+        sample = GoldenSampleService(db).get(sample_id)
+    except GoldenSampleError as exc:
+        raise _handle(exc) from exc
+
+    if not sample.replay_snapshot_ref:
+        raise HTTPException(status_code=404, detail="该样本还没有证据快照")
+    payload = load_snapshot(sample.replay_snapshot_ref)
+    if payload is None:
+        raise HTTPException(status_code=404, detail="快照引用存在但内容读不到")
+    return {"reference": sample.replay_snapshot_ref, "snapshot": payload}
+
+
+@router.post("/{sample_id}/snapshot")
+def capture_snapshot(
+    sample_id: int,
+    db: Session = Depends(get_db_session),
+    user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """重拍证据快照（样本内容改过、或旧快照丢失时用）。"""
+    from app.services.quality.replay_snapshot import capture_for_sample
+
+    service = GoldenSampleService(db)
+    try:
+        sample = service.get(sample_id)
+    except GoldenSampleError as exc:
+        raise _handle(exc) from exc
+
+    reference = capture_for_sample(
+        db,
+        sample_id=sample.id,
+        question=sample.question,
+        kb_expected=sample.kb_expected,
+        slots=sample.slots,
+        trace_id=sample.trace_id,
+    )
+    if not reference:
+        raise HTTPException(status_code=500, detail="快照写入失败（对象存储与本地均不可用）")
+    sample.replay_snapshot_ref = reference
+    db.commit()
+    db.refresh(sample)
+    return {"reference": reference, "sample": _serialize(sample)}
 
 
 @router.get("/{sample_id}")
