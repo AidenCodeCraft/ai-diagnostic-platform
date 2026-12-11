@@ -63,7 +63,7 @@
 
 **10.** 接通**回归门禁流水线**（P2）。
 
-> **说明**：`regression_runs` 表已建，但记录数为 **0**，说明一次自动回归都还没跑过。黄金集当前"能跑"但"不能拦"，尚未对 PR 形成任何约束力。
+> **说明**：已产出 3 条真实回归记录（`manual` / `deploy-verify` / `slot-fix-verify`，均 passed），指标落在 `regression_runs.metrics`。注意"已跑过"不等于"能拦"：CI 里真正阻断合入的是 `backend/tests/regression/` 的 pytest 断言（阈值来自 `generation_thresholds` 夹具），`regression_runs` 只是事后留痕的台账。
 
 **11.** 现阶段**不建训练集**（P2，属"暂不实施"决策）。
 
@@ -218,8 +218,8 @@
 | `answer_feedback` | 6（helpful 3 / not_helpful 3） | 全为自造测试数据 |
 | `chat_sessions` / `chat_messages` | 4 / 22 | 未经审核，不可直接作训练料 |
 | `golden_samples` | approved 47 / needs_recheck 5 / draft 1 | 已有标准答案字段，内容待填 |
-| `regression_runs` | 1 | 首条记录 20261211T113215Z-c5224d00，status=passed |
-| 检索基线（首条真实回归） | recall@5 = 1.000、MRR = 0.9646 | 门槛 0.85 / 0.70 |
+| `regression_runs` | 3 | 20261211T113215Z-c5224d00（manual）/ 20261211T114253Z-aeca1fa4（deploy-verify）/ 20261211T120732Z-7c1293f5（slot-fix-verify），均 passed |
+| 检索基线（最新回归） | recall@5 = 1.000、MRR = 0.9833 | 门槛 0.85 / 0.70；MRR 首跑 0.9646，重建镜像重载嵌入后 0.9833 |
 | 结论准确率（首条真实回归） | 1.000（40 条 answered 样本） | 修复 #16/#22 后达 100% |
 | 负样本拒答准确率 | 1.000 | 独立指标 `negative_rejection_accuracy` |
 | 训练管线代码 | 无（全仓零命中） | — |
