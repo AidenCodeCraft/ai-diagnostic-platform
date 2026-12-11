@@ -91,13 +91,28 @@ def record_trace(
 
 
 def resolve_conclusion(
-    direct_reply: Optional[str], clarification: Optional[List[Dict[str, Any]]],
+    direct_reply: Optional[str],
+    clarification: Optional[List[Dict[str, Any]]],
+    explicit: Optional[str] = None,
 ) -> str:
-    """由「是否直接回复」和「是否有追问」推出结论分支。
+    """推出本次对话的结论分支。
 
-    用于把一次对话归类到 answered / ask_slot / refused，
-    回归集据此对比 expected_conclusion。
+    优先采用 agent 在返回点显式给出的 `explicit` 结论：仅靠
+    「direct_reply 是否为 None」无法区分 answered / refused / no_kb_entry
+    —— 这三条分支的 direct_reply 都是 None，旧逻辑会把拒答与
+    无知识库条目全部误记成 answered。
+
+    只有在 agent 没有显式结论（如历史调用方、直接构造的单元测试）时，
+    才退回按 direct_reply / clarification 推断的旧口径。
     """
+    if explicit in (
+        CONCLUSION_ANSWERED,
+        CONCLUSION_REFUSED,
+        CONCLUSION_ASK_SLOT,
+        CONCLUSION_TIME_MISMATCH,
+        CONCLUSION_NO_KB,
+    ):
+        return explicit
     if direct_reply is None:
         return CONCLUSION_ANSWERED
     return CONCLUSION_ASK_SLOT if clarification else CONCLUSION_REFUSED

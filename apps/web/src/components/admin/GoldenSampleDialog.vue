@@ -77,13 +77,14 @@
       <!-- 第 3 步：标准答案（人写）+ 结论 / 类别 / 设备 -->
       <div class="form-row">
         <label class="form-label">
-          标准答案 <em v-if="form.expected_conclusion === 'answered'">*</em>
+          标准答案
+          <em v-if="requiresAnswer">*</em>
         </label>
         <el-input v-model="form.expected_answer" type="textarea" :rows="4"
           placeholder="写出正确答案本身（不是「应命中的章节」，也不是解释）。这段话就是回归时的判卷依据。" />
         <div class="form-hint">
-          期望结论为 answered 时必须填：没有标准答案的题无法判定模型答得对不对，<strong>只能由人写</strong>
-          —— 让模型写答案等于模型给自己判卷。
+          期望结论为 answered / partially_answered 时必须填：没有标准答案的题无法判定答得对不对，也无法说清「差在哪一部分」，
+          <strong>只能由人写</strong> —— 让模型写答案等于模型给自己判卷。
         </div>
       </div>
 
@@ -95,7 +96,12 @@
             <el-option label="refused（应拒答）" value="refused" />
             <el-option label="ask_slot（应追问）" value="ask_slot" />
             <el-option label="time_mismatch（时间不符）" value="time_mismatch" />
+            <el-option label="no_kb_entry（知识库无条目）" value="no_kb_entry" />
+            <el-option label="partially_answered（答不全）" value="partially_answered" />
           </el-select>
+          <div v-if="form.expected_conclusion === 'partially_answered'" class="form-hint">
+            应作答但答不全：自动回归只能校验它落在「作答」分支，缺了哪一部分要人在标准答案里写清。
+          </div>
         </div>
         <div class="form-col">
           <label class="form-label">类别</label>
@@ -301,6 +307,12 @@ const manualSection = ref('')
 const categorySource = ref('')
 
 const hasBlocking = computed(() => issues.value.some((i) => i.level === 'blocking'))
+
+// 与后端 ANSWER_REQUIRING_CONCLUSIONS 同口径：这两类都靠标准答案判分，
+// 答不全尤其需要它才能说清「缺了哪一块」。
+const requiresAnswer = computed(() => (
+  form.expected_conclusion === 'answered' || form.expected_conclusion === 'partially_answered'
+))
 
 const categoryHint = computed(() => {
   switch (categorySource.value) {

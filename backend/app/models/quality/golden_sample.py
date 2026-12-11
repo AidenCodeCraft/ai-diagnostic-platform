@@ -31,8 +31,25 @@ STATUS_TRANSITIONS = {
     "needs_recheck": ("approved", "in_review", "superseded"),
 }
 
-# 期望结论四类 —— 负样本必须覆盖，否则只测正样本会严重偏乐观
-EXPECTED_CONCLUSIONS = ("answered", "refused", "ask_slot", "time_mismatch")
+# 期望结论六类 —— 负样本必须覆盖，否则只测正样本会严重偏乐观。
+# `no_kb_entry` 与 `refused` 不是一回事：前者是「知识库里确实没有这条，系统如
+# 实说没有」，后者是「输入无效/域外，系统主动挡下」。生产链路自 no_kb_entry 引入
+# 后两者并存，金标若只写 refused，重放时真实的 no_kb_entry 会被记成失败。
+#
+# `partially_answered`：答了，但没答全（问了三件事只答了两件）。它与 answered 的
+# 区别只在**答案正文的完整度**，不在系统分支——所以自动回归只能校验「它必须落在
+# answered，不能被拒答」，完整度这一维必须由人工批注（见 expected_answer 旁的
+# 说明）。把它单列出来的价值是：让「答不全」在人工评分里可被计数，而不是混进
+# answered 里被当成满分。
+#
+# `wrong_doc_retrieved` **不在此列**：它不是「这题的正确答案应该是什么行为」，而是
+# 「这一次跑错了、错在哪」——属于失败归因，是答卷批注而非考卷。而且它与 recall@5
+# 表达的是同一件事（命中了错误文档 = 没命中期望文档），塞进结论枚举等于同一信息
+# 记两处，迟早不一致。失败归因写在回归报告的 `failure_reasons` 里。
+EXPECTED_CONCLUSIONS = (
+    "answered", "refused", "ask_slot", "time_mismatch", "no_kb_entry",
+    "partially_answered",
+)
 
 
 class GoldenSample(Base):
@@ -60,7 +77,7 @@ class GoldenSample(Base):
     # 诊断剧本（KnowledgeDiagnosisProfile.log_patterns / log_keywords）重复。
     # 新流程由章节自动带出、只读展示，不再让用户手写。
     log_expected = Column(JSON, nullable=True)
-    # answered / refused / ask_slot / time_mismatch
+    # answered / refused / ask_slot / time_mismatch / no_kb_entry / partially_answered
     expected_conclusion = Column(String(24), nullable=False, default="answered")
 
     category = Column(String(64), nullable=True, index=True)        # 现象类别（覆盖矩阵用）

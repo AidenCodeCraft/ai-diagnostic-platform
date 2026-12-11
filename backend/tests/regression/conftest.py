@@ -59,3 +59,21 @@ def thresholds() -> Dict[str, float]:
         "recall_at_5": float(os.getenv("REGRESSION_RECALL_AT_5", "0.85")),
         "mrr": float(os.getenv("REGRESSION_MRR", "0.70")),
     }
+
+
+@pytest.fixture(scope="session")
+def generation_thresholds() -> Dict[str, float]:
+    """生成侧回归的门槛（结论分支准确率）。
+
+    起始值按现有 approved 集的实测值定，并且**只允许上调**：这套指标
+    在样本很少时天然接近 1.0，一上来就把门槛钉在 0.95 会让真正的问题
+    （正样本掉进追问分支）被概括成一个数字。正样本的严格断言另有用例。
+
+    `negative_rejection_accuracy` 单独设门槛，固定为 1.0 且不随环境变量放宽：
+    负样本被「技术性作答」是本系统最严重的失效形态 —— 用户会拿到一段语气
+    笃定、内容无据的诊断，比直接拒答危险得多。这条闸门不容许任何折扣。
+    """
+    return {
+        "conclusion_accuracy": float(os.getenv("REGRESSION_CONCLUSION_ACCURACY", "0.90")),
+        "negative_rejection_accuracy": 1.0,
+    }

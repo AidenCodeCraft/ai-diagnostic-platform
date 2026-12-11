@@ -50,7 +50,14 @@ LEGACY_SLOT_KEYS = {"time_beijing": "time", "has_attachment": "attachment"}
 # 不应出现在新样本里的键：log_expected 已废弃，log_id 属轨迹内部字段
 DEPRECATED_SLOT_KEYS = ("log_id",)
 
-VALID_CONCLUSIONS = ("answered", "refused", "ask_slot", "time_mismatch")
+VALID_CONCLUSIONS = (
+    "answered", "refused", "ask_slot", "time_mismatch", "no_kb_entry",
+    "partially_answered",
+)
+
+# 这几类都要求题面自带标准答案：判「对没对」与判「差了哪一块」都离不开它。
+# partially_answered 尤其需要——没有参考答案就没法说「缺的是哪一部分」。
+ANSWER_REQUIRING_CONCLUSIONS = ("answered", "partially_answered")
 
 
 def normalize_slots(raw: Optional[Any]) -> Tuple[Dict[str, Any], List[str]]:
@@ -328,9 +335,10 @@ def validate_payload(
             f"期望结论必须是 {VALID_CONCLUSIONS} 之一")
 
     expected_answer = (payload.get("expected_answer") or "").strip()
-    if conclusion == "answered" and not expected_answer:
+    if conclusion in ANSWER_REQUIRING_CONCLUSIONS and not expected_answer:
         add("blocking", "expected_answer", "ANSWER_REQUIRED",
-            "期望结论为 answered 时必须填写标准答案：没有答案的题无法判定回答对错")
+            "期望结论为 answered/partially_answered 时必须填写标准答案："
+            "没有答案的题无法判定回答对错，也无法看出「差在哪一部分」")
 
     slots, slot_warnings = normalize_slots(payload.get("slots"))
     for message in slot_warnings:

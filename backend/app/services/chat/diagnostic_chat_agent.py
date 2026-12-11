@@ -40,6 +40,12 @@ from app.services.chat.query_preprocessor import (
     process_multi_query,
     split_query_units,
 )
+from app.services.quality.trace_service import (
+    CONCLUSION_ANSWERED,
+    CONCLUSION_ASK_SLOT,
+    CONCLUSION_NO_KB,
+    CONCLUSION_REFUSED,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -155,6 +161,12 @@ class DiagnosticChatAgent:
         self.image_evidence: List[Dict[str, Any]] = list(
             (log_context or {}).get("image_evidence") or []
         )
+        # 本次对话的结论分支（answered / refused / ask_slot / no_kb_entry）。
+        # 由 enrich_messages 的各出口显式赋值，供检索轨迹落库与回归比对使用：
+        # 只靠「direct_reply 是否为 None」无法区分 answered / refused / 无知识库。
+        self.conclusion: Optional[str] = None
+        # 前置闸门的裁决明细（kind / reason），供检索轨迹落库与回归报告引用。
+        self.gate_decision: Optional[Dict[str, Any]] = None
 
     # ==================================================================
     # Pipeline Entry
@@ -184,6 +196,7 @@ class DiagnosticChatAgent:
         # Stage 1: 输入清洗
         cleaned = self._sanitize(user_message)
         if self._should_refuse(cleaned):
+            self.conclusion = CONCLUSION_REFUSED
             return self._build_refusal_response(existing_messages, cleaned), None
 
         # Stage 2: 问题分析（提取实体和子问题）
@@ -195,6 +208,12 @@ class DiagnosticChatAgent:
             # 先尝试检索知识库
             knowledge_context, _ = self._retrieve_knowledge(cleaned, analysis)
 
+            # 前置闸门：域外 / 能力询问 / 材料指代——必须在「有匹配就当能答」
+            # 之前裁决，否则检索到的无关章节会把问题带进 RAG 模式答非所问。
+            gated = self._apply_domain_gate(cleaned, analysis, existing_messages, log_analysis)
+            if gated is not None:
+                return gated
+
             if not knowledge_context:
                 # 先尝试槽位化反问（设备/城市/版本等），信息不足时引导用户补充
                 try:
@@ -205,6 +224,7 @@ class DiagnosticChatAgent:
                     if questions:
                         self.clarification_questions = [q.to_dict() for q in questions]
                         reply = build_clarification_reply(questions)
+                        self.conclusion = CONCLUSION_ASK_SLOT
                         return (
                             existing_messages + [{"role": "assistant", "content": reply}],
                             reply,
@@ -216,6 +236,7 @@ class DiagnosticChatAgent:
                 try:
                     proactive_llm = analyze_and_ask_with_llm(cleaned, existing_messages)
                     if proactive_llm.get("should_ask") and proactive_llm.get("response"):
+                        self.conclusion = CONCLUSION_ASK_SLOT
                         return (
                             existing_messages + [
                                 {"role": "assistant", "content": proactive_llm["response"]}
@@ -231,6 +252,7 @@ class DiagnosticChatAgent:
                     use_llm=False,
                 )
                 if proactive_response:
+                    self.conclusion = CONCLUSION_ASK_SLOT
                     return (
                         existing_messages + [
                             {"role": "assistant", "content": proactive_response}
@@ -239,6 +261,7 @@ class DiagnosticChatAgent:
                     )
 
                 # 无匹配也无追问 → 走无知识库模式（需要 LLM 生成回复）
+                self.conclusion = CONCLUSION_NO_KB
                 return self._assemble_chat_mode(
                     existing_messages, cleaned_input=cleaned,
                     analysis=analysis,
@@ -250,6 +273,7 @@ class DiagnosticChatAgent:
                 if ambiguous:
                     return ambiguous
                 # 知识库有匹配 → 直接走严格 RAG 模式（跳过追问，需要 LLM）
+                self.conclusion = CONCLUSION_ANSWERED
                 return self._assemble_rag_mode(
                     existing_messages, cleaned_input=cleaned,
                     knowledge_context=knowledge_context,
@@ -259,18 +283,25 @@ class DiagnosticChatAgent:
         # Stage 3: 始终检索知识库（references 存入 self.references 供外层读取）
         knowledge_context, _ = self._retrieve_knowledge(cleaned, analysis)
 
+        # 前置闸门：非诊断问句（0 分）走的就是这条路，域外闲聊在这里被挡住。
+        gated = self._apply_domain_gate(cleaned, analysis, existing_messages, log_analysis)
+        if gated is not None:
+            return gated
+
         # Stage 4: Prompt 组装
         # 关键：是否走严格 RAG 取决于「知识库有没有匹配」，不取决于关键词分类
         if knowledge_context:
             ambiguous = self._maybe_ask_ambiguity(cleaned, existing_messages)
             if ambiguous:
                 return ambiguous
+            self.conclusion = CONCLUSION_ANSWERED
             return self._assemble_rag_mode(
                 existing_messages, cleaned_input=cleaned,
                 knowledge_context=knowledge_context,
                 log_analysis=log_analysis,
             ), None
         else:
+            self.conclusion = CONCLUSION_NO_KB
             return self._assemble_chat_mode(
                 existing_messages, cleaned_input=cleaned,
                 analysis=analysis,
@@ -311,6 +342,55 @@ class DiagnosticChatAgent:
             if re.match(pattern, text, re.IGNORECASE):
                 return True
         return False
+
+    # ==================================================================
+    # Stage 1.5: 前置闸门（域外 / 能力询问 / 材料指代）
+    # ==================================================================
+
+    def _apply_domain_gate(
+        self,
+        cleaned: str,
+        analysis: Dict[str, Any],
+        existing_messages: List[Dict[str, str]],
+        log_analysis: Optional[Dict[str, Any]],
+    ) -> Optional[tuple[List[Dict[str, str]], Optional[str]]]:
+        """三条闸门裁决；命中则返回 (messages, 直接回复文本)，未命中返回 None。
+
+        为什么返回 direct_reply 而不是交给 LLM：拒答与追问都不需要「重组知识库
+        内容」，交给 LLM 只会给它自由发挥的口子，且措辞会随模型漂移。
+        """
+        try:
+            from app.services.chat import domain_gate
+
+            decision = domain_gate.evaluate(
+                cleaned,
+                analysis,
+                self.references,
+                has_evidence=bool(log_analysis or self.image_evidence),
+            )
+        except Exception:
+            # 闸门是新增的旁路能力，任何异常都不该让整条管道失败
+            logger.debug("[_apply_domain_gate] gate skipped", exc_info=True)
+            return None
+
+        if decision is None:
+            return None
+
+        self.conclusion = decision.conclusion
+        self.gate_decision = {
+            "kind": decision.kind,
+            "reason": decision.reason,
+            "conclusion": decision.conclusion,
+        }
+        logger.info(
+            "[_apply_domain_gate] blocked: kind=%s conclusion=%s reason=%s",
+            decision.kind, decision.conclusion, decision.reason,
+        )
+        reply = decision.reply
+        return (
+            existing_messages + [{"role": "assistant", "content": reply}],
+            reply,
+        )
 
     # ==================================================================
     # Stage 2: 问题分析
@@ -668,6 +748,7 @@ class DiagnosticChatAgent:
             )
             self.clarification_questions = [question.to_dict()]
             reply = build_clarification_reply([question])
+            self.conclusion = CONCLUSION_ASK_SLOT
             return (
                 existing_messages + [{"role": "assistant", "content": reply}],
                 reply,

@@ -4,12 +4,15 @@ import client from './client'
 export interface GoldenSample {
   id: number
   question: string
-  /** 标准答案正文 —— 只有人能写；期望结论为 answered 时必须有 */
+  /** 标准答案正文 —— 只有人能写；期望结论为 answered / partially_answered 时必须有 */
   expected_answer: string | null
   slots: Record<string, unknown> | null
   kb_expected: Array<{ doc_id?: number; section?: string; pk?: string }> | null
   log_expected: Record<string, unknown> | null
-  expected_conclusion: 'answered' | 'refused' | 'ask_slot' | 'time_mismatch' | string
+  expected_conclusion:
+    | 'answered' | 'refused' | 'ask_slot' | 'time_mismatch' | 'no_kb_entry'
+    | 'partially_answered'
+    | string
   category: string | null
   device_model: string | null
   status: 'draft' | 'in_review' | 'approved' | 'rejected' | 'superseded' | 'needs_recheck' | string

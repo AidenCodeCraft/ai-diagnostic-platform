@@ -89,6 +89,21 @@ def test_validate_blocks_answered_without_answer(db_session):
     assert "ANSWER_REQUIRED" in codes
 
 
+def test_validate_blocks_partially_answered_without_answer(db_session):
+    """答不全同样必须有标准答案 —— 没有参考答案就无从说「缺了哪一块」。
+
+    这与 answered 共用一条规则（`ANSWER_REQUIRING_CONCLUSIONS`），因为判定
+    完整度的唯一依据就是标准答案本身；允许它留空等于把「答不全」变成不可复核
+    的主观标签。
+    """
+    report = validate_payload(
+        db_session,
+        payload={"question": "L10 黑屏怎么办", "expected_conclusion": "partially_answered"},
+    )
+    assert report["ok"] is False
+    assert "ANSWER_REQUIRED" in {i["code"] for i in report["issues"] if i["level"] == "blocking"}
+
+
 def test_validate_allows_refused_without_answer(db_session):
     """负样本（refused）本来就没有答案，不该被 ANSWER_REQUIRED 挡住。"""
     report = validate_payload(

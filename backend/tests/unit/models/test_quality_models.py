@@ -40,8 +40,23 @@ def test_status_transitions_are_consistent():
 
 
 def test_expected_conclusions_cover_negative_cases():
-    """必须有拒答/追问/时间错配三类负样本口径，只测 answered 会偏乐观。"""
-    assert set(EXPECTED_CONCLUSIONS) == {"answered", "refused", "ask_slot", "time_mismatch"}
+    """必须有拒答/追问/时间错配三类负样本口径，只测 answered 会偏乐观。
+
+    `no_kb_entry` 单列一支：它回答的是「知识库里确实没有这条」，与「输入无效被
+    挡下」（refused）是两种不同的用户结局，混在一起会让回归看不出究竟是哪一侧
+    出了问题。
+
+    `partially_answered` 单列一支：它与 answered 的系统分支相同、差别只在答案
+    完整度，自动回归只能校验它没被拒答，完整度靠人批注。
+
+    `wrong_doc_retrieved` **故意不在此列**：它是失败归因（这次跑错了、错在哪），
+    不是期望结论（这题该有什么结局）。混进来等于把考卷和答卷批注写在同一栏。
+    """
+    assert set(EXPECTED_CONCLUSIONS) == {
+        "answered", "refused", "ask_slot", "time_mismatch", "no_kb_entry",
+        "partially_answered",
+    }
+    assert "wrong_doc_retrieved" not in EXPECTED_CONCLUSIONS
 
 
 def test_trace_and_sample_roundtrip(db_session):

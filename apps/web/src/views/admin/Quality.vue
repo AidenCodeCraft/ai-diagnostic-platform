@@ -516,6 +516,8 @@ function conclusionLabel(value: string): string {
     case 'refused': return '应拒答'
     case 'ask_slot': return '应追问'
     case 'time_mismatch': return '时间不符'
+    case 'no_kb_entry': return '知识库无条目'
+    case 'partially_answered': return '答不全'
     default: return value
   }
 }

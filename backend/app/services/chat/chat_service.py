@@ -508,13 +508,20 @@ class ChatService:
 
             clarification = getattr(agent, "clarification_questions", None)
             evidence = getattr(agent, "log_evidence", None) or {}
+            # 前置闸门的裁决明细挂到 timings 里，而不是新开一列：
+            # 轨迹表不为「为什么被拒答」再长一列，且这段信息只用于回溯定位。
+            gate = getattr(agent, "gate_decision", None)
             record_trace(
                 self.db,
                 session_id=session_id,
                 question=content,
                 references=getattr(agent, "references", None),
                 clarification=clarification,
-                conclusion=resolve_conclusion(direct_reply, clarification),
+                conclusion=resolve_conclusion(
+                    direct_reply, clarification,
+                    explicit=getattr(agent, "conclusion", None),
+                ),
+                timings={"gate": gate} if gate else None,
                 log_id=getattr(agent, "log_id", None),
                 log_patterns={"patterns": evidence.get("patterns") or []} if evidence else None,
                 log_blocks=(evidence.get("locate") or None) if evidence else None,
