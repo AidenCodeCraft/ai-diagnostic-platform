@@ -48,6 +48,19 @@ function Step([string]$message) {
     Write-Host ">>> $message" -ForegroundColor Cyan
 }
 
+# PowerShell 5.1 的坑：`$ErrorActionPreference = "Stop"` 会把原生命令写到 stderr
+# 的内容包装成 NativeCommandError 并**立即终止脚本**。而 `docker compose build`
+# 把每一步进度（`Image deploy-backend Building` 等）写到 stderr —— 属于正常输出，
+# 于是构建明明成功，脚本却在第 3/4 步报 "镜像构建失败" 退出。
+# 原生命令的成败只能看 $LASTEXITCODE，所以这里临时降级 ErrorActionPreference，
+# 用完立刻还原，避免把 -Stop 的其它好处一起丢掉。
+function Invoke-Native {
+    param([scriptblock]$Command)
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try { & $Command } finally { $ErrorActionPreference = $previous }
+}
+
 # ── 1. HF_CACHE_DIR 必填 ────────────────────────────────────────────────────
 # 不设默认值：用「猜一个目录」代替报错，等于把模型加载失败推给几小时后的检索
 # 质量下降。宁可现在退出。
@@ -131,7 +144,7 @@ try {
         default { @($Only) }
     }
 
-    & docker compose build @services
+    Invoke-Native { & docker compose build @services }
     if ($LASTEXITCODE -ne 0) {
         Fail "镜像构建失败（见上方构建日志）"
     }
@@ -146,7 +159,7 @@ try {
     # ── 4. 重启 ────────────────────────────────────────────────────────────
     Step "4/4 重启容器"
 
-    & docker compose up -d --no-build @services
+    Invoke-Native { & docker compose up -d --no-build @services }
     if ($LASTEXITCODE -ne 0) {
         Fail "docker compose up 失败"
     }
