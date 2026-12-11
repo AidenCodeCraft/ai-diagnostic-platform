@@ -64,6 +64,52 @@ def test_extract_phenomenon():
     assert extract_phenomenon("一切正常") is None
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "车辆偏离线路了怎么排查",   # 含「离线」子串但是路径问题
+        "车辆偏离航线后报警",
+        "信号强度突然变差",
+        "报警灯一直闪",
+    ],
+)
+def test_extract_phenomenon_ignores_compound_false_positives(text):
+    """「偏离线路」这类复合词里的子串不能被当成故障现象。
+
+    真实缺陷：全库 53 条题面回填时，「车辆偏离线路了怎么排查」被抽成
+    phenomenon=离线 —— 偏离线路是路径问题，离线是通信问题，两个故障域
+    完全不同，脏数据会把后续追问与检索一起带偏。
+    """
+    assert extract_phenomenon(text) != "离线"
+
+
+def test_extract_phenomenon_still_finds_real_cases_next_to_compounds():
+    """挖掉复合词不能连累同句里的真实现象。"""
+    assert extract_phenomenon("车辆偏离线路然后设备黑屏了") == "黑屏"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "进入具体限速区域后限速没有变化",   # 「区」是量词，不是行政区
+        "需要区分两个版本",
+        "某区段内限速异常",
+    ],
+)
+def test_extract_city_rejects_measure_word_suffixes(text):
+    """「区域 / 区分 / 区段」里的「区」不是地名后缀。
+
+    真实缺陷：兜底正则 `(2~4 字)(市|区|县)` 把「进入具体限速区域」抽成
+    城市「具体限速」。
+    """
+    assert extract_city(text) is None
+
+
+def test_extract_city_keeps_real_suffix_forms():
+    assert extract_city("车辆在佛山市顺德区抛锚") == "佛山"
+    assert extract_city("临武县的设备离线") == "临武"
+
+
 def test_extract_slots_complete():
     result = extract_slots(
         "深圳 L10 设备 2026-08-02 14:22 开始黑屏",

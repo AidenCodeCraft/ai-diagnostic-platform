@@ -46,6 +46,17 @@ PHENOMENON_KEYWORDS = (
     "乱码", "丢失", "不完整", "不同步",
 )
 
+# 含现象词、但整体语义不是该现象的固定复合词。抽取前先挖掉这些片段，
+# 避免「偏离线路」命中「离线」这类子串误报。
+PHENOMENON_COMPOUND_EXCLUSIONS = (
+    "偏离线路",      # 路径问题，不是通信离线
+    "偏离航线",
+    "断开连接",      # 「断网」的近义复述，命中「开」无意义
+    "信号强度",      # 讨论指标本身，不是"信号弱"这个故障
+    "报警灯",        # 硬件指示灯，不是"报警"这个业务事件
+    "报警器",
+)
+
 # 时间：绝对格式
 _ABS_TIME_PATTERNS = (
     re.compile(r"(?P<y>20\d{2})[-/年](?P<m>\d{1,2})[-/月](?P<d>\d{1,2})日?\s*(?P<H>\d{1,2})[:：点时](?P<M>\d{1,2})"),
@@ -154,8 +165,14 @@ def extract_city(text: str, *, cities: Optional[tuple] = None) -> Optional[str]:
     for city in cities or DEFAULT_CITIES:
         if city in text:
             return city
-    # 兜底：「XX市 / XX区 / XX县」写法，取 2~4 字前缀
-    match = re.search(r"([\u4e00-\u9fa5]{2,4})(?:市|区|县)", text)
+    # 兜底：「XX市 / XX区 / XX县」写法，取 2~4 字前缀。
+    # 必须排除「限速区域/范围/间接/区分」这类把「区」当量词的复合词，
+    # 否则「进入具体限速区域」会被抽成城市「具体限速」——现实中它只是个
+    # 中性方位词，回填进 slots.city 就是脏数据。
+    match = re.search(
+        r"([\u4e00-\u9fa5]{2,4})(?:市|区|县)(?!域|间|分|别|段|块|间)",
+        text,
+    )
     return match.group(1) if match else None
 
 
@@ -175,7 +192,15 @@ def extract_device(text: str) -> Optional[str]:
 
 def extract_phenomenon(text: str) -> Optional[str]:
     text = text or ""
-    hits = [word for word in PHENOMENON_KEYWORDS if word in text]
+    # 先挖掉「含现象词但本身不是现象」的复合词。
+    # 真实反例：「车辆偏离线路了」里有子串「离线」，被抽成 phenomenon=离线 ——
+    # 偏离线路是路径问题，离线是通信问题，两个故障域完全不同，回填进
+    # slots.phenomenon 会把后续追问与检索都带偏。
+    masked = text
+    for compound in PHENOMENON_COMPOUND_EXCLUSIONS:
+        if compound in masked:
+            masked = masked.replace(compound, "\u0000" * len(compound))
+    hits = [word for word in PHENOMENON_KEYWORDS if word in masked]
     if hits:
         # 取最短的命中词作为规范化标签，完整描述留给模型
         return sorted(hits, key=len)[0]

@@ -48,16 +48,28 @@ def _best_trace(db, question: str) -> Optional[RetrievalTrace]:
     )
 
 
-def _slots_for(sample: GoldenSample) -> Dict[str, Any]:
+def _slots_for(
+    sample: GoldenSample,
+    *,
+    resync: bool = False,
+) -> Dict[str, Any]:
     """按生产口径从问题文本抽槽位；已有值不覆盖，只补缺。
 
     `has_attachment` 取现有 slots 里的 attachment（存量样本多为日志类提问，
     业务上确实带附件），缺省 False —— 宁可标「无附件」也不替用户假设。
+
+    `resync=True` 时不信任已有槽位值、按当前规则整条重算。只在确认该行
+    「槽位是人填的」为假时使用：存量 52 条的 `updated_at` 完全一致（同一批
+    脚本一次写入），故其中「已有值」全部是旧规则产出，不是人工标注 ——
+    旧规则把「车辆偏离线路」抽成 phenomenon=离线、「进入具体限速区域」
+    抽成 city=具体限速，靠补缺永远洗不掉这两条脏值。
     """
     existing = dict(sample.slots or {})
     attached = bool(existing.get("attachment", False))
     extraction = extract_slots(sample.question or "", has_attachment=attached)
     merged = dict(extraction.slots)
+    if resync:
+        return merged
     # 已有非空值优先（人填的比规则抽的准）
     for key, value in existing.items():
         if value not in (None, "", []):
@@ -67,7 +79,36 @@ def _slots_for(sample: GoldenSample) -> Dict[str, Any]:
     return merged
 
 
-def backfill(commit: bool = False, limit: Optional[int] = None) -> List[Dict[str, Any]]:
+def _is_empty_slot(value: Any) -> bool:
+    """单个槽位值是否算「空」。
+
+    坑一：`{"city": null, ...}` 这样的全校举空壳是非空字典，`if not slots` 为 False。
+    坑二：`attachment` 是布尔，`False not in (None, "", [], {})` 居然为 True ——
+    因为 `False == 0` 但 `False == None` 不成立、`False == ""` 不成立，于是 False
+    被当成「有值」。早期统计因此把 47 条全空样本报成「47/47 已填充」。
+    所以必须显式把 `False` 也判为空。
+    """
+    if value is None or value is False:
+        return True
+    if isinstance(value, str):
+        return not value.strip()
+    if isinstance(value, (list, tuple, dict, set)):
+        return not value
+    return False
+
+
+def _has_real_slot_value(slots: Optional[Dict[str, Any]]) -> bool:
+    """槽位字典「有值」的判据是**内有实值**，不是字典非空。"""
+    if not isinstance(slots, dict):
+        return False
+    return any(not _is_empty_slot(value) for value in slots.values())
+
+
+def backfill(
+    commit: bool = False,
+    limit: Optional[int] = None,
+    resync_slots: bool = False,
+) -> List[Dict[str, Any]]:
     db = SessionLocal()
     report: List[Dict[str, Any]] = []
     try:
@@ -108,13 +149,22 @@ def backfill(commit: bool = False, limit: Optional[int] = None) -> List[Dict[str
                     changes[key] = value
 
             # ── 2. 槽位与设备型号 ─────────────────────────
-            if not sample.slots:
+            if resync_slots:
+                # 整条重算，和现值不同才写（避免无意义 diff 刷 updated_at）
+                candidate = _slots_for(sample, resync=True)
+                if candidate != (sample.slots or {}):
+                    changes["slots"] = candidate
+            elif not _has_real_slot_value(sample.slots):
                 slots = _slots_for(sample)
-                if slots:
+                if _has_real_slot_value(slots):
                     changes["slots"] = slots
-            if not sample.device_model:
-                device = (sample.slots or {}).get("device") or _slots_for(sample).get("device")
-                if device:
+            if not sample.device_model or resync_slots:
+                device = (
+                    (changes.get("slots") or {}).get("device")
+                    or (sample.slots or {}).get("device")
+                    or _slots_for(sample).get("device")
+                )
+                if device and device != sample.device_model:
                     changes["device_model"] = device
 
             # ── 3. 证据快照 ───────────────────────────────
@@ -156,9 +206,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="黄金集存量回填（溯源/快照/槽位）")
     parser.add_argument("--commit", action="store_true", help="真正写库；缺省只预演")
     parser.add_argument("--limit", type=int, default=None, help="只处理前 N 条（排障用）")
+    parser.add_argument(
+        "--resync-slots",
+        action="store_true",
+        help="按当前抽取规则整条重算 slots（用于洗掉旧规则写下的脏值）",
+    )
     args = parser.parse_args(argv)
 
-    report = backfill(commit=args.commit, limit=args.limit)
+    report = backfill(commit=args.commit, limit=args.limit, resync_slots=args.resync_slots)
     total_changed = sum(1 for row in report if row["changes"])
     print(f"{'已写入' if args.commit else '预演'}：扫描 {len(report)} 条，需变更 {total_changed} 条")
     for row in report:
