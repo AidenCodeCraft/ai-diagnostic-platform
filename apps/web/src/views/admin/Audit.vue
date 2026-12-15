@@ -97,7 +97,7 @@
 
     <!-- 查看：与「对话内容」一致，右侧滑出页面内详情区（不使用弹窗） -->
     <AdminDetailDrawer v-model="viewVisible" title="审核详情" :subtitle="viewSubtitle"
-      storage-key="dsh:auditDetailDrawerWidth" :loading="viewLoading" :preferred-width="720" @closed="onViewClosed">
+      :storage-key="CONVERSATION_DRAWER_WIDTH_KEY" :loading="viewLoading" chat-layout @closed="onViewClosed">
       <template v-if="current">
         <div class="detail-meta">
           <span>类型：{{ current.type_label || '—' }}</span>
@@ -223,6 +223,7 @@ import {
 import { renderMarkdown } from '@/utils/markdown'
 import { formatUtcDateTime } from '@/utils/format'
 import { COL_BASE, absorbMax, layoutColumns } from '@/utils/tableLayout'
+import { CONVERSATION_DRAWER_WIDTH_KEY } from '@/utils/drawerWidth'
 import { useTableWidth } from '@/composables/useTableWidth'
 import AdminDetailDrawer from '@/components/admin/AdminDetailDrawer.vue'
 

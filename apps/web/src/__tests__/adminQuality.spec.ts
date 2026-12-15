@@ -46,12 +46,24 @@ const stubs = {
     emits: ['update:modelValue', 'tab-change'],
     template:
       '<div class="stub-tabs"><slot />' +
+      '<button class="stub-tab-mine" @click="$emit(\'update:modelValue\', \'mine\'); $emit(\'tab-change\', \'mine\')">mine</button>' +
+      '<button class="stub-tab-pending" @click="$emit(\'update:modelValue\', \'pending\'); $emit(\'tab-change\', \'pending\')">pending</button>' +
+      '<button class="stub-tab-recheck" @click="$emit(\'update:modelValue\', \'recheck\'); $emit(\'tab-change\', \'recheck\')">recheck</button>' +
       '<button class="stub-tab-all" @click="$emit(\'update:modelValue\', \'all\'); $emit(\'tab-change\', \'all\')">all</button>' +
       '</div>',
   },
-  'el-tab-pane': { props: ['label', 'name'], template: '<div class="stub-pane"><slot /></div>' },
-  'el-table': { template: '<div class="stub-table"><slot /></div>' },
-  'el-table-column': { template: '<div class="stub-column" />' },
+  'el-tab-pane': {
+    props: ['label', 'name'],
+    template: '<div class="stub-pane" :data-pane="name" :data-label="label"><slot /></div>',
+  },
+  'el-table': {
+    props: ['data'],
+    template: '<div class="stub-table" :data-rows="data ? data.length : 0"><slot /></div>',
+  },
+  'el-table-column': {
+    props: ['label', 'prop'],
+    template: '<div class="stub-column" :data-label="label" :data-prop="prop" />',
+  },
   'el-dropdown': { template: '<div class="stub-dropdown"><slot /></div>' },
   'el-dropdown-menu': { template: '<div><slot /></div>' },
   'el-dropdown-item': { template: '<div class="stub-dropdown-item"><slot /></div>' },
@@ -133,16 +145,19 @@ describe('黄金集页面搜索与筛选', () => {
     vi.useFakeTimers()
     const wrapper = mountQuality()
     await flushPromises()
-    api.listPendingSamples.mockClear()
+    // 默认页签是排在最前的「我创建」，搜索带 mine + 当前状态分类
+    api.listGoldenSamples.mockClear()
 
     await wrapper.find('input.stub-input').setValue('黑屏')
     await vi.advanceTimersByTime(1200)
     await flushPromises()
 
-    expect(api.listPendingSamples).toHaveBeenCalledWith({
+    expect(api.listGoldenSamples).toHaveBeenCalledWith({
       page: 1,
       page_size: 10,
       keyword: '黑屏',
+      mine: true,
+      status: undefined,
     })
   })
 
@@ -150,7 +165,7 @@ describe('黄金集页面搜索与筛选', () => {
     const wrapper = mountQuality()
     await flushPromises()
 
-    // 默认「待我审核」tab 的工具条里不显示状态筛选（新增弹窗内的下拉不算）
+    // 默认「我创建」tab 的工具条里不显示状态筛选（新增弹窗内的下拉不算）
     expect(wrapper.find('.quality-toolbar .stub-select').exists()).toBe(false)
 
     await wrapper.find('.stub-tab-all').trigger('click')
@@ -201,5 +216,66 @@ describe('黄金集页面搜索与筛选', () => {
       page: 1,
       page_size: 10,
     })
+  })
+})
+
+describe('黄金集「我创建」页签与统一列', () => {
+  it('「我创建」位于「待我审核」之前，并包含全部状态分类', async () => {
+    const wrapper = mountQuality()
+    await flushPromises()
+
+    const panes = wrapper.findAll('.stub-pane')
+    const labels = panes.map((p) => p.attributes('data-label'))
+    // 待我审核标签带数量后缀，按前缀判断顺序
+    expect(labels[0]).toBe('我创建')
+    expect(labels[1]).toMatch(/^待我审核/)
+    expect(labels.slice(2)).toEqual(['待复核', '全部样本'])
+
+    const minePane = wrapper.find('.stub-pane[data-pane="mine"]')
+    const statusLabels = minePane.findAll('.mine-status-btn').map((n) => n.text())
+    expect(statusLabels).toEqual(['全部', '草稿', '审核中', '已生效', '待复核', '已驳回', '已失效'])
+  })
+
+  it('默认拉取当前登录用户创建的样本（mine=true），切状态分类重新按状态取数', async () => {
+    const wrapper = mountQuality()
+    await flushPromises()
+
+    expect(api.listGoldenSamples).toHaveBeenCalledWith({
+      mine: true,
+      status: undefined,
+      keyword: undefined,
+      page: 1,
+      page_size: 10,
+    })
+
+    api.listGoldenSamples.mockClear()
+    const minePane = wrapper.find('.stub-pane[data-pane="mine"]')
+    const draftBtn = minePane.findAll('.mine-status-btn').find((n) => n.text() === '草稿')
+    await draftBtn!.trigger('click')
+    await flushPromises()
+
+    expect(api.listGoldenSamples).toHaveBeenLastCalledWith({
+      mine: true,
+      status: 'draft',
+      keyword: undefined,
+      page: 1,
+      page_size: 10,
+    })
+  })
+
+  it('四个页签表格列统一，仅「待我审核」额外有「审核进度」', async () => {
+    const wrapper = mountQuality()
+    await flushPromises()
+
+    const expected = ['ID', '问题', '类别', '状态', '产品', '结论', '版本', '创建人', '操作']
+    const columnLabels = (name: string) =>
+      wrapper.find(`.stub-pane[data-pane="${name}"]`).findAll('.stub-column').map((n) => n.attributes('data-label'))
+
+    expect(columnLabels('mine')).toEqual(expected)
+    expect(columnLabels('recheck')).toEqual(expected)
+    expect(columnLabels('all')).toEqual(expected)
+    expect(columnLabels('pending')).toEqual([
+      'ID', '问题', '类别', '状态', '产品', '结论', '版本', '创建人', '审核进度', '操作',
+    ])
   })
 })

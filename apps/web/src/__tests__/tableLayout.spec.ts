@@ -21,6 +21,7 @@ import {
 type TableName =
   | '对话内容'
   | '用户反馈'
+  | '黄金集我创建'
   | '黄金集待审'
   | '黄金集待复核'
   | '黄金集全部'
@@ -55,12 +56,30 @@ const CONFIGS: Record<TableName, { fixed: FixedSpec<string>[]; flex: (total: num
     ],
     flex: (total) => [{ key: 'title', weight: 1, min: 200, max: absorbMax(total) }],
   },
+  // 黄金集四个页签统一列集合：ID、问题、类别、状态、产品、结论、版本、创建人、操作；
+  // 仅「待我审核」额外多一列「审核进度」。
+  黄金集我创建: {
+    fixed: [
+      { key: 'id', width: COL_BASE.id },
+      { key: 'category', width: COL_BASE.category },
+      { key: 'status', width: COL_BASE.short },
+      { key: 'product', width: COL_BASE.device },
+      { key: 'conclusion', width: COL_BASE.short },
+      { key: 'version', width: COL_BASE.version },
+      { key: 'creator', width: COL_BASE.name },
+      { key: 'action', width: COL_BASE.action },
+    ],
+    flex: (total) => [{ key: 'question', weight: 1, min: 220, max: absorbMax(total) }],
+  },
   黄金集待审: {
     fixed: [
       { key: 'id', width: COL_BASE.id },
       { key: 'category', width: COL_BASE.category },
-      { key: 'device', width: COL_BASE.device },
+      { key: 'status', width: COL_BASE.short },
+      { key: 'product', width: COL_BASE.device },
       { key: 'conclusion', width: COL_BASE.short },
+      { key: 'version', width: COL_BASE.version },
+      { key: 'creator', width: COL_BASE.name },
       { key: 'progress', width: COL_BASE.progress },
       { key: 'action', width: COL_BASE.action },
     ],
@@ -70,20 +89,27 @@ const CONFIGS: Record<TableName, { fixed: FixedSpec<string>[]; flex: (total: num
     fixed: [
       { key: 'id', width: COL_BASE.id },
       { key: 'category', width: COL_BASE.category },
+      { key: 'status', width: COL_BASE.short },
+      { key: 'product', width: COL_BASE.device },
+      { key: 'conclusion', width: COL_BASE.short },
+      { key: 'version', width: COL_BASE.version },
+      { key: 'creator', width: COL_BASE.name },
       { key: 'action', width: COL_BASE.action },
     ],
-    flex: (total) => [{ key: 'question', weight: 1, min: 240, max: absorbMax(total) }],
+    flex: (total) => [{ key: 'question', weight: 1, min: 220, max: absorbMax(total) }],
   },
   黄金集全部: {
     fixed: [
       { key: 'id', width: COL_BASE.id },
       { key: 'category', width: COL_BASE.category },
       { key: 'status', width: COL_BASE.short },
+      { key: 'product', width: COL_BASE.device },
+      { key: 'conclusion', width: COL_BASE.short },
       { key: 'version', width: COL_BASE.version },
-      { key: 'time', width: COL_BASE.time },
+      { key: 'creator', width: COL_BASE.name },
       { key: 'action', width: COL_BASE.action },
     ],
-    flex: (total) => [{ key: 'question', weight: 1, min: 240, max: absorbMax(total) }],
+    flex: (total) => [{ key: 'question', weight: 1, min: 220, max: absorbMax(total) }],
   },
   用户管理: {
     fixed: [
@@ -174,11 +200,12 @@ describe('后台表格列宽统一规范', () => {
       expect(conv.status).toBe(users.status)
       expect(conv.status).toBe(golden.status)
       expect(audit.result).toBe(conv.status)
+      // 黄金集「创建人」与对话内容「用户名」引用同一个基准宽度
+      expect(golden.creator).toBe(conv.username)
 
       expect(conv.time, `time @${total}`).toBe(feedback.time)
       expect(conv.time).toBe(audit.time)
       expect(conv.time).toBe(users.time)
-      expect(conv.time).toBe(golden.time)
 
       expect(conv.action, `action @${total}`).toBe(feedback.action)
       expect(conv.action).toBe(users.action)
@@ -204,8 +231,6 @@ describe('后台表格列宽统一规范', () => {
   it('单列不独大：列数 ≥4 的表里没有任何一列超过整表的 60%', () => {
     for (const total of FITTING_VIEWPORTS) {
       for (const name of TABLE_NAMES) {
-        // 「黄金集待复核」只有 4 列，问题列本就是唯一的宽列，单独在下面断言
-        if (name === '黄金集待复核') continue
         const widths = build(name, total)
         expect(widest(widths) / total, `${name} @${total}`).toBeLessThanOrEqual(MAX_SHARE)
       }
@@ -228,15 +253,32 @@ describe('后台表格列宽统一规范', () => {
     }
   })
 
-  it('列数最少的黄金集待复核：问题列吃掉主体，但短列仍按基准放大', () => {
+  it('黄金集四页签列集合统一，仅待我审核多一列审核进度', () => {
+    const baseKeys = [
+      'id', 'category', 'status', 'product', 'conclusion', 'version', 'creator', 'action', 'question',
+    ]
+    const mine = build('黄金集我创建', REF_WIDTH)
+    expect(Object.keys(mine).sort()).toEqual([...baseKeys].sort())
+    expect(Object.keys(build('黄金集待复核', REF_WIDTH)).sort()).toEqual([...baseKeys].sort())
+    expect(Object.keys(build('黄金集全部', REF_WIDTH)).sort()).toEqual([...baseKeys].sort())
+    const pending = build('黄金集待审', REF_WIDTH)
+    expect(Object.keys(pending).sort()).toEqual([...baseKeys, 'progress'].sort())
+    // 同名列跨页签完全同宽；待审多出的一列审核进度参与平铺，仍严格填满
     for (const total of FITTING_VIEWPORTS) {
-      const recheck = build('黄金集待复核', total)
-      expect(sum(recheck)).toBe(total)
-      expect(recheck.question / total, `@${total}`).toBeGreaterThan(0.7)
-      // 短列不受「主力列」影响，仍与其他表同宽
-      expect(recheck.id).toBe(build('对话内容', total).id)
-      expect(recheck.category).toBe(build('黄金集全部', total).category)
-      expect(recheck.action).toBe(build('用户管理', total).action)
+      const mineW = build('黄金集我创建', total)
+      const recheckW = build('黄金集待复核', total)
+      const allW = build('黄金集全部', total)
+      const pendingW = build('黄金集待审', total)
+      expect(recheckW).toEqual(mineW)
+      expect(allW).toEqual(mineW)
+      for (const key of baseKeys) {
+        if (key === 'question') continue
+        expect(pendingW[key], `${key} @${total}`).toBe(mineW[key])
+      }
+      // 待我审核多一列审核进度：固定列不变，问题列吸收剩余宽度后相应变窄
+      expect(pendingW.question).toBeLessThan(mineW.question)
+      expect(pendingW.progress).toBeGreaterThan(0)
+      expect(sum(pendingW)).toBe(total)
     }
   })
 

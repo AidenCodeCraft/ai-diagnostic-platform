@@ -44,7 +44,16 @@ def _has_signal(value: Any) -> bool:
     return value is not None
 
 
-def _serialize(sample) -> Dict[str, Any]:
+def _creator_names(db: Session, samples) -> Dict[int, str]:
+    """批量取创建人用户名（submitted_by → username），避免列表逐行查库。"""
+    ids = {s.submitted_by for s in samples if s.submitted_by is not None}
+    if not ids:
+        return {}
+    rows = db.query(User.id, User.username).filter(User.id.in_(ids)).all()
+    return {row.id: row.username for row in rows}
+
+
+def _serialize(sample, creator: Optional[str] = None) -> Dict[str, Any]:
     return {
         "id": sample.id,
         "question": sample.question,
@@ -61,6 +70,7 @@ def _serialize(sample) -> Dict[str, Any]:
         "review_step": sample.review_step or 0,
         "next_reviewer": next_reviewer(sample.review_chain, sample.review_step or 0),
         "submitted_by": sample.submitted_by,
+        "creator": creator,
         "submitted_at": sample.submitted_at,
         "approved_by": sample.approved_by,
         "approved_at": sample.approved_at,
@@ -73,6 +83,18 @@ def _serialize(sample) -> Dict[str, Any]:
         "created_at": sample.created_at,
         "updated_at": sample.updated_at,
     }
+
+
+def _serialize_one(db: Session, sample) -> Dict[str, Any]:
+    """单条样本序列化：带上创建人用户名。"""
+    creator = _creator_names(db, [sample]).get(sample.submitted_by)
+    return _serialize(sample, creator)
+
+
+def _serialize_many(db: Session, samples) -> list[Dict[str, Any]]:
+    """列表批量序列化：一次查出创建人用户名，避免 N+1 查询。"""
+    creators = _creator_names(db, samples)
+    return [_serialize(s, creators.get(s.submitted_by)) for s in samples]
 
 
 def _handle(exc: GoldenSampleError) -> HTTPException:
@@ -106,7 +128,7 @@ def create_sample(
         )
     except GoldenSampleError as exc:
         raise _handle(exc) from exc
-    return _serialize(sample)
+    return _serialize_one(db, sample)
 
 
 @router.get("")
@@ -128,7 +150,7 @@ def list_samples(
         page=page, page_size=page_size,
     )
     return {
-        "items": [_serialize(s) for s in result["items"]],
+        "items": _serialize_many(db, result["items"]),
         "total": result["total"], "page": page, "page_size": page_size,
         "snapshot_at": _snapshot_time(),
     }
@@ -146,7 +168,7 @@ def pending_for_me(
         user.role, page=page, page_size=page_size, keyword=keyword,
     )
     return {
-        "items": [_serialize(s) for s in result["items"]],
+        "items": _serialize_many(db, result["items"]),
         "total": result["total"], "page": page, "page_size": page_size,
         "snapshot_at": _snapshot_time(),
     }
@@ -479,7 +501,7 @@ def capture_snapshot(
     sample.replay_snapshot_ref = reference
     db.commit()
     db.refresh(sample)
-    return {"reference": reference, "sample": _serialize(sample)}
+    return {"reference": reference, "sample": _serialize_one(db, sample)}
 
 
 @router.get("/{sample_id}")
@@ -489,7 +511,7 @@ def get_sample(
     user: User = Depends(get_current_user),  # noqa: ARG001 — 仅校验登录
 ) -> Dict[str, Any]:
     try:
-        return _serialize(GoldenSampleService(db).get(sample_id))
+        return _serialize_one(db, GoldenSampleService(db).get(sample_id))
     except GoldenSampleError as exc:
         raise _handle(exc) from exc
 
@@ -541,7 +563,7 @@ def update_sample(
         )
     except GoldenSampleError as exc:
         raise _handle(exc) from exc
-    return _serialize(sample)
+    return _serialize_one(db, sample)
 
 
 @router.post("/{sample_id}/submit")
@@ -556,7 +578,7 @@ def submit_sample(
         )
     except GoldenSampleError as exc:
         raise _handle(exc) from exc
-    return _serialize(sample)
+    return _serialize_one(db, sample)
 
 
 @router.post("/{sample_id}/review")
@@ -576,7 +598,7 @@ def review_sample(
         )
     except GoldenSampleError as exc:
         raise _handle(exc) from exc
-    return _serialize(sample)
+    return _serialize_one(db, sample)
 
 
 @router.post("/{sample_id}/confirm")
@@ -595,7 +617,7 @@ def confirm_still_valid(
         )
     except GoldenSampleError as exc:
         raise _handle(exc) from exc
-    return _serialize(sample)
+    return _serialize_one(db, sample)
 
 
 @router.post("/{sample_id}/supersede")
@@ -613,7 +635,7 @@ def supersede_sample(
         )
     except GoldenSampleError as exc:
         raise _handle(exc) from exc
-    return _serialize(sample)
+    return _serialize_one(db, sample)
 
 
 @router.delete("/{sample_id}", status_code=204, response_class=Response)

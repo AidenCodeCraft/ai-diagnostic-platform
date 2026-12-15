@@ -88,6 +88,77 @@
     </div>
 
     <el-tabs v-model="activeTab" @tab-change="onTabChange">
+      <el-tab-pane label="我创建" name="mine">
+        <div class="mine-status-bar" role="tablist" aria-label="我创建的状态分类">
+          <button v-for="opt in MINE_STATUS_OPTIONS" :key="opt.value" type="button" role="tab"
+            class="mine-status-btn" :class="{ active: mineStatus === opt.value }"
+            :aria-selected="mineStatus === opt.value" @click="onMineStatusChange(opt.value)">
+            {{ opt.label }}
+          </button>
+        </div>
+        <div ref="mineWrapRef" class="quality-table-wrap">
+          <el-table :data="mineItems" stripe v-loading="loading" :fit="false" style="width: 100%">
+          <el-table-column prop="id" label="ID" :width="mineCols.id" />
+          <el-table-column prop="question" label="问题" :width="mineCols.question" show-overflow-tooltip>
+            <template #default="{ row }">
+              <!-- 点问题直接看详情：与行内「更多 → 详情」共用 onMineAction，只有一处实现 -->
+              <span class="cell-link" role="button" tabindex="0" @click="onMineAction('detail', row)"
+                @keydown.enter.prevent="onMineAction('detail', row)"
+                @keydown.space.prevent="onMineAction('detail', row)">{{ row.question }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="category" label="类别" :width="mineCols.category">
+            <template #default="{ row }">{{ row.category || '—' }}</template>
+          </el-table-column>
+          <el-table-column label="状态" :width="mineCols.status">
+            <template #default="{ row }">
+              <el-tag size="small" :type="sampleStatusLabel(row.status).type">
+                {{ sampleStatusLabel(row.status).text }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="device_model" label="产品" :width="mineCols.product">
+            <template #default="{ row }">{{ row.device_model || '—' }}</template>
+          </el-table-column>
+          <el-table-column label="结论" :width="mineCols.conclusion">
+            <template #default="{ row }">{{ conclusionLabel(row.expected_conclusion) }}</template>
+          </el-table-column>
+          <el-table-column prop="sample_version" label="版本" :width="mineCols.version" />
+          <el-table-column prop="creator" label="创建人" :width="mineCols.creator" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.creator || '—' }}</template>
+          </el-table-column>
+          <el-table-column label="操作" :width="mineCols.action" fixed="right" align="center">
+            <template #default="{ row }">
+              <el-dropdown trigger="click" @command="(cmd: string) => onMineAction(cmd, row)">
+                <button class="row-more-btn">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <circle cx="12" cy="5" r="1" />
+                    <circle cx="12" cy="12" r="1" />
+                    <circle cx="12" cy="19" r="1" />
+                  </svg>
+                </button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item command="detail">🔍 详情</el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
+            </template>
+          </el-table-column>
+          </el-table>
+        </div>
+        <div v-if="!loading && mineItems.length === 0" class="empty-hint">{{ mineEmptyHint }}</div>
+
+        <div class="conv-pager">
+          <span class="snapshot-time">快照时间：{{ snapshotLabel }}</span>
+          <el-pagination background layout="slot, prev, pager, sizes, next" :total="mineTotal"
+            :page-size="mineSize" :page-sizes="PAGE_SIZES" :current-page="minePage" :pager-count="7"
+            @size-change="onMineSizeChange" @current-change="onMinePageChange">
+            <span class="pager-total">共 {{ mineTotal }} 个样本</span>
+          </el-pagination>
+        </div>
+      </el-tab-pane>
+
       <el-tab-pane :label="'待我审核 (' + pendingTotal + ')'" name="pending">
         <div ref="pendingWrapRef" class="quality-table-wrap">
           <el-table :data="pending" stripe v-loading="loading" :fit="false" style="width: 100%">
@@ -103,11 +174,22 @@
           <el-table-column prop="category" label="类别" :width="pendingCols.category">
             <template #default="{ row }">{{ row.category || '—' }}</template>
           </el-table-column>
-          <el-table-column prop="device_model" label="设备" :width="pendingCols.device">
+          <el-table-column label="状态" :width="pendingCols.status">
+            <template #default="{ row }">
+              <el-tag size="small" :type="sampleStatusLabel(row.status).type">
+                {{ sampleStatusLabel(row.status).text }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="device_model" label="产品" :width="pendingCols.product">
             <template #default="{ row }">{{ row.device_model || '—' }}</template>
           </el-table-column>
           <el-table-column label="结论" :width="pendingCols.conclusion">
             <template #default="{ row }">{{ conclusionLabel(row.expected_conclusion) }}</template>
+          </el-table-column>
+          <el-table-column prop="sample_version" label="版本" :width="pendingCols.version" />
+          <el-table-column prop="creator" label="创建人" :width="pendingCols.creator" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.creator || '—' }}</template>
           </el-table-column>
           <el-table-column label="审核进度" :width="pendingCols.progress">
             <template #default="{ row }">
@@ -167,6 +249,23 @@
           <el-table-column prop="category" label="类别" :width="recheckCols.category">
             <template #default="{ row }">{{ row.category || '—' }}</template>
           </el-table-column>
+          <el-table-column label="状态" :width="recheckCols.status">
+            <template #default="{ row }">
+              <el-tag size="small" :type="sampleStatusLabel(row.status).type">
+                {{ sampleStatusLabel(row.status).text }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="device_model" label="产品" :width="recheckCols.product">
+            <template #default="{ row }">{{ row.device_model || '—' }}</template>
+          </el-table-column>
+          <el-table-column label="结论" :width="recheckCols.conclusion">
+            <template #default="{ row }">{{ conclusionLabel(row.expected_conclusion) }}</template>
+          </el-table-column>
+          <el-table-column prop="sample_version" label="版本" :width="recheckCols.version" />
+          <el-table-column prop="creator" label="创建人" :width="recheckCols.creator" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.creator || '—' }}</template>
+          </el-table-column>
           <el-table-column label="操作" :width="recheckCols.action" fixed="right" align="center">
             <template #default="{ row }">
               <el-dropdown trigger="click" @command="(cmd: string) => onRecheckAction(cmd, row)">
@@ -224,9 +323,15 @@
               </el-tag>
             </template>
           </el-table-column>
+          <el-table-column prop="device_model" label="产品" :width="allCols.product">
+            <template #default="{ row }">{{ row.device_model || '—' }}</template>
+          </el-table-column>
+          <el-table-column label="结论" :width="allCols.conclusion">
+            <template #default="{ row }">{{ conclusionLabel(row.expected_conclusion) }}</template>
+          </el-table-column>
           <el-table-column prop="sample_version" label="版本" :width="allCols.version" />
-          <el-table-column label="更新时间" :width="allCols.time">
-            <template #default="{ row }">{{ formatTime(row.updated_at) }}</template>
+          <el-table-column prop="creator" label="创建人" :width="allCols.creator" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.creator || '—' }}</template>
           </el-table-column>
           <el-table-column label="操作" :width="allCols.action" fixed="right" align="center">
             <template #default="{ row }">
@@ -317,7 +422,7 @@
 
     <!-- 查看：与「对话内容」一致，右侧滑出页面内详情区（不使用弹窗） -->
     <AdminDetailDrawer v-model="detailVisible" title="样本详情" :subtitle="detailSubtitle"
-      storage-key="dsh:qualityDetailDrawerWidth" :preferred-width="620" @closed="onDetailClosed">
+      :storage-key="CONVERSATION_DRAWER_WIDTH_KEY" chat-layout @closed="onDetailClosed">
       <div v-if="current">
         <el-descriptions :column="1" border size="small">
           <el-descriptions-item label="问题">{{ current.question }}</el-descriptions-item>
@@ -477,15 +582,41 @@ import {
 } from '@/api/quality'
 import { formatUtcDateTime } from '@/utils/format'
 import { COL_BASE, absorbMax, layoutColumns, type FixedSpec, type FlexSpec } from '@/utils/tableLayout'
+import { CONVERSATION_DRAWER_WIDTH_KEY } from '@/utils/drawerWidth'
 import { useTableWidth } from '@/composables/useTableWidth'
 import AdminDetailDrawer from '@/components/admin/AdminDetailDrawer.vue'
 import GoldenSampleDialog from '@/components/admin/GoldenSampleDialog.vue'
 
-const activeTab = ref<'pending' | 'recheck' | 'all'>('pending')
+const activeTab = ref<'mine' | 'pending' | 'recheck' | 'all'>('mine')
 const loading = ref(false)
 const statusFilter = ref<string | undefined>(undefined)
 /** 问题文本模糊搜索关键词（与对话内容页搜索框同一套交互） */
 const keyword = ref('')
+
+/* 「我创建」页签的状态分类：统一用「我创建」（mine=true）向服务端取数，
+ * 前端不按 submitted_by 再过滤，保证分页 total 与筛选口径都以后端为准。 */
+const MINE_STATUS_OPTIONS = [
+  { value: '', label: '全部' },
+  { value: 'draft', label: '草稿' },
+  { value: 'in_review', label: '审核中' },
+  { value: 'approved', label: '已生效' },
+  { value: 'needs_recheck', label: '待复核' },
+  { value: 'rejected', label: '已驳回' },
+  { value: 'superseded', label: '已失效' },
+] as const
+type MineStatus = typeof MINE_STATUS_OPTIONS[number]['value']
+const mineStatus = ref<MineStatus>('')
+const mineStatusLabel = computed(
+  () => MINE_STATUS_OPTIONS.find((opt) => opt.value === mineStatus.value)?.label || '',
+)
+const mineEmptyHint = computed(() =>
+  mineStatus.value ? `暂无我创建的${mineStatusLabel.value}样本` : '暂无由我创建的样本',
+)
+
+const mineItems = ref<GoldenSample[]>([])
+const mineTotal = ref(0)
+const minePage = ref(1)
+const mineSize = ref(10)
 
 /* ── 体检条与回归门禁 ─────────────────────────────────────────────
  * 数字由后端 `/stats` 与 `/regression-runs/gate` 提供，前端不自己算：
@@ -534,16 +665,17 @@ const allSize = ref(10)
 
 const PAGE_SIZES = [10, 50, 100]
 
-/* 列宽：三个页签的表格共用同一套规范（短列取 COL_BASE 基准，问题列是唯一文本列），
+/* 列宽：四个页签的表格共用同一套规范（短列取 COL_BASE 基准，问题列是唯一文本列），
  * 并且**平铺填满容器**。
- * - ID 70 / 类别 110 / 设备 100 / 结论 100 / 状态 100 / 版本 70 / 审核进度 150 /
- *   更新时间 170 / 操作 72 —— 与其余四个后台表格同类列同宽（乘统一缩放系数 k）；
- * - 问题列吸收短列之外的全部宽度，因此右侧不留白：待审/全部两页签约占整表 49%~51%，
- *   待复核页签列少（4 列），问题列约占 79%，这是列结构决定的，属预期；
+ * - ID 70 / 类别 110 / 状态 100 / 产品（设备型号）100 / 结论 100 / 版本 70 / 创建人 140 /
+ *   审核进度 150 / 操作 72 —— 与其余四个后台表格同类列同宽（乘统一缩放系数 k）；
+ * - 四个页签统一列集合：ID、问题、类别、状态、产品、结论、版本、创建人、操作，
+ *   仅「待我审核」额外多一列「审核进度」；问题列吸收短列之外的全部宽度，右侧不留白；
  * - 超长问题靠 show-overflow-tooltip 省略 + 悬浮查看；
- * - 三个页签各自探测容器宽度，未激活页签测得 0 时用 TABLE_FALLBACK_WIDTH 兜底。 */
+ * - 四个页签各自探测容器宽度，未激活页签测得 0 时用 TABLE_FALLBACK_WIDTH 兜底。 */
 const TABLE_FALLBACK_WIDTH = 1184
 
+const { tableWrapRef: mineWrapRef, tableWidth: mineWidth } = useTableWidth()
 const { tableWrapRef: pendingWrapRef, tableWidth: pendingWidth } = useTableWidth()
 const { tableWrapRef: recheckWrapRef, tableWidth: recheckWidth } = useTableWidth()
 const { tableWrapRef: allWrapRef, tableWidth: allWidth } = useTableWidth()
@@ -552,49 +684,57 @@ function buildCols(total: number, fixed: readonly FixedSpec<string>[], flex: rea
   return layoutColumns(total || TABLE_FALLBACK_WIDTH, fixed, flex)
 }
 
+/** 四个页签共用的固定列（顺序即表头顺序）；待我审核在结论之后额外插入「审核进度」。 */
+function commonFixed(withProgress = false): FixedSpec<string>[] {
+  const cols: FixedSpec<string>[] = [
+    { key: 'id', width: COL_BASE.id },
+    { key: 'category', width: COL_BASE.category },
+    { key: 'status', width: COL_BASE.short },
+    { key: 'product', width: COL_BASE.device },
+    { key: 'conclusion', width: COL_BASE.short },
+    { key: 'version', width: COL_BASE.version },
+    { key: 'creator', width: COL_BASE.name },
+  ]
+  if (withProgress) cols.push({ key: 'progress', width: COL_BASE.progress })
+  cols.push({ key: 'action', width: COL_BASE.action })
+  return cols
+}
+
+const QUESTION_FLEX = (total: number): FlexSpec<string>[] => [
+  { key: 'question', weight: 1, min: 220, max: absorbMax(total) },
+]
+
+const mineCols = computed(() => {
+  const total = mineWidth.value || TABLE_FALLBACK_WIDTH
+  return buildCols(total, commonFixed(), QUESTION_FLEX(total)) as Record<
+    'id' | 'question' | 'category' | 'status' | 'product' | 'conclusion' | 'version' | 'creator' | 'action',
+    number
+  >
+})
+
 const pendingCols = computed(() => {
   const total = pendingWidth.value || TABLE_FALLBACK_WIDTH
-  return buildCols(
-    total,
-    [
-      { key: 'id', width: COL_BASE.id },
-      { key: 'category', width: COL_BASE.category },
-      { key: 'device', width: COL_BASE.device },
-      { key: 'conclusion', width: COL_BASE.short },
-      { key: 'progress', width: COL_BASE.progress },
-      { key: 'action', width: COL_BASE.action },
-    ],
-    [{ key: 'question', weight: 1, min: 220, max: absorbMax(total) }],
-  ) as Record<'id' | 'question' | 'category' | 'device' | 'conclusion' | 'progress' | 'action', number>
+  return buildCols(total, commonFixed(true), QUESTION_FLEX(total)) as Record<
+    'id' | 'question' | 'category' | 'status' | 'product' | 'conclusion' | 'version' | 'creator'
+    | 'progress' | 'action',
+    number
+  >
 })
 
 const recheckCols = computed(() => {
   const total = recheckWidth.value || TABLE_FALLBACK_WIDTH
-  return buildCols(
-    total,
-    [
-      { key: 'id', width: COL_BASE.id },
-      { key: 'category', width: COL_BASE.category },
-      { key: 'action', width: COL_BASE.action },
-    ],
-    [{ key: 'question', weight: 1, min: 240, max: absorbMax(total) }],
-  ) as Record<'id' | 'question' | 'category' | 'action', number>
+  return buildCols(total, commonFixed(), QUESTION_FLEX(total)) as Record<
+    'id' | 'question' | 'category' | 'status' | 'product' | 'conclusion' | 'version' | 'creator' | 'action',
+    number
+  >
 })
 
 const allCols = computed(() => {
   const total = allWidth.value || TABLE_FALLBACK_WIDTH
-  return buildCols(
-    total,
-    [
-      { key: 'id', width: COL_BASE.id },
-      { key: 'category', width: COL_BASE.category },
-      { key: 'status', width: COL_BASE.short },
-      { key: 'version', width: COL_BASE.version },
-      { key: 'time', width: COL_BASE.time },
-      { key: 'action', width: COL_BASE.action },
-    ],
-    [{ key: 'question', weight: 1, min: 240, max: absorbMax(total) }],
-  ) as Record<'id' | 'question' | 'category' | 'status' | 'version' | 'time' | 'action', number>
+  return buildCols(total, commonFixed(), QUESTION_FLEX(total)) as Record<
+    'id' | 'question' | 'category' | 'status' | 'product' | 'conclusion' | 'version' | 'creator' | 'action',
+    number
+  >
 })
 
 const detailVisible = ref(false)
@@ -700,6 +840,19 @@ function formatTime(value: string | null): string {
 const snapshotAt = ref<string | null>(null)
 const snapshotLabel = computed(() => formatUtcDateTime(snapshotAt.value))
 
+async function loadMine() {
+  const data = await listGoldenSamples({
+    mine: true,
+    status: mineStatus.value || undefined,
+    keyword: keyword.value.trim() || undefined,
+    page: minePage.value,
+    page_size: mineSize.value,
+  })
+  mineItems.value = data.items
+  mineTotal.value = data.total
+  if (data.snapshot_at) snapshotAt.value = data.snapshot_at
+}
+
 async function loadPending() {
   const data = await listPendingSamples({
     page: pendingPage.value,
@@ -744,14 +897,16 @@ function pretty(value: unknown): string {
   }
 }
 
-/** 搜索：重置三个列表到第 1 页后只重拉当前 tab（关键词对所有 tab 生效）。 */
+/** 搜索：重置四个列表到第 1 页后只重拉当前 tab（关键词对所有 tab 生效）。 */
 async function searchNow() {
+  minePage.value = 1
   pendingPage.value = 1
   recheckPage.value = 1
   allPage.value = 1
   loading.value = true
   try {
-    if (activeTab.value === 'pending') await loadPending()
+    if (activeTab.value === 'mine') await loadMine()
+    else if (activeTab.value === 'pending') await loadPending()
     else if (activeTab.value === 'recheck') await loadRecheck()
     else await loadAll()
   } catch (error: any) {
@@ -771,7 +926,7 @@ watch(keyword, () => {
 async function reloadAll() {
   loading.value = true
   try {
-    await Promise.all([loadPending(), loadRecheck()])
+    await Promise.all([loadMine(), loadPending(), loadRecheck()])
     if (activeTab.value === 'all') await loadAll()
   } catch (error) {
     ElMessage.error('加载失败')
@@ -780,11 +935,11 @@ async function reloadAll() {
   }
 }
 
-/** 刷新：保留三个列表各自的页码、每页条数与状态筛选，只重拉数据。 */
+/** 刷新：保留四个列表各自的页码、每页条数与状态筛选，只重拉数据。 */
 async function refresh() {
   loading.value = true
   try {
-    await Promise.all([loadPending(), loadRecheck(), loadAll()])
+    await Promise.all([loadMine(), loadPending(), loadRecheck(), loadAll()])
     // 体检条随数据一起刷新：样本变了覆盖率就变了，两边不能不同步
     void loadHealth()
   } catch (error: any) {
@@ -795,7 +950,8 @@ async function refresh() {
 }
 
 function onTabChange(name: string) {
-  if (name === 'pending') loadPending()
+  if (name === 'mine') loadMine()
+  else if (name === 'pending') loadPending()
   else if (name === 'recheck') loadRecheck()
   else loadAll()
 }
@@ -805,7 +961,25 @@ function onStatusChange() {
   loadAll()
 }
 
+function onMineStatusChange(value: MineStatus) {
+  if (mineStatus.value === value) return
+  mineStatus.value = value
+  minePage.value = 1
+  loadMine()
+}
+
 /** 分页：与对话内容页一致，翻页保留筛选条件；条数变化回到第 1 页。 */
+function onMinePageChange(next: number) {
+  if (next === minePage.value) return
+  minePage.value = next
+  loadMine()
+}
+function onMineSizeChange(next: number) {
+  if (next === mineSize.value) return
+  mineSize.value = next
+  minePage.value = 1
+  loadMine()
+}
 function onPendingPageChange(next: number) {
   if (next === pendingPage.value) return
   pendingPage.value = next
@@ -844,6 +1018,11 @@ function onPendingAction(cmd: string, row: GoldenSample) {
   if (cmd === 'detail') openDetail(row)
   else if (cmd === 'approve') doReview(row, true)
   else if (cmd === 'reject') doReject(row)
+}
+
+/** 「我创建」页签的行操作：与「全部样本」共用同一套处理器（详情 / 编辑 / 失效 / 删除） */
+function onMineAction(cmd: string, row: GoldenSample) {
+  onAllAction(cmd, row)
 }
 
 function onRecheckAction(cmd: string, row: GoldenSample) {
@@ -1082,7 +1261,38 @@ onBeforeUnmount(() => {
   margin-bottom: 16px;
 }
 
-/* 三个页签的表格统一圆角容器：与「对话内容」页 .conv-table-wrap 保持一致 */
+/* 「我创建」下的状态分类：一组可点击的胶囊，切换即按「当前用户 + 该状态」重新取数 */
+.mine-status-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.mine-status-btn {
+  height: 30px;
+  padding: 0 14px;
+  border-radius: 15px;
+  border: 1px solid var(--chat-popup-border);
+  background: var(--chat-popup-bg);
+  color: var(--chat-popup-text);
+  font-size: 13px;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+
+.mine-status-btn:hover {
+  color: var(--el-color-primary);
+  border-color: var(--el-color-primary-light-5);
+}
+
+.mine-status-btn.active {
+  color: #fff;
+  background: var(--el-color-primary);
+  border-color: var(--el-color-primary);
+}
+
+/* 四个页签的表格统一圆角容器：与「对话内容」页 .conv-table-wrap 保持一致 */
 .quality-table-wrap {
   width: 100%;
   background: var(--chat-popup-bg);

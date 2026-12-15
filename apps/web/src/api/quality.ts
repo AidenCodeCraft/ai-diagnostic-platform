@@ -21,6 +21,8 @@ export interface GoldenSample {
   review_step: number
   next_reviewer: string | null
   submitted_by: number | null
+  /** 创建人用户名（由后端按 submitted_by 关联 users.username 填充） */
+  creator: string | null
   submitted_at: string | null
   approved_by: number | null
   approved_at: string | null

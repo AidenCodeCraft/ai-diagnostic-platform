@@ -236,23 +236,23 @@ describe('黄金集：三个页签的问题列点击查看', () => {
     qualityApi.getSampleSnapshot.mockResolvedValue(null)
   })
 
-  it('问题列渲染成可点击元素，且三个页签的表格都覆盖到', async () => {
+  it('问题列渲染成可点击元素，且四个页签的表格都覆盖到', async () => {
     const wrapper = mountView(Quality)
     await flushPromises()
     const links = wrapper.findAll('.cell-link')
-    // 待我审核 / 待复核 / 全部样本 三个表格各一列
-    expect(links.length).toBe(3)
+    // 我创建 / 待我审核 / 待复核 / 全部样本 四个表格各一列
+    expect(links.length).toBe(4)
     links.forEach(link => {
       expect(link.attributes('role')).toBe('button')
       expect(link.text()).toContain('L13 设备黑屏如何排查？')
     })
   })
 
-  it('三个页签的点击都落到 openDetail（与「更多 → 详情」同一实现）', async () => {
+  it('四个页签的点击都落到 openDetail（与「更多 → 详情」同一实现）', async () => {
     const wrapper = mountView(Quality)
     await flushPromises()
     const links = wrapper.findAll('.cell-link')
-    expect(links.length).toBe(3)
+    expect(links.length).toBe(4)
 
     for (const link of links) {
       qualityApi.listSampleReviews.mockClear()

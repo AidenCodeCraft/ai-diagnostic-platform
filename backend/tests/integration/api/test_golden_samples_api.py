@@ -178,6 +178,71 @@ def test_list_keyword_combines_with_status(client):
     assert other_status.json()["total"] == 0
 
 
+def test_mine_filter_and_creator_name(client):
+    """mine=true 只返回当前登录用户创建的样本；每条响应都带创建人用户名。"""
+    alice_headers, alice_id = _headers_for("engineer", "alice_mine")
+    bob_headers, bob_id = _headers_for("engineer", "bob_mine")
+
+    created = _create(client, alice_headers, question="我创建的样本").json()
+    assert created["creator"] == "alice_mine"
+    assert created["submitted_by"] == alice_id
+
+    # 换一个用户创建
+    _create(client, bob_headers, question="别人创建的样本")
+
+    alice_mine = client.get(BASE, params={"mine": "true"}, headers=alice_headers)
+    assert alice_mine.status_code == 200, alice_mine.text
+    body = alice_mine.json()
+    assert body["total"] == 1
+    assert [row["id"] for row in body["items"]] == [created["id"]]
+
+    bob_mine = client.get(BASE, params={"mine": "true"}, headers=bob_headers).json()
+    assert bob_mine["total"] == 1
+    assert bob_mine["items"][0]["question"] == "别人创建的样本"
+    assert bob_mine["items"][0]["creator"] == "bob_mine"
+
+    # 全部样本仍能看到两人的样本，且创建人各自对应
+    admin_headers, _ = _headers_for("admin", "admin_mine_view")
+    everything = client.get(BASE, params={"page_size": 50}, headers=admin_headers).json()
+    by_creator = {row["submitted_by"]: row["creator"] for row in everything["items"]}
+    assert by_creator.get(alice_id) == "alice_mine"
+    assert by_creator.get(bob_id) == "bob_mine"
+
+    # 单条详情同样带创建人用户名
+    detail = client.get(f"{BASE}/{created['id']}", headers=admin_headers)
+    assert detail.status_code == 200
+    assert detail.json()["creator"] == "alice_mine"
+
+
+def test_mine_filter_combines_with_status(client):
+    """「我创建」按状态分类取数：同一用户不同状态、不同用户同状态互不串。"""
+    alice_headers, _ = _headers_for("engineer", "alice_status")
+    bob_headers, _ = _headers_for("engineer", "bob_status")
+
+    draft = _create(client, alice_headers, question="alice 草稿", submit=False).json()
+    assert draft["status"] == "draft"
+    assert draft["creator"] == "alice_status"
+    _create(client, alice_headers, question="alice 提交", submit=True)
+    _create(client, bob_headers, question="bob 草稿", submit=False)
+
+    alice_drafts = client.get(
+        BASE, params={"mine": "true", "status": "draft"}, headers=alice_headers,
+    ).json()
+    assert [row["question"] for row in alice_drafts["items"]] == ["alice 草稿"]
+    assert all(row["creator"] == "alice_status" for row in alice_drafts["items"])
+
+    bob_drafts = client.get(
+        BASE, params={"mine": "true", "status": "draft"}, headers=bob_headers,
+    ).json()
+    assert [row["question"] for row in bob_drafts["items"]] == ["bob 草稿"]
+    assert all(row["creator"] == "bob_status" for row in bob_drafts["items"])
+
+    alice_review = client.get(
+        BASE, params={"mine": "true", "status": "in_review"}, headers=alice_headers,
+    ).json()
+    assert [row["question"] for row in alice_review["items"]] == ["alice 提交"]
+
+
 def test_pending_queue_filters_by_keyword(client):
     """待我审核队列同样支持关键词过滤，且 total 为过滤后的全量。"""
     dev_headers, _ = _headers_for("developer", "dev_kw")
@@ -314,4 +379,3 @@ def test_list_endpoints_carry_snapshot_at(client):
     pending = client.get(f"{BASE}/pending", headers=admin_headers)
     assert pending.status_code == 200
     assert pending.json().get("snapshot_at")
-

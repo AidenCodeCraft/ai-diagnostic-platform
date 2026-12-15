@@ -138,6 +138,7 @@ import ConversationPreview from '@/components/admin/ConversationPreview.vue'
 import { adminApi } from '@/api/admin'
 import { formatUtcDateTime } from '@/utils/format'
 import { COL_BASE, absorbMax, layoutColumns, textMax } from '@/utils/tableLayout'
+import { CONVERSATION_DRAWER_WIDTH_KEY, CONVERSATION_DRAWER_MIN_WIDTH } from '@/utils/drawerWidth'
 import { useTableWidth } from '@/composables/useTableWidth'
 import {
   adminConversationApi,
@@ -170,8 +171,8 @@ const detail = ref<AdminConversationDetail | null>(null)
 const detailTitle = ref('')
 
 /* 抽屉初始占屏幕一半，横向可拖动拉伸；宽度记在 localStorage 里 */
-const DRAWER_WIDTH_KEY = 'dsh:conversationDrawerWidth'
-const DRAWER_MIN = 420
+const DRAWER_WIDTH_KEY = CONVERSATION_DRAWER_WIDTH_KEY
+const DRAWER_MIN = CONVERSATION_DRAWER_MIN_WIDTH
 const drawerWidth = ref(loadDrawerWidth())
 const drawerSize = computed(() => drawerWidth.value + 'px')
 
