@@ -1,5 +1,23 @@
 """后台接口鉴权、角色校验与 LLM 密钥脱敏。"""
 
+from app.database import session as session_module
+from app.models import User
+from app.services.auth import AuthService
+
+
+def _developer_headers(username: str):
+    """直接落库并签发 developer token；管理员已不能授予/创建开发者账号。"""
+    db = session_module.create_session()
+    try:
+        user = User(username=username, role="developer", is_active=True)
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+        token = AuthService(db)._create_token(user)
+        return {"Authorization": f"Bearer {token}"}, user.id
+    finally:
+        db.close()
+
 
 class TestAdminAuth:
     def test_admin_endpoints_require_auth(self, anon_client):
@@ -107,24 +125,7 @@ class TestAdminAuth:
         assert client.delete(f"/api/v1/users/{uid}", headers=admin_headers).status_code == 403
 
     def test_developer_can_delete_user(self, client, admin_headers):
-        dev = client.post(
-            "/api/v1/users",
-            json={
-                "username": "dev_a",
-                "password": "Str0ng!Passw0rd",
-                "role": "developer",
-                "is_active": True,
-            },
-            headers=admin_headers,
-        )
-        assert dev.status_code == 201, dev.text
-
-        login = client.post(
-            "/api/v1/auth/login",
-            json={"username": "dev_a", "password": "Str0ng!Passw0rd"},
-        )
-        assert login.status_code == 200, login.text
-        dev_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        dev_headers, _ = _developer_headers("dev_a")
 
         victim = client.post(
             "/api/v1/users",
@@ -179,22 +180,7 @@ class TestAdminAuth:
         finally:
             db.close()
 
-        dev = client.post(
-            "/api/v1/users",
-            json={
-                "username": "dev_ref",
-                "password": "Str0ng!Passw0rd",
-                "role": "developer",
-                "is_active": True,
-            },
-            headers=admin_headers,
-        )
-        assert dev.status_code == 201, dev.text
-        login = client.post(
-            "/api/v1/auth/login",
-            json={"username": "dev_ref", "password": "Str0ng!Passw0rd"},
-        )
-        dev_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        dev_headers, _ = _developer_headers("dev_ref")
 
         resp = client.delete(f"/api/v1/users/{victim_id}", headers=dev_headers)
         assert resp.status_code == 204, resp.text
@@ -209,23 +195,48 @@ class TestAdminAuth:
             db.close()
 
     def test_developer_cannot_delete_self(self, client, admin_headers):
-        dev = client.post(
+        dev_headers, dev_id = _developer_headers("dev_self")
+
+        resp = client.delete(f"/api/v1/users/{dev_id}", headers=dev_headers)
+        assert resp.status_code == 400
+
+    def test_admin_cannot_create_or_promote_developer(self, client, admin_headers):
+        """管理员不能创建开发者账号，也不能修改现有开发者或给自己提权。"""
+        created = client.post(
             "/api/v1/users",
             json={
-                "username": "dev_self",
+                "username": "forbidden_dev",
                 "password": "Str0ng!Passw0rd",
                 "role": "developer",
                 "is_active": True,
             },
             headers=admin_headers,
         )
-        assert dev.status_code == 201, dev.text
-        dev_id = dev.json()["id"]
-        login = client.post(
-            "/api/v1/auth/login",
-            json={"username": "dev_self", "password": "Str0ng!Passw0rd"},
-        )
-        dev_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        assert created.status_code == 403
 
-        resp = client.delete(f"/api/v1/users/{dev_id}", headers=dev_headers)
-        assert resp.status_code == 400
+        admin = client.get("/api/v1/users", params={"search": "admin"}, headers=admin_headers).json()
+        admin_id = next(u["id"] for u in admin["items"] if u["username"] == "admin")
+        promoted = client.put(
+            f"/api/v1/users/{admin_id}", json={"role": "developer"}, headers=admin_headers,
+        )
+        assert promoted.status_code == 403
+
+        _, dev_id = _developer_headers("protected_dev")
+        takeover = client.put(
+            f"/api/v1/users/{dev_id}",
+            json={"password": "Str0ng!Passw0rd"},
+            headers=admin_headers,
+        )
+        assert takeover.status_code == 403
+
+
+def test_developer_cannot_change_own_role_or_deactivate_self(client):
+    dev_headers, dev_id = _developer_headers("dev_self_guard")
+    changed = client.put(
+        f"/api/v1/users/{dev_id}", json={"role": "admin"}, headers=dev_headers,
+    )
+    assert changed.status_code == 400
+    disabled = client.put(
+        f"/api/v1/users/{dev_id}", json={"is_active": False}, headers=dev_headers,
+    )
+    assert disabled.status_code == 400

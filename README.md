@@ -17,7 +17,7 @@
 
 | 层 | 技术 |
 |---|---|
-| 后端 | Python 3.12、FastAPI、SQLAlchemy 2.0、Alembic、Pydantic v2、Celery（配置就绪） |
+| 后端 | Python 3.12、FastAPI、SQLAlchemy 2.0、Pydantic v2、Celery（配置就绪） |
 | AI / RAG | Provider 抽象层（Mock / DeepSeek / OpenAI 兼容）、sentence-transformers + BGE、rank-bm25、tiktoken |
 | 前端 | Vue 3 + TypeScript + Vite + Element Plus + Pinia + vue-router + vue-i18n；Markdown（marked / v-md-editor）、PDF（jsPDF） |
 | 数据 | PostgreSQL 16（主库）、Milvus 2.4（向量库）、Redis 7（缓存 / Broker）、MinIO（对象存储） |
@@ -27,7 +27,7 @@
 ## 仓库结构
 
 ```
-backend/        FastAPI 应用、服务层、Repository、数据模型、Prompt、Alembic 迁移、测试
+backend/        FastAPI 应用、服务层、Repository、数据模型、Prompt、启动建表脚本、测试
 apps/web/       Vue 3 前端（对话、知识库、报告、管理后台）
 apps/mobile/    移动端占位目录（规划：Flutter）
 apps/desktop/   桌面端占位目录（规划：Tauri）

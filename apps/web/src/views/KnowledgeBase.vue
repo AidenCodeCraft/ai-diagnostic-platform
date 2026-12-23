@@ -390,7 +390,7 @@ import { knowledgeApi, type KnowledgeTemplateInfo } from '@/api/knowledge'
 import { formatKnowledgeDateTime } from '@/utils/format'
 import { useUserStore } from '@/stores/user'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import VMdEditor from '@kangc/v-md-editor'
+import VMdEditor from '@/plugins/markdownEditor'
 
 // ============================================================
 // 树节点递归组件

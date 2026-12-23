@@ -26,7 +26,7 @@ v1.0.0 — 企业版
 
 - PostgreSQL 集成
 - SQLAlchemy ORM
-- Alembic 数据库迁移
+- SQLAlchemy ORM 统一建表（未上线阶段不维护历史迁移）
 - 初始数据模型（User, Project, Log, Analysis, Report, Knowledge）
 
 状态：✅ 完成
@@ -172,7 +172,7 @@ v1.0.0 — 企业版
 - Nginx 反向代理（SPA 路由 + /api/ 转发到后端）
 - 所有服务健康检查
 - 环境变量配置模板（`backend/.env.example`）
-- Alembic 启动时自动执行数据库迁移
+- 启动时由 `scripts.db_bootstrap` 按 ORM 元数据建表并校验缺失表/列
 - 国内镜像加速（pip 清华源 + npm 淘宝源）
 
 状态：✅ 完成
@@ -293,7 +293,7 @@ backend/          — FastAPI 后端
       providers/  — LLM Provider（DeepSeek / Mock / OpenAI Compatible）
       prompts/    — 版本化 Prompt 模板
     database/     — 数据库会话管理
-  migrations/     — Alembic 迁移（13 个版本）
+  models/         — SQLAlchemy ORM（唯一表结构定义）
 
 deploy/           — Docker Compose（多服务）+ K8s + 监控 + 部署文档
 apps/mobile/      — 移动端占位（规划 Flutter，尚未实现）

@@ -71,4 +71,4 @@ HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
 
 EXPOSE 8000
 
-CMD ["sh", "-c", "python -c \"from app.database.session import init_db; init_db(); print('DB tables created')\" && uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+CMD ["sh", "-c", "python -m scripts.db_bootstrap && uvicorn app.main:app --host 0.0.0.0 --port 8000"]

@@ -11,6 +11,7 @@ class AgentTask(Base):
     id = Column(Integer, primary_key=True)
     task_id = Column(String(100), nullable=False, unique=True)
     log_id = Column(Integer, ForeignKey("logs.id"), nullable=False)
+    owner_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
     status = Column(String(50), nullable=False, default="CREATED")
     state = Column(String(50), nullable=False, default="CREATED")
     steps = Column(Text, nullable=True)

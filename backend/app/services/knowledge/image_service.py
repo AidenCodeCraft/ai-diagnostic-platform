@@ -506,13 +506,22 @@ class KnowledgeImageService:
         if s.startswith(("http://", "https://")):
             return self._download(s)
         if base_dir is not None:
-            p = Path(s)
-            if not p.is_absolute():
-                p = base_dir / s
-            if p.is_file():
-                data = p.read_bytes()
-                ctype = self._guess_mime(str(p), data)
-                return data, ctype, MIME_TO_EXT.get(ctype, self._ext_from_filename(str(p)))
+            root = base_dir.resolve()
+            rel = Path(s)
+            if rel.is_absolute():
+                return None
+            p = (root / rel).resolve()
+            if not p.is_relative_to(root) or not p.is_file():
+                return None
+            max_bytes = int(getattr(settings, "MAX_IMAGE_SIZE_MB", 10)) * 1024 * 1024
+            if p.stat().st_size > max_bytes:
+                logger.warning("[ImageService] local image too large: %s", s[:120])
+                return None
+            data = p.read_bytes()
+            if len(data) > max_bytes:
+                return None
+            ctype = self._guess_mime(str(p), data)
+            return data, ctype, MIME_TO_EXT.get(ctype, self._ext_from_filename(str(p)))
         return None
 
     def _decode_data_uri(self, src: str) -> Optional[Tuple[bytes, str, str]]:

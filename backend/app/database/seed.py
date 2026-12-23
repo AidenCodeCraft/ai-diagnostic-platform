@@ -1,5 +1,6 @@
-"""Seed default users if they don't exist (development only)."""
+"""Seed default development users when DEBUG is enabled only."""
 
+from app.core.config import settings
 from app.core.logging_config import get_logger
 from app.database import session
 from app.models import User
@@ -24,6 +25,9 @@ DEFAULT_USERS = [
 
 def seed_users():
     """Create default users if they don't exist."""
+    if not settings.DEBUG:
+        logger.info("Skipping development seed users because DEBUG is disabled")
+        return
     # 确保表已创建
     session.init_db()
 

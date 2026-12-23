@@ -15,8 +15,8 @@ from app.api.deps import (
 )
 from app.database import session as session_module
 from app.models import (
-    ApiKey, ChatImageUpload, ChatSession, ClientLogEntry, GoldenSample, Log,
-    SampleReview, User,
+    AgentTask, Analysis, ApiKey, ChatImageUpload, ChatSession, ClientLogEntry,
+    GoldenSample, Log, SampleReview, User,
 )
 from app.schemas import (
     UserCreate, UserResponse, UserListResponse,
@@ -77,6 +77,23 @@ WEAK_PASSWORDS = {
     "trustno1", "sunshine", "princess", "123123", "admin",
 }
 
+VALID_ROLES = {"user", "engineer", "admin", "developer"}
+
+
+def _is_developer(user: User) -> bool:
+    return (user.role or "").strip().lower() == "developer"
+
+
+def _assert_role_management_allowed(operator: User, target: Optional[User] = None, new_role: Optional[str] = None) -> None:
+    """超级角色只能由超级角色授予或修改，防止管理员自我提权/接管。"""
+    if new_role is not None and new_role not in VALID_ROLES:
+        raise HTTPException(status_code=400, detail="无效的用户角色")
+    if not _is_developer(operator):
+        if new_role == "developer":
+            raise HTTPException(status_code=403, detail="只有开发角色可以授予开发者角色")
+        if target is not None and _is_developer(target):
+            raise HTTPException(status_code=403, detail="只有开发角色可以修改开发者账号")
+
 
 @router.post("", response_model=UserResponse, status_code=201)
 def create_user(
@@ -86,6 +103,7 @@ def create_user(
     operator: User = Depends(require_admin_user),
 ) -> Any:
     """Create a new user (admin only)."""
+    _assert_role_management_allowed(operator, new_role=body.role)
     # Check weak password
     pw_lower = body.password.lower()
     if pw_lower in WEAK_PASSWORDS:
@@ -164,6 +182,15 @@ def update_user(
     if not user:
         raise HTTPException(status_code=404, detail="用户不存在")
 
+    _assert_role_management_allowed(operator, target=user, new_role=body.get("role"))
+    if user.id == operator.id:
+        if "role" in body and body["role"] != operator.role:
+            raise HTTPException(status_code=400, detail="不能修改当前登录账号的角色")
+        if "is_active" in body and body["is_active"] is False:
+            raise HTTPException(status_code=400, detail="不能停用当前登录账号")
+    if "is_active" in body and not isinstance(body["is_active"], bool):
+        raise HTTPException(status_code=400, detail="is_active 必须是布尔值")
+
     updatable_fields = ("role", "is_active", "organization")
     for field in updatable_fields:
         if field in body:
@@ -231,6 +258,8 @@ def update_user_permissions(
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise HTTPException(status_code=404, detail="用户不存在")
+    if not _is_developer(operator) and _is_developer(user):
+        raise HTTPException(status_code=403, detail="只有开发角色可以修改开发者账号权限")
     if (user.role or "").strip().lower() == "developer":
         raise HTTPException(status_code=400, detail="开发角色默认拥有全部权限，无需单独配置")
 
@@ -283,6 +312,8 @@ def delete_user(
         db.execute(update(ChatSession).where(ChatSession.user_id == user_id).values(user_id=None))
         db.execute(update(ChatImageUpload).where(ChatImageUpload.user_id == user_id).values(user_id=None))
         db.execute(update(Log).where(Log.upload_user_id == user_id).values(upload_user_id=None))
+        db.execute(update(Analysis).where(Analysis.owner_id == user_id).values(owner_id=None))
+        db.execute(update(AgentTask).where(AgentTask.owner_id == user_id).values(owner_id=None))
         db.execute(update(ClientLogEntry).where(ClientLogEntry.user_id == user_id).values(user_id=None))
         db.execute(update(GoldenSample).where(GoldenSample.submitted_by == user_id).values(submitted_by=None))
         db.execute(update(GoldenSample).where(GoldenSample.approved_by == user_id).values(approved_by=None))

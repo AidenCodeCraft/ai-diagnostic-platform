@@ -31,8 +31,11 @@ class ApiKeyService:
     def list(self, user_id: int) -> List[ApiKey]:
         return self.db.query(ApiKey).filter(ApiKey.user_id == user_id).order_by(ApiKey.created_at.desc()).all()
 
-    def revoke(self, key_id: int) -> None:
-        key = self.db.query(ApiKey).filter(ApiKey.id == key_id).first()
+    def revoke(self, key_id: int, user_id: Optional[int] = None) -> None:
+        query = self.db.query(ApiKey).filter(ApiKey.id == key_id)
+        if user_id is not None:
+            query = query.filter(ApiKey.user_id == user_id)
+        key = query.first()
         if not key:
             raise ValueError("api key not found")
         key.is_active = False  # type: ignore[assignment]

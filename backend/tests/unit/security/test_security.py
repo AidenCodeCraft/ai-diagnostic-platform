@@ -96,6 +96,41 @@ def test_rate_limiter_default_ip():
     assert rl._get_client_ip(request) == "192.168.1.1"
 
 
+def test_rate_limiter_rejected_request_does_not_drain_other_buckets():
+    """单一 IP 被限流时不能持续扣全局令牌，否则会连带拒绝其他正常用户。"""
+    from unittest.mock import MagicMock
+
+    rl = RateLimiter(global_rate=2, per_path_rate=2, per_ip_rate=1)
+    request = MagicMock()
+    request.headers = {"X-Forwarded-For": "10.0.0.8"}
+    request.client = None
+
+    assert rl.check(request, "/api/v1/a") == (True, "")
+    global_before = rl.global_bucket.tokens
+    allowed, reason = rl.check(request, "/api/v1/b")
+    assert allowed is False
+    assert reason == "ip_rate_limit:10.0.0.8"
+    assert rl.global_bucket.tokens >= global_before
+    assert rl.path_buckets["/api/v1/b"].tokens > 1.9
+
+
+def test_rate_limiter_global_rejection_preserves_path_and_ip_tokens():
+    from unittest.mock import MagicMock
+
+    rl = RateLimiter(global_rate=1, per_path_rate=5, per_ip_rate=5)
+    request = MagicMock()
+    request.headers = {"X-Forwarded-For": "10.0.0.9"}
+    request.client = None
+
+    assert rl.check(request, "/api/v1/a") == (True, "")
+    allowed, reason = rl.check(request, "/api/v1/a")
+    assert allowed is False
+    assert reason == "global_rate_limit"
+    # 第一笔成功请求后各剩 4 个令牌；被全局桶拒绝的第二笔不再扣路径/IP 桶
+    assert rl.path_buckets["/api/v1/a"].tokens >= 4.0
+    assert rl.ip_buckets["10.0.0.9"].tokens >= 4.0
+
+
 # ═══════════════════════════════════════════════════════════
 # ReplayProtection
 # ═══════════════════════════════════════════════════════════

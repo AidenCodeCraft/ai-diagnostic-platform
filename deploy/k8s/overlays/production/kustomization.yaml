@@ -92,6 +92,6 @@ configMapGenerator:
       - MINIO_ENABLED="true"
       - OLLAMA_ENABLED="false"
       - RATE_LIMIT_ENABLED="true"
-      - RATE_LIMIT_PER_MINUTE="60"
+      - RATE_LIMIT_PER_MINUTE="6000"
       - LOG_DESENSITIZE_ENABLED="true"
       - PROMETHEUS_METRICS_ENABLED="true"

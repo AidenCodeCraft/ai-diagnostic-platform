@@ -17,6 +17,11 @@ os.environ.setdefault("CELERY_ASYNC_INGEST", "false")
 # 测试不加载精排模型：装上 sentence-transformers 后 bge-reranker 真的会被加载，
 # 每个用例多等几十秒且与断言语义无关
 os.environ.setdefault("RERANKER_ENABLED", "false")
+# 测试环境使用固定的高强度 JWT 密钥；生产环境不允许默认值
+os.environ.setdefault(
+    "JWT_SECRET",
+    "dsh-test-jwt-secret-4f7c2a91b6e84d0fa3c5e7b9d1f2a6c8e0b4d7f9a2c6e8b1",
+)
 
 import pytest
 from fastapi.testclient import TestClient
@@ -134,4 +139,3 @@ def engineer_headers(client):
     resp = client.post("/api/v1/auth/login", json={"username": "engineer", "password": "engineer123"})
     assert resp.status_code == 200, resp.text
     return {"Authorization": f"Bearer {resp.json()['access_token']}"}
-

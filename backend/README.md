@@ -37,9 +37,8 @@ app/
   schemas/     Pydantic 模型
   database/    会话与连接管理
   core/        Settings 配置
-migrations/    Alembic 迁移
+scripts/       启动建表与运维脚本
 tests/         单元与集成测试
-scripts/       验证与运维脚本
 ```
 
 ## 约定
@@ -47,4 +46,5 @@ scripts/       验证与运维脚本
 - LLM 调用必须经 `app/services/providers/` 抽象层；Prompt 放在 `app/services/prompts/`，禁止硬编码。
 - 分层：API 路由 → Service → Repository → DB；路由中不写业务逻辑或裸 SQL。
 - 新增日志格式扩展 `app/services/parser/` 的 `BaseParser` 并注册到 `ParserRegistry`；无插件机制。
+- 项目尚未上线，不维护历史迁移：`app/models/` 的 ORM 元数据是唯一建表来源，`python -m scripts.db_bootstrap` 通过 `Base.metadata.create_all()` 直接建表并校验结构。改模型后须重建开发库（`create_all` 不会给旧表补列）。
 - 向量集合默认 `knowledge_chunks_v3`（1024 维，模型 `BAAI/bge-large-zh-v1.5`）；`EMBEDDING_DIM`、`MILVUS_DIM` 与集合维度必须一致。

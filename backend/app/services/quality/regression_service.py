@@ -30,18 +30,58 @@ STATUS_PASSED = "passed"
 STATUS_FAILED = "failed"
 STATUS_ERROR = "error"
 
-# 门禁门槛 —— 与 tests/regression/conftest.py 的 fixtures 保持同值。
-# 写在这里是为了让「不跑 pytest 的调用方」（如夜间任务）也能按同一口径判定。
+# 门禁门槛 —— **单一事实来源**。tests/regression/conftest.py 的 fixtures
+# 直接读这里作为默认值（环境变量可覆盖），不再各自写一份字面量，
+# 否则两处靠注释「保持同值」的约定迟早漂移，届时 CI 绿而夜间任务红。
+#
+# 检索侧门槛可以贴近实测值，因为它是**确定性**的：同一批样本 + 同一份嵌入
+# 模型，每次跑出的 recall/MRR 完全一样（无 LLM 采样）。生成侧则相反，真实
+# provider 下结论分支受采样影响，留的余量必须更大。
+#
+# 定值依据（2026-12-11 实测 recall@5=1.000、MRR=0.9833，approved 40 条有效样本）：
+#   0.95 = 实测值 − 约一个「单样本失效」的容差：40 条里有 2 条掉出前 5 仍算过，
+#   第 3 条掉出即红。相比旧的 0.85（可容忍 6 条失效），这条闸门才真正具备
+#   阻拦能力 —— 旧值远低于实测，等于没有约束力。
 DEFAULT_GATES: Dict[str, float] = {
     # 检索侧
-    "recall_at_5": 0.85,
-    "mrr": 0.70,
+    "recall_at_5": 0.95,
+    "mrr": 0.95,
     # 生成侧
     "conclusion_accuracy": 0.90,
     # 满分基线：负样本被误答的危害远大于少答对一条正样本，因此门槛写 1.0，
     # 任何一条负样本溜进 answered 都算退化（见 test_golden_generation.py 的说明）。
     "negative_rejection_accuracy": 1.0,
 }
+
+# 门槛的环境变量覆盖名 —— 仅供临时诊断（例如想知道「调到 0.98 会挂几条」）。
+# 生产与 CI **不得**用它放宽门槛：`negative_rejection_accuracy` 更是刻意不在表里。
+GATE_ENV_VARS: Dict[str, str] = {
+    "recall_at_5": "REGRESSION_RECALL_AT_5",
+    "mrr": "REGRESSION_MRR",
+    "conclusion_accuracy": "REGRESSION_CONCLUSION_ACCURACY",
+}
+
+
+def gate_with_env_override(metric: str) -> float:
+    """取某个门槛的生效值：默认 `DEFAULT_GATES`，可按 `GATE_ENV_VARS` 覆盖。
+
+    抽成函数是为了让 `tests/regression/conftest.py` 不必再抄一份字面量 ——
+    门槛曾分居两处、靠注释约定同值，而两处漂移的后果是「CI 绿、夜间任务红」。
+    环境变量非法（非数字）时静默回落到默认值：门槛读错就报错会让整个回归
+    因为一个笔误跑不起来，而不如按默认口径跑完再落库留痕。
+    """
+    default = DEFAULT_GATES[metric]
+    env_name = GATE_ENV_VARS.get(metric)
+    if not env_name:
+        return default
+    raw = os.getenv(env_name)
+    if raw is None or not str(raw).strip():
+        return default
+    try:
+        return float(str(raw).strip())
+    except (TypeError, ValueError):
+        logger.warning("[regression] 环境变量 %s=%r 不是数值，按默认门槛 %s 判定", env_name, raw, default)
+        return default
 
 
 def golden_version(db: Session) -> Optional[str]:

@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import json
+import threading
+import uuid
 from concurrent.futures import ThreadPoolExecutor
-from concurrent.futures import TimeoutError as FuturesTimeoutError
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional
 
@@ -16,6 +17,9 @@ logger = get_logger(__name__)
 
 # 轻量线程池：避免长分析阻塞 HTTP 请求；生产可替换为 Celery/RQ
 _EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="analysis")
+# 真正执行分析的是可隔离超时的守护线程；该信号量限制其总数，避免反复超时后无限增线程
+ANALYSIS_MAX_CONCURRENT_TASKS = 4
+_RUN_SLOTS = threading.BoundedSemaphore(ANALYSIS_MAX_CONCURRENT_TASKS)
 
 # 单个分析任务的硬性执行上限（看门狗超时）：
 # 覆盖「重新解析大日志 + 规则/检索 + LLM 重试」的最坏情况，
@@ -37,13 +41,17 @@ class AnalysisTaskService:
     # Create / Start
     # ------------------------------------------------------------------
 
-    def create_analysis(self, log_id: int, model: Optional[str] = None) -> Analysis:
+    def create_analysis(
+        self, log_id: int, model: Optional[str] = None,
+        user_id: Optional[int] = None,
+    ) -> Analysis:
         """Create a new analysis task for a given log."""
         log = self._get_log(log_id)
         logger.info("Creating analysis: log_id=%d model=%s", log_id, model or "mock")
 
         analysis = Analysis(
             log_id=log.id,
+            owner_id=int(user_id) if user_id is not None else None,
             status="pending",
             model=model or "mock",
         )
@@ -55,6 +63,7 @@ class AnalysisTaskService:
     def run_analysis(
         self, log_id: int, model: Optional[str] = None,
         user_query: Optional[str] = None,
+        user_id: Optional[int] = None,
     ) -> Dict[str, Any]:
         """Create and execute an analysis task end-to-end.
 
@@ -66,12 +75,13 @@ class AnalysisTaskService:
             user_query: 用户的问题描述，用于引导分析方向
         """
         # Create or reuse existing analysis
-        analysis = self.db.query(Analysis).filter(
-            Analysis.log_id == log_id
+        analysis = self._scoped(
+            self.db.query(Analysis).filter(Analysis.log_id == log_id),
+            user_id,
         ).order_by(Analysis.created_at.desc()).first()
 
         if analysis is None:
-            analysis = self.create_analysis(log_id, model)
+            analysis = self.create_analysis(log_id, model, user_id=user_id)
 
         # Set status to running
         setattr(analysis, 'status', "running")
@@ -96,6 +106,7 @@ class AnalysisTaskService:
         user_query: Optional[str] = None,
         request_id: Optional[str] = None,
         session_id: Optional[int] = None,
+        user_id: Optional[int] = None,
     ) -> Dict[str, Any]:
         """创建分析任务并在后台线程执行，立即返回 pending 状态。
 
@@ -103,12 +114,16 @@ class AnalysisTaskService:
         request_id 为客户端幂等键：同一次「上传 → 分析」重试时复用，
         已存在则直接返回原任务，不会重复创建。
         """
+        binding_session = self._get_binding_session(session_id, user_id)
         if request_id:
             existing = self.db.query(Analysis).filter(
                 Analysis.request_id == request_id,
+                self._owner_key(user_id),
             ).first()
             if existing is not None:
-                self._bind_session(session_id, existing.log_id)
+                self._bind_session(
+                    session_id, existing.log_id, user_id, session=binding_session,
+                )
                 logger.info(
                     "[analysis] idempotent hit request_id=%s analysis=%s log=%s session=%s",
                     request_id, existing.id, existing.log_id, session_id,
@@ -122,11 +137,15 @@ class AnalysisTaskService:
                 }
 
         log = self._get_log(log_id)
+        run_token = uuid.uuid4().hex
         analysis = Analysis(
             log_id=log.id,
+            owner_id=int(user_id) if user_id is not None else None,
             status="pending",
             model=model or "mock",
             request_id=request_id,
+            run_token=run_token,
+            user_query=user_query or "",
         )
         self.db.add(analysis)
         try:
@@ -136,10 +155,13 @@ class AnalysisTaskService:
             self.db.rollback()
             existing = self.db.query(Analysis).filter(
                 Analysis.request_id == request_id,
+                self._owner_key(user_id),
             ).first()
             if existing is None:
                 raise
-            self._bind_session(session_id, existing.log_id)
+            self._bind_session(
+                session_id, existing.log_id, user_id, session=binding_session,
+            )
             return {
                 "id": int(existing.id),
                 "log_id": int(existing.log_id),
@@ -148,14 +170,18 @@ class AnalysisTaskService:
                 "request_id": request_id,
             }
         self.db.refresh(analysis)
-        self._bind_session(session_id, int(log.id))
+        self._bind_session(
+            session_id, int(log.id), user_id, session=binding_session,
+        )
 
         analysis_id = int(analysis.id)
         logger.info(
             "[analysis] created id=%s log=%s session=%s request_id=%s",
             analysis_id, log.id, session_id, request_id,
         )
-        _EXECUTOR.submit(self._execute_async, analysis_id, user_query or "")
+        _EXECUTOR.submit(
+            self._execute_async, analysis_id, user_query or "", run_token,
+        )
         return {
             "id": analysis_id,
             "log_id": log_id,
@@ -164,17 +190,33 @@ class AnalysisTaskService:
             "request_id": request_id,
         }
 
-    def _bind_session(self, session_id: Optional[int], log_id: Optional[int]) -> None:
+    def _get_binding_session(
+        self, session_id: Optional[int], user_id: Optional[int],
+    ) -> Any:
+        """会话必须存在；带用户作用域时必须归属该用户，跨用户按不存在处理。"""
+        if not session_id:
+            return None
+        from app.models import ChatSession
+
+        query = self.db.query(ChatSession).filter(
+            ChatSession.id == int(session_id),
+        )
+        if user_id is not None:
+            query = query.filter(ChatSession.user_id == int(user_id))
+        session = query.first()
+        if session is None:
+            raise ValueError("session not found")
+        return session
+
+    def _bind_session(
+        self, session_id: Optional[int], log_id: Optional[int],
+        user_id: Optional[int] = None, session: Any = None,
+    ) -> None:
         """把本次分析对应的日志绑定到会话，供刷新后恢复轮询。"""
         if not session_id or not log_id:
             return
-        from app.models import ChatSession
-
-        session = self.db.query(ChatSession).filter(
-            ChatSession.id == int(session_id),
-        ).first()
         if session is None:
-            return
+            session = self._get_binding_session(session_id, user_id)
         if session.log_id != int(log_id):
             session.log_id = int(log_id)
             self.db.commit()
@@ -182,13 +224,14 @@ class AnalysisTaskService:
     def run_batch_async(
         self, log_ids: List[int], model: Optional[str] = None,
         user_query: Optional[str] = None,
+        user_id: Optional[int] = None,
     ) -> Dict[str, Any]:
         """批量创建异步分析任务（逐条提交，单条失败不影响其他）。"""
         items = []
         for log_id in log_ids:
             try:
                 items.append(self.run_analysis_async(
-                    log_id, model=model, user_query=user_query,
+                    log_id, model=model, user_query=user_query, user_id=user_id,
                 ))
             except Exception as exc:  # noqa: BLE001 - 批量任务单条失败可接受
                 items.append({
@@ -206,89 +249,269 @@ class AnalysisTaskService:
         """
         now_naive = datetime.now(timezone.utc).replace(tzinfo=None)
         cutoff = now_naive - timedelta(seconds=older_than_seconds)
-        stale = (
+        count = (
             db.query(Analysis)
             .filter(
                 Analysis.status.in_(["pending", "running"]),
                 Analysis.updated_at < cutoff,
             )
-            .all()
+            .update(
+                {
+                    Analysis.status: "failed",
+                    Analysis.error_message: "任务被中断（服务重启），请重试",
+                    Analysis.run_token: None,
+                },
+                synchronize_session=False,
+            )
         )
-        for analysis in stale:
-            setattr(analysis, "status", "failed")
-            setattr(analysis, "error_message", "任务被中断（服务重启），请重试")
-        if stale:
+        if count:
             db.commit()
-        return len(stale)
+        return int(count or 0)
 
-    def retry_analysis(self, analysis_id: int) -> Dict[str, Any]:
+    def retry_analysis(
+        self, analysis_id: int, user_id: Optional[int] = None,
+    ) -> Dict[str, Any]:
         """重试失败/已完成的分析任务（重新提交后台执行）。"""
-        analysis = self.get_analysis(analysis_id)
+        analysis = self.get_analysis(analysis_id, user_id=user_id)
         if analysis.status not in ("failed", "completed"):
             raise ValueError("只有失败或已完成的任务可以重试")
-        setattr(analysis, "status", "pending")
-        setattr(analysis, "error_message", None)
+        run_token = uuid.uuid4().hex
+        old_status = analysis.status
+        count = (
+            self.db.query(Analysis)
+            .filter(
+                Analysis.id == int(analysis.id),
+                Analysis.status == old_status,
+                self._owner_key(user_id),
+            )
+            .update(
+                {
+                    Analysis.status: "pending",
+                    Analysis.error_message: None,
+                    Analysis.run_token: run_token,
+                },
+                synchronize_session=False,
+            )
+        )
+        if count != 1:
+            self.db.rollback()
+            raise ValueError("任务状态已变化，无法重试")
         self.db.commit()
-        _EXECUTOR.submit(self._execute_async, int(analysis.id), "")
-        return {"id": analysis.id, "status": "pending"}
+        query = str(analysis.user_query or "")
+        _EXECUTOR.submit(
+            self._execute_async, int(analysis.id), query, run_token,
+        )
+        return {"id": int(analysis.id), "status": "pending"}
 
     @staticmethod
-    def _execute_async(analysis_id: int, user_query: str) -> None:
-        """后台执行入口：使用独立 DB 会话，更新 running → completed|failed。
+    def _execute_async(
+        analysis_id: int, user_query: str, run_token: Optional[str] = None,
+    ) -> None:
+        """后台执行入口：有界守护线程 + 每次尝试令牌隔离。
 
-        - 全程带看门狗超时（ANALYSIS_TIMEOUT_SECONDS），防止解析/LLM 异常
-          导致任务永远停留在 running；
-        - 流水线阶段进度写入 summary（"[进度] …"），供前端思维链实时展示。
+        - 看门狗超时只标记当前尝试 failed，不等待卡住的流水线线程退出；
+        - 超时、恢复或重试后旧令牌失效，旧线程的进度和结果均无法回写；
+        - 同时运行的真实任务受 ANALYSIS_MAX_CONCURRENT_TASKS 限制。
         """
         from app.database import session as session_module
 
+        acquired = False
         db = session_module.create_session()
         try:
-            service = AnalysisTaskService(db)
-            analysis = service.get_analysis(analysis_id)
-            setattr(analysis, "status", "running")
+            token = run_token
+            if token is None:
+                # 兼容直接调用：从 pending/running 任务认领一次新尝试
+                row = db.query(Analysis).filter(Analysis.id == analysis_id).first()
+                if row is None or row.status not in ("pending", "running"):
+                    return
+                token = uuid.uuid4().hex
+                count = (
+                    db.query(Analysis)
+                    .filter(
+                        Analysis.id == analysis_id,
+                        Analysis.status.in_(["pending", "running"]),
+                    )
+                    .update(
+                        {Analysis.run_token: token},
+                        synchronize_session=False,
+                    )
+                )
+                if count != 1:
+                    db.rollback()
+                    return
+                db.commit()
+
+            claim_values = {
+                Analysis.status: "running",
+                Analysis.error_message: None,
+            }
+            if user_query:
+                claim_values[Analysis.user_query] = user_query
+            claimed = (
+                db.query(Analysis)
+                .filter(
+                    Analysis.id == analysis_id,
+                    Analysis.run_token == token,
+                    Analysis.status == "pending",
+                )
+                .update(claim_values, synchronize_session=False)
+            )
+            if claimed != 1:
+                db.rollback()
+                logger.info(
+                    "[AnalysisAsync] skip stale attempt id=%s", analysis_id,
+                )
+                return
             db.commit()
+            analysis = db.query(Analysis).filter(Analysis.id == analysis_id).first()
+            if analysis is None:
+                return
+
+            acquired = _RUN_SLOTS.acquire(blocking=False)
+            if not acquired:
+                error_text = "分析任务并发已满，请稍后重试"
+                db.query(Analysis).filter(
+                    Analysis.id == analysis_id,
+                    Analysis.run_token == token,
+                    Analysis.status == "running",
+                ).update(
+                    {
+                        Analysis.status: "failed",
+                        Analysis.error_message: error_text,
+                        Analysis.run_token: None,
+                    },
+                    synchronize_session=False,
+                )
+                db.commit()
+                return
 
             def _progress(text: str) -> None:
-                """阶段进度回调（可能来自看门狗线程）→ 独立短会话写入，线程安全。"""
+                """仅当前尝试且仍在运行时写入阶段进度。"""
                 try:
                     pdb = session_module.create_session()
                     try:
-                        row = pdb.query(Analysis).filter(Analysis.id == analysis_id).first()
-                        if row is not None:
-                            setattr(row, "summary", f"[进度] {text}")
-                            pdb.commit()
+                        pdb.query(Analysis).filter(
+                            Analysis.id == analysis_id,
+                            Analysis.run_token == token,
+                            Analysis.status == "running",
+                        ).update(
+                            {Analysis.summary: f"[进度] {text}"},
+                            synchronize_session=False,
+                        )
+                        pdb.commit()
                     finally:
                         pdb.close()
                 except Exception:  # noqa: BLE001 - 进度上报失败不影响分析
                     logger.debug("[AnalysisAsync] progress update failed", exc_info=True)
 
-            try:
-                with ThreadPoolExecutor(max_workers=1, thread_name_prefix="analysis-watchdog") as pool:
-                    future = pool.submit(
-                        service._execute_analysis, analysis, user_query, _progress,
+            done = threading.Event()
+
+            def _worker() -> None:
+                wdb = None
+                try:
+                    wdb = session_module.create_session()
+                    wservice = AnalysisTaskService(wdb)
+                    wanalysis = (
+                        wdb.query(Analysis).filter(Analysis.id == analysis_id).first()
                     )
+                    if (
+                        wanalysis is None
+                        or wanalysis.run_token != token
+                        or wanalysis.status != "running"
+                    ):
+                        return
+                    wservice._run_guard_token = token  # type: ignore[attr-defined]
                     try:
-                        future.result(timeout=ANALYSIS_TIMEOUT_SECONDS)
-                    except FuturesTimeoutError as exc:
-                        raise TimeoutError(
-                            f"分析超时（超过 {ANALYSIS_TIMEOUT_SECONDS} 秒未完成），"
-                            "可能是日志过大或模型响应过慢，请精简日志后重试"
-                        ) from exc
-                setattr(analysis, "status", "completed")
-                db.commit()
-                logger.info(
-                    "[analysis] completed id=%s log=%s", analysis_id, analysis.log_id,
+                        wservice._execute_analysis(
+                            wanalysis, user_query, _progress,
+                        )
+                    except Exception as exc:  # noqa: BLE001 - 后台任务需记录失败
+                        wdb.rollback()
+                        wdb.query(Analysis).filter(
+                            Analysis.id == analysis_id,
+                            Analysis.run_token == token,
+                            Analysis.status == "running",
+                        ).update(
+                            {
+                                Analysis.status: "failed",
+                                Analysis.error_message: str(exc)[:2000],
+                                Analysis.run_token: None,
+                            },
+                            synchronize_session=False,
+                        )
+                        wdb.commit()
+                        logger.warning(
+                            "[analysis] failed id=%s log=%s error=%s",
+                            analysis_id, wanalysis.log_id, str(exc)[:300],
+                        )
+                        return
+                    completed = (
+                        wdb.query(Analysis)
+                        .filter(
+                            Analysis.id == analysis_id,
+                            Analysis.run_token == token,
+                            Analysis.status == "running",
+                        )
+                        .update(
+                            {Analysis.status: "completed", Analysis.run_token: None},
+                            synchronize_session=False,
+                        )
+                    )
+                    wdb.commit()
+                    if completed == 1:
+                        logger.info(
+                            "[analysis] completed id=%s log=%s",
+                            analysis_id, wanalysis.log_id,
+                        )
+                except Exception:  # noqa: BLE001 - 超时后的隔离线程不得影响进程
+                    logger.debug(
+                        "[AnalysisAsync] detached worker stopped id=%s",
+                        analysis_id, exc_info=True,
+                    )
+                finally:
+                    if wdb is not None:
+                        wdb.close()
+                    _RUN_SLOTS.release()
+                    done.set()
+
+            worker_thread = threading.Thread(
+                target=_worker,
+                name=f"analysis-run-{analysis_id}",
+                daemon=True,
+            )
+            try:
+                worker_thread.start()
+            except Exception:
+                _RUN_SLOTS.release()
+                acquired = False
+                raise
+            # 超时后协调线程直接返回并释放 _EXECUTOR；真实线程仍受信号量约束
+            if not done.wait(timeout=ANALYSIS_TIMEOUT_SECONDS):
+                error_text = (
+                    f"分析超时（超过 {ANALYSIS_TIMEOUT_SECONDS} 秒未完成），"
+                    "可能是日志过大或模型响应过慢，请精简日志后重试"
                 )
-            except Exception as exc:  # noqa: BLE001 - 后台任务需记录失败
-                logger.exception("[AnalysisAsync] analysis %d failed", analysis_id)
-                setattr(analysis, "status", "failed")
-                setattr(analysis, "error_message", str(exc)[:2000])
-                db.commit()
-                logger.warning(
-                    "[analysis] failed id=%s log=%s error=%s",
-                    analysis_id, analysis.log_id, str(exc)[:300],
+                timed_out = (
+                    db.query(Analysis)
+                    .filter(
+                        Analysis.id == analysis_id,
+                        Analysis.run_token == token,
+                        Analysis.status == "running",
+                    )
+                    .update(
+                        {
+                            Analysis.status: "failed",
+                            Analysis.error_message: error_text,
+                            Analysis.run_token: None,
+                        },
+                        synchronize_session=False,
+                    )
                 )
+                db.commit()
+                if timed_out == 1:
+                    logger.warning(
+                        "[analysis] timeout id=%s log=%s", analysis_id, analysis.log_id,
+                    )
         finally:
             db.close()
 
@@ -300,6 +523,15 @@ class AnalysisTaskService:
 
         on_progress: 阶段进度回调 fn(text)，由 run() 透传给流水线。
         """
+        run_token = getattr(self, "_run_guard_token", None)
+        if run_token is not None:
+            current = (
+                self.db.query(Analysis.run_token, Analysis.status)
+                .filter(Analysis.id == int(analysis.id))
+                .first()
+            )
+            if current is None or current[0] != run_token or current[1] != "running":
+                raise RuntimeError("分析任务已失效（超时或被重试）")
         log = self._get_log(int(analysis.log_id))  # type: ignore[arg-type]
 
         from app.services.diagnostics.log_storage import LogStorage
@@ -332,17 +564,37 @@ class AnalysisTaskService:
                 logger.debug("[_execute_analysis] clarification skipped", exc_info=True)
 
         # Persist
-        setattr(analysis, 'result', json.dumps(result))
-        setattr(analysis, 'summary', result.get("summary", ""))
-        setattr(analysis, 'root_cause', result.get("root_cause", ""))
         _confidence = result.get("confidence", 0.5)
-        setattr(analysis, 'confidence', float(_confidence if _confidence is not None else 0.5))
         next_steps = result.get("next_steps", [])
-        setattr(analysis, 'next_steps', json.dumps(self._normalize_next_steps(next_steps)))
-        setattr(analysis, 'model', str(analysis.model or "diagnosis-pipeline"))
-
-        self.db.commit()
-        self.db.refresh(analysis)
+        values = {
+            "result": json.dumps(result),
+            "summary": result.get("summary", ""),
+            "root_cause": result.get("root_cause", ""),
+            "confidence": float(_confidence if _confidence is not None else 0.5),
+            "next_steps": json.dumps(self._normalize_next_steps(next_steps)),
+            "model": str(analysis.model or "diagnosis-pipeline"),
+        }
+        if run_token is not None:
+            # 带令牌的 CAS 写入：即使流水线刚刚返回，已超时/被重试的旧线程也不能改结果
+            written = (
+                self.db.query(Analysis)
+                .filter(
+                    Analysis.id == int(analysis.id),
+                    Analysis.run_token == run_token,
+                    Analysis.status == "running",
+                )
+                .update(values, synchronize_session=False)
+            )
+            if written != 1:
+                self.db.rollback()
+                raise RuntimeError("分析任务已失效（超时或被重试）")
+            self.db.commit()
+            self.db.refresh(analysis)
+        else:
+            for field, value in values.items():
+                setattr(analysis, field, value)
+            self.db.commit()
+            self.db.refresh(analysis)
 
         created_at_raw = analysis.created_at  # type: ignore[assignment]
         return {
@@ -363,14 +615,24 @@ class AnalysisTaskService:
     # Queries
     # ------------------------------------------------------------------
 
-    def get_analysis(self, analysis_id: int) -> Analysis:
-        analysis = self.db.query(Analysis).filter(Analysis.id == analysis_id).first()
+    def get_analysis(
+        self, analysis_id: int, user_id: Optional[int] = None,
+    ) -> Analysis:
+        analysis = self._scoped(
+            self.db.query(Analysis).filter(Analysis.id == analysis_id),
+            user_id,
+        ).first()
         if not analysis:
             raise ValueError("analysis not found")
         return analysis
 
-    def get_analysis_by_log(self, log_id: int) -> Analysis:
-        analysis = self.db.query(Analysis).filter(Analysis.log_id == log_id).first()
+    def get_analysis_by_log(
+        self, log_id: int, user_id: Optional[int] = None,
+    ) -> Analysis:
+        analysis = self._scoped(
+            self.db.query(Analysis).filter(Analysis.log_id == log_id),
+            user_id,
+        ).first()
         if not analysis:
             raise ValueError("analysis not found")
         return analysis
@@ -380,8 +642,9 @@ class AnalysisTaskService:
         page: int = 1,
         page_size: int = 20,
         status: Optional[str] = None,
+        user_id: Optional[int] = None,
     ) -> Dict[str, Any]:
-        query = self.db.query(Analysis)
+        query = self._scoped(self.db.query(Analysis), user_id)
         if status:
             query = query.filter(Analysis.status == status)
 
@@ -400,9 +663,11 @@ class AnalysisTaskService:
             "page_size": page_size,
         }
 
-    def get_result(self, analysis_id: int) -> Dict[str, Any]:
+    def get_result(
+        self, analysis_id: int, user_id: Optional[int] = None,
+    ) -> Dict[str, Any]:
         """Return structured analysis result, including pre-formatted Markdown."""
-        analysis = self.get_analysis(analysis_id)
+        analysis = self.get_analysis(analysis_id, user_id=user_id)
         confidence_pct = ((analysis.confidence or 0) * 100)
         confidence_str = f"{confidence_pct:.0f}%"
         summary = str(analysis.summary or "")
@@ -512,14 +777,26 @@ class AnalysisTaskService:
     # Delete
     # ------------------------------------------------------------------
 
-    def delete_analysis(self, analysis_id: int) -> None:
-        analysis = self.get_analysis(analysis_id)
+    def delete_analysis(
+        self, analysis_id: int, user_id: Optional[int] = None,
+    ) -> None:
+        analysis = self.get_analysis(analysis_id, user_id=user_id)
         self.db.delete(analysis)
         self.db.commit()
 
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
+
+    @staticmethod
+    def _owner_key(user_id: Optional[int]) -> Any:
+        if user_id is None:
+            return Analysis.owner_id.is_(None)
+        return Analysis.owner_id == int(user_id)
+
+    @classmethod
+    def _scoped(cls, query: Any, user_id: Optional[int]) -> Any:
+        return query.filter(cls._owner_key(user_id))
 
     def _get_log(self, log_id: int) -> Log:
         log = self.db.query(Log).filter(Log.id == log_id).first()

@@ -26,6 +26,10 @@ class Settings(BaseSettings):
     REDIS_URL: str = "redis://localhost:6379/0"
     UPLOAD_DIR: str = "data/raw"
     MAX_UPLOAD_MB: int = 200          # 单文件上传大小上限（MB）
+    MAX_DECOMPRESSED_MB: int = 500    # 压缩包解压后的总大小上限（防解压炸弹）
+    MAX_DECOMPRESSION_RATIO: int = 100  # 解压后/压缩包大小上限
+    MAX_ARCHIVE_ENTRIES: int = 100    # 压缩包内条目数量上限
+    CLIENT_LOG_RATE_LIMIT_PER_MIN: int = 30  # 每个用户每分钟最多上报批次数
     LARGE_LOG_MB: int = 32            # 超过该大小的日志不做全量解析，只做关键字定位
     MAX_PARSE_LINES: int = 200_000    # 解析阶段最多读取行数（防大文件爆内存）
     MAX_ANALYSIS_CHARS: int = 400_000  # 送入分析流水线的最大字符数
@@ -59,6 +63,7 @@ class Settings(BaseSettings):
     EMBEDDING_DIM: int = 1024             # 嵌入维度（必须与 MILVUS_DIM 一致）
     EMBEDDING_HASH_FALLBACK: bool = True  # 无 BGE/API 时使用确定性哈希嵌入兜底
     EMBEDDING_LOAD_TIMEOUT: float = 30.0  # BGE 模型加载超时（秒），超时回退
+    EMBEDDING_PREWARM: bool = True       # 启动后后台加载本地 BGE 并预热一次推理，避免首个向量请求冷启动
 
     # ── Reranker（Cross-Encoder 精排）──────────────────────────
     # 章节级 RRF 融合参数（调优入口；改动需跑黄金集回归对照）
@@ -120,8 +125,13 @@ class Settings(BaseSettings):
 
     # ── Security ─────────────────────────────────────────────
     SECRET_KEY: str = "CHANGE_ME_IN_PRODUCTION_GENERATE_RANDOM_64_CHAR"
+    # JWT 签名密钥：无默认值；缺失/弱值会让认证服务启动失败。
+    JWT_SECRET: str = ""
     RATE_LIMIT_ENABLED: bool = False
-    RATE_LIMIT_PER_MINUTE: int = 60
+    # 令牌桶容量按每分钟配额设置：全局所有客户端合计，避免正常页面并发被误限
+    RATE_LIMIT_PER_MINUTE: int = 6000
+    RATE_LIMIT_PATH_PER_MINUTE: int = 120
+    RATE_LIMIT_IP_PER_MINUTE: int = 300
     LOG_DESENSITIZE_ENABLED: bool = False
 
     # ── Monitoring ───────────────────────────────────────────
@@ -140,8 +150,11 @@ class Settings(BaseSettings):
         return bool(v)
 
     @field_validator("MILVUS_PORT", "MILVUS_DIM", "EMBEDDING_BATCH_SIZE", "EMBEDDING_DIM",
-                     "MAX_UPLOAD_MB", "MAX_PARSE_LINES", "MAX_ANALYSIS_CHARS",
-                     "RATE_LIMIT_PER_MINUTE", mode="before")
+                     "MAX_UPLOAD_MB", "MAX_DECOMPRESSED_MB", "MAX_DECOMPRESSION_RATIO",
+                     "MAX_ARCHIVE_ENTRIES", "MAX_PARSE_LINES", "MAX_ANALYSIS_CHARS",
+                     "CLIENT_LOG_RATE_LIMIT_PER_MIN",
+                     "RATE_LIMIT_PER_MINUTE", "RATE_LIMIT_PATH_PER_MINUTE",
+                     "RATE_LIMIT_IP_PER_MINUTE", mode="before")
     @classmethod
     def parse_int(cls, v: object) -> int:
         if isinstance(v, int):

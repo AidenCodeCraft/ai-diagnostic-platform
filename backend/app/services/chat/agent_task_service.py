@@ -26,6 +26,7 @@ class AgentTaskService:
         tool_plan: List[Dict[str, Any]],
         summary: str,
         error_message: Optional[str] = None,
+        owner_id: Optional[int] = None,
     ) -> Dict[str, Any]:
         existing = self.db.query(AgentTask).filter(
             AgentTask.task_id == task_id
@@ -39,6 +40,8 @@ class AgentTaskService:
             setattr(existing, 'tool_plan', json.dumps(tool_plan))
             setattr(existing, 'summary', summary)
             setattr(existing, 'error_message', error_message)
+            if owner_id is not None:
+                setattr(existing, 'owner_id', owner_id)
         else:
             task = AgentTask(
                 task_id=task_id,
@@ -49,14 +52,21 @@ class AgentTaskService:
                 tool_plan=json.dumps(tool_plan),
                 summary=summary,
                 error_message=error_message,
+                owner_id=owner_id,
             )
             self.db.add(task)
 
         self.db.commit()
         return self.get_task(task_id)
 
-    def get_task(self, task_id: str) -> Dict[str, Any]:
-        task = self.db.query(AgentTask).filter(
+    def _owned_query(self, owner_id: Optional[int]):
+        query = self.db.query(AgentTask)
+        if owner_id is not None:
+            query = query.filter(AgentTask.owner_id == owner_id)
+        return query
+
+    def get_task(self, task_id: str, owner_id: Optional[int] = None) -> Dict[str, Any]:
+        task = self._owned_query(owner_id).filter(
             AgentTask.task_id == task_id
         ).first()
         if not task:
@@ -68,8 +78,9 @@ class AgentTaskService:
         page: int = 1,
         page_size: int = 20,
         status: Optional[str] = None,
+        owner_id: Optional[int] = None,
     ) -> Dict[str, Any]:
-        query = self.db.query(AgentTask)
+        query = self._owned_query(owner_id)
         if status:
             query = query.filter(AgentTask.status == status)
 
@@ -88,8 +99,8 @@ class AgentTaskService:
             "page_size": page_size,
         }
 
-    def delete_task(self, task_id: str) -> None:
-        task = self.db.query(AgentTask).filter(
+    def delete_task(self, task_id: str, owner_id: Optional[int] = None) -> None:
+        task = self._owned_query(owner_id).filter(
             AgentTask.task_id == task_id
         ).first()
         if not task:

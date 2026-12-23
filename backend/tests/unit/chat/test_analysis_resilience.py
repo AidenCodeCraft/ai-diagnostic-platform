@@ -83,3 +83,63 @@ def test_run_analysis_async_binds_session_log(db_session, monkeypatch):
     db_session.refresh(session)
     assert result["log_id"] == log.id
     assert session.log_id == log.id
+
+
+def test_analysis_owner_scopes_tasks_idempotency_and_sessions(db_session, monkeypatch):
+    from app.models import User
+    from app.services.diagnostics.analysis_task_service import AnalysisTaskService
+
+    monkeypatch.setattr(AnalysisTaskService, "_execute_async", lambda self, *a, **k: None)
+    alice = User(username="alice-scope", password_hash="x", role="engineer")
+    bob = User(username="bob-scope", password_hash="x", role="engineer")
+    log = Log(filename="scope.log", file_path="/tmp/scope.log", size=10, status="uploaded")
+    db_session.add_all([alice, bob, log])
+    db_session.commit()
+    alice_session = ChatSession(title="alice", user_id=alice.id)
+    bob_session = ChatSession(title="bob", user_id=bob.id)
+    db_session.add_all([alice_session, bob_session])
+    db_session.commit()
+
+    service = AnalysisTaskService(db_session)
+    first = service.run_analysis_async(
+        log.id, request_id="shared-request", session_id=alice_session.id,
+        user_id=alice.id,
+    )
+    second = service.run_analysis_async(
+        log.id, request_id="shared-request", session_id=bob_session.id,
+        user_id=bob.id,
+    )
+    assert first["id"] != second["id"]
+    assert db_session.get(Analysis, first["id"]).owner_id == alice.id
+    assert db_session.get(Analysis, second["id"]).owner_id == bob.id
+    db_session.refresh(alice_session)
+    assert alice_session.log_id == log.id
+
+    assert [item.id for item in service.list_analyses(user_id=bob.id)["items"]] == [second["id"]]
+    for call in (
+        lambda: service.get_analysis(first["id"], user_id=bob.id),
+        lambda: service.get_result(first["id"], user_id=bob.id),
+        lambda: service.retry_analysis(first["id"], user_id=bob.id),
+        lambda: service.delete_analysis(first["id"], user_id=bob.id),
+    ):
+        try:
+            call()
+        except ValueError as exc:
+            assert str(exc) in ("analysis not found", "只有失败或已完成的任务可以重试") or "not found" in str(exc)
+        else:
+            raise AssertionError("cross-owner analysis operation unexpectedly succeeded")
+
+    # 伪造他人 session_id 应在创建任务前拒绝，且不能改绑对方会话。
+    try:
+        service.run_analysis_async(
+            log.id, request_id="forged-session", session_id=alice_session.id,
+            user_id=bob.id,
+        )
+    except ValueError as exc:
+        assert str(exc) == "session not found"
+    else:
+        raise AssertionError("cross-owner session binding unexpectedly succeeded")
+    db_session.expire_all()
+    assert db_session.get(ChatSession, alice_session.id).log_id == log.id
+    assert db_session.query(Analysis).filter(Analysis.request_id == "forged-session").count() == 0
+    assert service.delete_analysis(second["id"], user_id=bob.id) is None

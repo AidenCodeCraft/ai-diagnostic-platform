@@ -86,7 +86,7 @@ api_router.include_router(vector_router)
 # Quality（黄金集：登录即可标注；审核权限由 review_policy 按角色决定）
 api_router.include_router(quality_router)
 
-# System（管理域：仅 admin / developer）
-api_router.include_router(client_logs_router, dependencies=[Depends(require_admin)])
+# System（客户端日志上报：登录用户即可，服务端按用户限流；其余管理域仅 admin / developer）
+api_router.include_router(client_logs_router)
 api_router.include_router(dashboard_router, dependencies=[Depends(require_admin)])
 api_router.include_router(search_router, dependencies=[Depends(require_admin)])

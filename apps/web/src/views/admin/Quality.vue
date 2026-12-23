@@ -562,7 +562,7 @@ import {
   getRetrievalTrace,
   getSampleSnapshot,
   getSlotVocabulary,
-  goldenExportUrl,
+  exportGoldenSamples,
   importGoldenSamples,
   listGoldenSamples,
   listPendingSamples,
@@ -643,9 +643,22 @@ function ratioClass(done: number, total: number, target: number): string {
   return done / total >= target ? 'health-ok' : 'health-warn'
 }
 
-function onExport(format: string) {
+async function onExport(format: string) {
   const kind = (format === 'json' || format === 'md') ? format : 'jsonl'
-  window.open(goldenExportUrl(kind, true), '_blank')
+  try {
+    const blob = await exportGoldenSamples(kind, true)
+    const objectUrl = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = objectUrl
+    anchor.download = `golden_samples.${kind}`
+    anchor.style.display = 'none'
+    document.body.appendChild(anchor)
+    anchor.click()
+    anchor.remove()
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 0)
+  } catch (error: any) {
+    ElMessage.error('导出失败：' + (error?.response?.data?.detail || error?.message || '未知错误'))
+  }
 }
 
 const pending = ref<GoldenSample[]>([])

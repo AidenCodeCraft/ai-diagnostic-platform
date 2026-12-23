@@ -15,13 +15,18 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.api.deps import require_admin, require_auth
 from app.database import session as session_module
 from app.services.knowledge.vector_service import VectorService, get_vector_service
 from app.services.knowledge.document_indexer import DocumentIndexer
 from app.services.knowledge.embedding import get_embedder
 from app.services.knowledge.knowledge_service import KnowledgeService
 
-router = APIRouter(prefix="/vector", tags=["vector-search"])
+router = APIRouter(
+    prefix="/vector",
+    tags=["vector-search"],
+    dependencies=[Depends(require_auth)],
+)
 
 
 def get_db_session():
@@ -180,7 +185,7 @@ def vector_search(
         raise HTTPException(status_code=500, detail=f"Vector search failed: {exc}")
 
 
-@router.post("/index", response_model=IndexDocumentResponse)
+@router.post("/index", response_model=IndexDocumentResponse, dependencies=[Depends(require_admin)])
 def index_document(
     body: IndexDocumentRequest,
     db: Session = Depends(get_db_session),
@@ -215,7 +220,7 @@ def index_document(
         raise HTTPException(status_code=500, detail=f"Indexing failed: {exc}")
 
 
-@router.post("/reindex-all")
+@router.post("/reindex-all", dependencies=[Depends(require_admin)])
 def reindex_all(db: Session = Depends(get_db_session)):
     """全量重建索引 — 索引所有活跃文档。"""
     try:
@@ -226,7 +231,7 @@ def reindex_all(db: Session = Depends(get_db_session)):
         raise HTTPException(status_code=500, detail=f"Reindex failed: {exc}")
 
 
-@router.delete("/index/{doc_id}")
+@router.delete("/index/{doc_id}", dependencies=[Depends(require_admin)])
 def delete_index(doc_id: int, db: Session = Depends(get_db_session)):
     """删除文档的向量索引。"""
     try:
@@ -289,7 +294,7 @@ def vector_health():
         }
 
 
-@router.post("/embed")
+@router.post("/embed", dependencies=[Depends(require_admin)])
 def test_embedding(body: Dict[str, Any]):
     """测试嵌入生成（用于调试/验证）。"""
     text = body.get("text", "")

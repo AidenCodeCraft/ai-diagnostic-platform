@@ -10,7 +10,14 @@
 
 import { LogEntry, LoggerConfig } from './types'
 import { RemoteTransport } from './transport'
-import { saveFailedLogs, getFailedLogs, removeFailedLogs, cleanExpiredLogs } from './storage'
+import {
+  saveFailedLogs,
+  getFailedLogs,
+  removeFailedLogs,
+  cleanExpiredLogs,
+  clearFailedLogs,
+  getLogOwnerId,
+} from './storage'
 
 export class Reporter {
   private config: LoggerConfig
@@ -19,6 +26,7 @@ export class Reporter {
   private timer: ReturnType<typeof setInterval> | null = null
   private flushing = false
   private retrying = false
+  private queueOwnerId: string | null = null
 
   constructor(config: LoggerConfig) {
     this.config = config
@@ -34,7 +42,7 @@ export class Reporter {
     // 网络恢复时触发重传
     window.addEventListener('online', this.onOnline)
 
-    // 页面即将关闭时，最后一次尝试发送
+    // 页面即将关闭时，把未发送队列写入当前用户的本地缓存
     window.addEventListener('beforeunload', this.onBeforeUnload)
 
     // 启动时清理过期日志
@@ -52,12 +60,27 @@ export class Reporter {
     }
     window.removeEventListener('online', this.onOnline)
     window.removeEventListener('beforeunload', this.onBeforeUnload)
+    this.queue = []
+    this.queueOwnerId = null
+  }
+
+  /** 登出时清空内存队列与当前用户的本地失败日志，不把 A 用户日志交给 B 用户。 */
+  async clearUserState(ownerId = getLogOwnerId()): Promise<void> {
+    this.queue = []
+    this.queueOwnerId = null
+    if (ownerId) await clearFailedLogs(ownerId)
   }
 
   // ── 入队 ────────────────────────────────────────────────
 
   /** 将日志加入上报队列 */
   enqueue(entry: LogEntry): void {
+    const ownerId = getLogOwnerId()
+    if (!ownerId) return
+    if (this.queueOwnerId !== ownerId) {
+      this.queue = []
+      this.queueOwnerId = ownerId
+    }
     // 超过最大大小则丢弃最旧的
     if (entry.message && new Blob([entry.message]).size > this.config.maxEntrySize) {
       return
@@ -79,6 +102,14 @@ export class Reporter {
     if (this.flushing || this.queue.length === 0) return
     // 未登录（登录页）时不上报：保留队列，登录后继续发送，避免 401 噪音
     if (!sessionStorage.getItem('token')) return
+    const ownerId = getLogOwnerId()
+    if (!ownerId) return
+    if (this.queueOwnerId !== ownerId) {
+      // 账号切换（含 token 失效后换号）时不把上一账号的内存队列发出去。
+      this.queue = []
+      this.queueOwnerId = ownerId
+      return
+    }
     this.flushing = true
 
     const batch = this.queue.splice(0, this.config.batchSize)
@@ -87,10 +118,10 @@ export class Reporter {
       const success = await this.transport.sendBatch(batch)
       if (!success) {
         // 发送失败，写 IndexedDB
-        await saveFailedLogs(batch)
+        await saveFailedLogs(batch, ownerId)
       }
     } catch {
-      await saveFailedLogs(batch)
+      await saveFailedLogs(batch, ownerId)
     } finally {
       this.flushing = false
     }
@@ -103,13 +134,10 @@ export class Reporter {
   }
 
   private onBeforeUnload = (): void => {
-    if (!sessionStorage.getItem('token')) return
-    // 使用 sendBeacon 在页面卸载时发送
-    if (this.queue.length > 0) {
-      const payload = JSON.stringify(this.queue)
-      navigator.sendBeacon(this.config.endpoint, payload)
-      this.queue = []
-    }
+    const ownerId = getLogOwnerId()
+    if (!ownerId || !sessionStorage.getItem('token') || this.queue.length === 0) return
+    // sendBeacon 无法携带 Authorization/JSON 自定义头；先持久化，下次登录/在线重传。
+    void saveFailedLogs(this.queue.splice(0), ownerId)
   }
 
   private async retryFailedLogs(): Promise<void> {

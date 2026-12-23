@@ -16,7 +16,7 @@ const api = vi.hoisted(() => ({
   getRegressionGate: vi.fn(),
   getSampleSnapshot: vi.fn(),
   captureSampleSnapshot: vi.fn(),
-  goldenExportUrl: () => '/api/v1/quality/golden-samples/export?format=jsonl',
+  exportGoldenSamples: vi.fn(),
   roleLabel: (role: string) => role,
   sampleStatusLabel: (status: string) => status,
 }))

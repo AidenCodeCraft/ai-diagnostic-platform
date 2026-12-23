@@ -139,7 +139,7 @@ try {
     # ── 3. 构建 ────────────────────────────────────────────────────────────
     Step "3/4 构建镜像"
 
-    $services = switch ($Only) {
+    [string[]]$services = switch ($Only) {
         "all" { @("backend", "worker", "frontend") }
         default { @($Only) }
     }
@@ -164,7 +164,7 @@ try {
         Fail "docker compose up 失败"
     }
 
-    # 后端要跑 alembic + 加载 BGE，健康检查要等一会儿
+    # 后端要按 ORM 建表并加载 BGE，健康检查要等一会儿
     Write-Host "  等待 backend 就绪..." -ForegroundColor Gray
     $deadline = (Get-Date).AddMinutes(3)
     $healthy = $false

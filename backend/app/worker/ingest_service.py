@@ -72,6 +72,44 @@ def plan_chunks(total_bytes: int, chunk_bytes: int = DEFAULT_CHUNK_BYTES) -> Lis
     return plans
 
 
+def plan_chunks_for_file(path: str | Path, chunk_bytes: int = DEFAULT_CHUNK_BYTES) -> List[ChunkPlan]:
+    """按完整行切分文件，避免跨分片的 UTF-8 字符/日志行被截断。
+
+    仅最后一个分片可能没有换行结尾；非末尾分片都在换行符之后结束。
+    找不到足够行界时（单行超过 chunk_bytes）该分片会延长到下一个换行或 EOF，
+    因此每个分片长度可能略高于 chunk_bytes。
+    """
+    file_path = Path(path)
+    total_bytes = file_path.stat().st_size
+    if total_bytes <= 0:
+        return [ChunkPlan(index=0, start=0, length=0)]
+    chunk_bytes = max(1, int(chunk_bytes))
+    plans: List[ChunkPlan] = []
+    start = 0
+    index = 0
+    with file_path.open("rb") as handle:
+        while start < total_bytes:
+            if index >= MAX_CHUNKS:
+                raise ValueError(f"日志超过最大分片数 {MAX_CHUNKS}，请先拆分文件")
+            end = min(start + chunk_bytes, total_bytes)
+            if end < total_bytes:
+                handle.seek(end)
+                while end < total_bytes:
+                    block = handle.read(min(64 * 1024, total_bytes - end))
+                    if not block:
+                        end = total_bytes
+                        break
+                    newline = block.find(b"\n")
+                    if newline != -1:
+                        end += newline + 1
+                        break
+                    end += len(block)
+            plans.append(ChunkPlan(index=index, start=start, length=end - start))
+            start = end
+            index += 1
+    return plans
+
+
 def mask_variables(text: str) -> str:
     """把易变的值替换成占位符（模板提取之前的必要步骤）。"""
     masked = text or ""

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import pytest
 
+from app.database import session as session_module
 from app.models import User
+from app.services.auth import AuthService
 from app.services.auth.permission_service import (
     ACTION_KEYS,
     MODULE_KEYS,
@@ -189,27 +191,33 @@ def test_save_permissions_revoke_on_admin_default(client):
 
 def test_developer_account_rejects_permission_edit(client):
     """开发者账号始终全权，接口拒绝为其单独配置。"""
-    created = client.post(
-        "/api/v1/users",
-        json={
-            "username": "dev_target",
-            "password": "Str0ng-Passw0rd!",
-            "role": "developer",
-            "organization": "测试单位",
-            "is_active": True,
-        },
-    )
-    assert created.status_code == 201, created.text
-    dev_id = created.json()["id"]
+    db = session_module.create_session()
+    try:
+        dev = User(
+            username="dev_target",
+            role="developer",
+            organization="测试单位",
+            is_active=True,
+        )
+        db.add(dev)
+        db.commit()
+        db.refresh(dev)
+        dev_id = dev.id
+        # admin 不能授予 developer；测试账号由受控测试代码直接落库。
+        token = AuthService(db)._create_token(dev)
+    finally:
+        db.close()
+    dev_headers = {"Authorization": f"Bearer {token}"}
 
     resp = client.put(
         f"/api/v1/users/{dev_id}/permissions",
         json={"permissions": role_defaults("developer")},
+        headers=dev_headers,
     )
     assert resp.status_code == 400, resp.text
     assert "无需单独配置" in resp.json()["detail"]
 
-    got = client.get(f"/api/v1/users/{dev_id}/permissions")
+    got = client.get(f"/api/v1/users/{dev_id}/permissions", headers=dev_headers)
     assert got.status_code == 200
     assert got.json()["editable"] is False
 

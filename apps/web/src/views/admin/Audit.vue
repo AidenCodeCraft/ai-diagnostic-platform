@@ -215,6 +215,7 @@
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
+import { Search } from '@element-plus/icons-vue'
 import {
   listReviewItems, getReviewItem, updateReviewItem, listKnowledgePaths,
   checkApproval, approveReviewItem, rejectReviewItem, batchReviewItems,

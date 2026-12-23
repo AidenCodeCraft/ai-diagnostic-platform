@@ -4,13 +4,19 @@ Accepts batches of frontend client-side logs (ERROR/WARN) and persists them
 for monitoring, debugging, and audit purposes.
 """
 
-from typing import Optional
+import math
+import threading
+import time
+from collections import deque
+from typing import Deque, Dict
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
+from app.api.deps import get_current_user
+from app.core.config import settings
 from app.database import session as session_module
-from app.models import ClientLogEntry
+from app.models import ClientLogEntry, User
 from app.schemas import ClientLogBatchRequest
 
 
@@ -24,32 +30,41 @@ def get_db_session():
 
 router = APIRouter(prefix="/client-logs", tags=["client-logs"])
 
+_RATE_LOCK = threading.Lock()
+_RATE_BUCKETS: Dict[int, Deque[float]] = {}
 
-def _extract_user_id(request: Request, db: Session) -> Optional[int]:
-    """Extract user ID from JWT token in request (best-effort)."""
-    try:
-        from app.services import AuthService
 
-        auth = request.headers.get("Authorization", "")
-        if auth.startswith("Bearer "):
-            return AuthService(db).verify_token(auth[7:])
-    except Exception:
-        pass
-    return None
+def _enforce_rate_limit(user_id: int) -> None:
+    """按已认证用户做进程内滑动窗口限流；多实例部署时应替换为共享存储。"""
+    limit = max(1, int(settings.CLIENT_LOG_RATE_LIMIT_PER_MIN))
+    window = 60.0
+    now = time.monotonic()
+    with _RATE_LOCK:
+        bucket = _RATE_BUCKETS.setdefault(int(user_id), deque())
+        while bucket and bucket[0] <= now - window:
+            bucket.popleft()
+        if len(bucket) >= limit:
+            retry_after = max(1, math.ceil(bucket[0] + window - now))
+            raise HTTPException(
+                status_code=429,
+                detail=f"日志上报过于频繁，请稍后重试（每分钟最多 {limit} 次）",
+                headers={"Retry-After": str(retry_after)},
+            )
+        bucket.append(now)
 
 
 @router.post("/batch", status_code=201)
 def ingest_client_logs(
     body: ClientLogBatchRequest,
-    request: Request,
     db: Session = Depends(get_db_session),
+    user: User = Depends(get_current_user),
 ):
     """Ingest a batch of client-side log entries.
 
     Accepts up to 200 log entries per request.  Each entry is validated
     and persisted individually for durability.
     """
-    user_id = _extract_user_id(request, db)
+    _enforce_rate_limit(user.id)
 
     models = []
     for entry in body.entries:
@@ -61,7 +76,7 @@ def ingest_client_logs(
             message=entry.message,
             context=entry.context,
             tags=entry.tags,
-            user_id=user_id,
+            user_id=user.id,
         )
         models.append(model)
 

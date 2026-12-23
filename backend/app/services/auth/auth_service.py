@@ -13,6 +13,7 @@ from typing import Any, Dict, Optional
 
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.logging_config import get_logger
 from app.models import User, LoginAttempt
 
@@ -22,7 +23,15 @@ logger = get_logger(__name__)
 class AuthService:
     """Handles login with MAC-based brute-force protection and JWT tokens."""
 
-    _DEFAULT_SECRET = "ai-diagnostic-jwt-secret-change-in-production"
+    # 生产默认值/占位符不能作为 JWT 签名密钥使用。
+    _WEAK_SECRET_MARKERS = (
+        "change_me",
+        "change-me",
+        "change in production",
+        "secret-change",
+        "not-for-production",
+        "local-dev",
+    )
 
     # Brute-force parameters
     INITIAL_MAX_ATTEMPTS = 5       # 前 5 次错误后锁定
@@ -80,6 +89,9 @@ class AuthService:
 
         Raises ValueError if username already exists.
         """
+        # 公开注册只能创建普通用户；管理员建号走管理 API，不经过此入口。
+        if role != "user":
+            raise ValueError("公开注册只能创建普通用户")
         existing = self.db.query(User).filter(User.username == username).first()
         if existing:
             raise ValueError("用户名已存在")
@@ -216,13 +228,28 @@ class AuthService:
         if len(parts) != 3:
             raise ValueError("invalid token format")
         header_b64, payload_b64, sig_b64 = parts
+        try:
+            header = json.loads(self._b64url_decode(header_b64).decode("utf-8"))
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise ValueError("invalid token header") from exc
+        if not isinstance(header, dict) or header.get("alg") != "HS256" or header.get("typ") != "JWT":
+            raise ValueError("unsupported token header")
 
         expected_sig = self._sign(header_b64 + "." + payload_b64)
         if not hmac.compare_digest(expected_sig, self._b64url_decode(sig_b64)):
             raise ValueError("invalid signature")
 
-        payload_json = self._b64url_decode(payload_b64).decode()
-        return json.loads(payload_json)
+        payload_json = self._b64url_decode(payload_b64).decode("utf-8")
+        payload = json.loads(payload_json)
+        if not isinstance(payload, dict):
+            raise ValueError("invalid token payload")
+        user_id = payload.get("user_id")
+        exp = payload.get("exp")
+        if not isinstance(user_id, int) or isinstance(user_id, bool) or user_id <= 0:
+            raise ValueError("invalid user_id")
+        if not isinstance(exp, (int, float)) or isinstance(exp, bool):
+            raise ValueError("invalid exp")
+        return payload
 
     def _encode(self, header: dict, payload: dict) -> str:
         header_b64 = self._b64url_encode(json.dumps(header).encode())
@@ -235,7 +262,25 @@ class AuthService:
         return hmac.new(self._get_secret().encode(), data.encode(), hashlib.sha256).digest()
 
     def _get_secret(self) -> str:
-        return os.getenv("JWT_SECRET", self._DEFAULT_SECRET)
+        # config.Settings loads JWT_SECRET from the environment/.env; reading
+        # os.environ as a fallback also supports tests and worker processes
+        # that only set the environment variable.
+        secret = (os.getenv("JWT_SECRET") or str(getattr(settings, "JWT_SECRET", "") or "")).strip()
+        lowered = secret.lower()
+        if (
+            not secret
+            or len(secret.encode("utf-8")) < 32
+            or any(marker in lowered for marker in self._WEAK_SECRET_MARKERS)
+        ):
+            raise RuntimeError(
+                "JWT_SECRET 未配置或强度不足：请在上线前配置至少 32 字节的随机密钥（不得使用占位符）"
+            )
+        return secret
+
+    @classmethod
+    def validate_configuration(cls) -> None:
+        """Fail fast at service startup when JWT signing is not configured."""
+        cls.__new__(cls)._get_secret()
 
     @staticmethod
     def _b64url_encode(data: bytes) -> str:

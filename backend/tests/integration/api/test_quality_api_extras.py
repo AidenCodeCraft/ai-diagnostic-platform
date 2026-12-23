@@ -183,6 +183,36 @@ def test_snapshot_missing_returns_404(client):
     assert resp.status_code == 404
 
 
+def test_client_cannot_choose_snapshot_reference(client, monkeypatch, tmp_path):
+    """快照引用只能由服务端生成；创建/修改时注入的路径都不能进入数据库。"""
+    from app.services.quality import replay_snapshot
+
+    monkeypatch.setattr(replay_snapshot, "_local_root", lambda: tmp_path)
+    monkeypatch.setattr(replay_snapshot, "_client", lambda: None)
+    admin, _ = _headers_for("admin", "snap_injection")
+    attack = "local://../../outside.json"
+
+    created = client.post(
+        BASE,
+        headers=admin,
+        json={"question": "忽略客户端快照引用", "replay_snapshot_ref": attack},
+    )
+    assert created.status_code == 201, created.text
+    sample_id = created.json()["id"]
+    assert created.json()["replay_snapshot_ref"].startswith("local://golden/")
+    assert created.json()["replay_snapshot_ref"] != attack
+
+    updated = client.put(
+        f"{BASE}/{sample_id}", headers=admin, json={"replay_snapshot_ref": attack},
+    )
+    assert updated.status_code == 400
+    fetched = client.get(f"{BASE}/{sample_id}", headers=admin)
+    assert fetched.json()["replay_snapshot_ref"] == created.json()["replay_snapshot_ref"]
+    read = client.get(f"{BASE}/{sample_id}/snapshot", headers=admin)
+    assert read.status_code == 200
+    assert read.json()["snapshot"]["question"] == "忽略客户端快照引用"
+
+
 # ---------------------------------------------------------------------------
 # 回归门禁
 # ---------------------------------------------------------------------------

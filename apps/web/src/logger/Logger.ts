@@ -30,6 +30,7 @@ function uuid(): string {
 
 interface Reporter {
   enqueue(entry: LogEntry): void
+  clearUserState?(): Promise<void>
 }
 
 // ── Logger ──────────────────────────────────────────────────
@@ -61,6 +62,13 @@ export class Logger {
   /** 设置 reporter（由外部 reporter 模块注入） */
   setReporter(reporter: Reporter): void {
     this.reporter = reporter
+  }
+
+  /** 退出登录前清理当前用户的待上报内存队列与 IndexedDB 缓存。 */
+  async clearUserLogs(): Promise<void> {
+    if (this.reporter?.clearUserState) {
+      await this.reporter.clearUserState()
+    }
   }
 
   /** 记录 ERROR 级别日志 */

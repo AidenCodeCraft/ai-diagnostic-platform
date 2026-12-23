@@ -136,34 +136,41 @@ def upload_document(
     db: Session = Depends(get_db_session),
 ) -> Any:
     """Upload a document file (.md, .txt) and import into knowledge base."""
-    from pathlib import Path
-    from tempfile import gettempdir
+    from app.core.config import settings
+    from app.core.upload_staging import (
+        safe_original_filename,
+        safe_original_stem,
+        staged_upload,
+    )
     from app.services import DocumentImporter
 
-    tmp_path = Path(gettempdir()) / (file.filename or "upload")
-    tmp_path.write_bytes(file.file.read())
-
-    try:
+    source_name = safe_original_filename(file.filename)
+    max_mb = max(1, int(settings.MAX_UPLOAD_MB))
+    with staged_upload(
+        file,
+        allowed_suffixes=(".md", ".txt", ".log", ".text"),
+        max_bytes=max_mb * 1024 * 1024,
+        too_large_detail=f"文件超过上传大小限制（{max_mb}MB）",
+    ) as (tmp_dir, tmp_path):
         importer = DocumentImporter()
         result = importer.parse_file(tmp_path)
+        if result.get("format") == "text" or result.get("title") == tmp_path.stem:
+            result["title"] = safe_original_stem(file.filename)
         content = result["content"] or ""
         doc = KnowledgeService(db).create({
             "title": result["title"],
             "content": content,
             "category": category,
             "doc_type": doc_type,
-            "source": file.filename,
+            "source": source_name,
             "parent_id": parent_id,
         }, auto_index=False)
         if content:
-            _ingest_images(db, doc.id, content, base_dir=tmp_path.parent)
+            _ingest_images(db, doc.id, content, base_dir=tmp_dir)
         if content and (doc_type or "") != "folder":
             fmt = _standardize(db, doc.id)
             return _doc_payload(db, doc.id, fmt)
         return _doc_payload(db, doc.id)
-    finally:
-        if tmp_path.exists():
-            tmp_path.unlink()
 
 
 # ------------------------------------------------------------------
@@ -261,12 +268,16 @@ def upload_image(
     db: Session = Depends(get_db_session),
 ) -> Any:
     """上传单张知识库图片（编辑器插入用），返回可访问 URL。"""
-    data = file.file.read()
+    from app.core.upload_staging import read_upload_bytes
+
+    max_bytes = int(settings.MAX_IMAGE_SIZE_MB) * 1024 * 1024
+    data = read_upload_bytes(
+        file,
+        max_bytes=max_bytes,
+        too_large_detail=f"图片过大（最大 {settings.MAX_IMAGE_SIZE_MB}MB）",
+    )
     if not data:
         raise HTTPException(status_code=400, detail="图片内容为空")
-    max_bytes = int(settings.MAX_IMAGE_SIZE_MB) * 1024 * 1024
-    if len(data) > max_bytes:
-        raise HTTPException(status_code=413, detail=f"图片过大（最大 {settings.MAX_IMAGE_SIZE_MB}MB）")
     return KnowledgeImageService(db).save_uploaded_image(
         data, file.filename or "image.png", file.content_type,
     )

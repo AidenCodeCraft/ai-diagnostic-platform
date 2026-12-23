@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.database import session as session_module
 from app.models import User
-from app.schemas import TokenResponse, UserLogin, UserCreate
+from app.schemas import TokenResponse, UserLogin, UserRegister
 from app.services import AuthService
 
 
@@ -36,15 +36,15 @@ def _get_client_mac(request: Request) -> str:
 
 @router.post("/register", response_model=TokenResponse)
 def register(
-    body: UserCreate,
+    body: UserRegister,
     db: Session = Depends(get_db_session),
 ):
-    """Register a new user and receive a JWT access token."""
+    """Register a regular user; privileged roles are never self-assignable."""
     try:
         return AuthService(db).register(
             username=body.username,
             password=body.password,
-            role=body.role if hasattr(body, 'role') else 'user',
+            role="user",
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

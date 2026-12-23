@@ -1,10 +1,44 @@
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
-import ElementPlus from 'element-plus'
-import zhCn from 'element-plus/dist/locale/zh-cn.mjs'
+import {
+  ElBreadcrumb,
+  ElBreadcrumbItem,
+  ElButton,
+  ElButtonGroup,
+  ElCard,
+  ElCheckbox,
+  ElConfigProvider,
+  ElDescriptions,
+  ElDescriptionsItem,
+  ElDialog,
+  ElDivider,
+  ElDrawer,
+  ElDropdown,
+  ElDropdownItem,
+  ElDropdownMenu,
+  ElForm,
+  ElFormItem,
+  ElIcon,
+  ElInput,
+  ElInputNumber,
+  ElLoading,
+  ElOption,
+  ElPagination,
+  ElSelect,
+  ElSwitch,
+  ElTabPane,
+  ElTable,
+  ElTableColumn,
+  ElTabs,
+  ElTag,
+  ElTimeline,
+  ElTimelineItem,
+  ElTooltip,
+  ElTree,
+  ElUpload,
+} from 'element-plus'
 import 'element-plus/dist/index.css'
 import 'element-plus/theme-chalk/dark/css-vars.css'
-import * as ElementPlusIconsVue from '@element-plus/icons-vue'
 
 import App from './App.vue'
 import router from './router'
@@ -27,37 +61,25 @@ const reporter = new Reporter(logger.config)
 logger.setReporter(reporter)
 reporter.start()
 
-// VMdEditor plugins — register once globally to avoid "already in use" errors
-import VMdEditor from '@kangc/v-md-editor'
-import '@kangc/v-md-editor/lib/style/base-editor.css'
-import vuepressTheme from '@kangc/v-md-editor/lib/theme/vuepress.js'
-import '@kangc/v-md-editor/lib/theme/style/vuepress.css'
-import createCopyCodePlugin from '@kangc/v-md-editor/lib/plugins/copy-code/index'
-import '@kangc/v-md-editor/lib/plugins/copy-code/copy-code.css'
-import Prism from 'prismjs'
-import 'prismjs/components/prism-python'
-import 'prismjs/components/prism-javascript'
-import 'prismjs/components/prism-bash'
-import 'prismjs/components/prism-json'
-import 'prismjs/components/prism-yaml'
-import 'prismjs/components/prism-markdown'
-import 'prismjs/components/prism-css'
-import 'prismjs/components/prism-sql'
-
-VMdEditor.use(vuepressTheme, { Prism })
-VMdEditor.use(createCopyCodePlugin())
-
 const app = createApp(App)
 
 app.use(createPinia())
 app.use(router)
 app.use(i18n)
-app.use(ElementPlus, { locale: zhCn })
 app.use(LoggerPlugin)
 
-for (const [key, component] of Object.entries(ElementPlusIconsVue)) {
-  app.component(key, component)
+// 只注册实际用到的 Element Plus 组件/指令，避免全量引入进入首屏包。
+for (const component of [
+  ElBreadcrumb, ElBreadcrumbItem, ElButton, ElButtonGroup, ElCard, ElCheckbox,
+  ElConfigProvider, ElDescriptions, ElDescriptionsItem, ElDialog, ElDivider,
+  ElDrawer, ElDropdown, ElDropdownItem, ElDropdownMenu, ElForm, ElFormItem,
+  ElIcon, ElInput, ElInputNumber, ElOption, ElPagination, ElSelect, ElSwitch,
+  ElTabPane, ElTable, ElTableColumn, ElTabs, ElTag, ElTimeline, ElTimelineItem,
+  ElTooltip, ElTree, ElUpload,
+]) {
+  app.use(component)
 }
+app.use(ElLoading)
 
 app.mount('#app')
 

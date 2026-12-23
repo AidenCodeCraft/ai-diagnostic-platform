@@ -6,9 +6,33 @@ import re
 
 
 class UserRegister(BaseModel):
+    """Public self-registration payload.
+
+    Only the three account fields are accepted. In particular there is no
+    ``role`` field: unknown fields are ignored by Pydantic and the API always
+    creates a regular ``user`` account.
+    """
+
     username: str = Field(..., min_length=3, max_length=50)
-    password: str = Field(..., min_length=6, max_length=128)
+    password: str = Field(..., min_length=12, max_length=128)
     email: Optional[str] = Field(default=None, max_length=100)
+
+    @field_validator("password")
+    @classmethod
+    def validate_password_strength(cls, v: str) -> str:
+        return _validate_password(v)
+
+
+def _validate_password(v: str) -> str:
+    if not re.search(r"[A-Z]", v):
+        raise ValueError("密码必须包含大写字母")
+    if not re.search(r"[a-z]", v):
+        raise ValueError("密码必须包含小写字母")
+    if not re.search(r"\d", v):
+        raise ValueError("密码必须包含数字")
+    if not re.search(r"[!@#$%^&*()_+\-=\[\]{};':\"\\|,.<>/?`~]", v):
+        raise ValueError("密码必须包含特殊字符")
+    return v
 
 
 class UserCreate(BaseModel):
@@ -22,14 +46,14 @@ class UserCreate(BaseModel):
     @field_validator("password")
     @classmethod
     def validate_password_strength(cls, v: str) -> str:
-        if not re.search(r"[A-Z]", v):
-            raise ValueError("密码必须包含大写字母")
-        if not re.search(r"[a-z]", v):
-            raise ValueError("密码必须包含小写字母")
-        if not re.search(r"\d", v):
-            raise ValueError("密码必须包含数字")
-        if not re.search(r"[!@#$%^&*()_+\-=\[\]{};':\"\\|,.<>/?`~]", v):
-            raise ValueError("密码必须包含特殊字符")
+        return _validate_password(v)
+
+    @field_validator("role")
+    @classmethod
+    def validate_role(cls, v: str) -> str:
+        allowed = {"user", "engineer", "admin", "developer"}
+        if v not in allowed:
+            raise ValueError(f"role 必须是 {sorted(allowed)} 之一")
         return v
 
 

@@ -22,8 +22,14 @@ if getattr(settings, 'LOG_DESENSITIZE_ENABLED', False):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("Application starting — seeding users...")
+    # 没有可用 JWT 密钥时拒绝启动，避免带着可伪造的默认签名运行。
+    from app.services.auth.auth_service import AuthService
+    AuthService.validate_configuration()
     seed_users()
     _tune_threadpool()
+    from app.services.knowledge.embedding import start_embedding_prewarm
+
+    start_embedding_prewarm()
 
     # 恢复中断的异步分析任务（进程内线程池无法跨重启持久化）
     try:
@@ -95,9 +101,9 @@ if getattr(settings, 'RATE_LIMIT_ENABLED', True):
     from app.security.api_security import setup_security_middleware
     setup_security_middleware(
         app,
-        global_rate_per_min=int(getattr(settings, 'RATE_LIMIT_PER_MINUTE', 600)),
-        per_path_rate_per_min=120,
-        per_ip_rate_per_min=60,
+        global_rate_per_min=int(getattr(settings, 'RATE_LIMIT_PER_MINUTE', 6000)),
+        per_path_rate_per_min=int(getattr(settings, 'RATE_LIMIT_PATH_PER_MINUTE', 120)),
+        per_ip_rate_per_min=int(getattr(settings, 'RATE_LIMIT_IP_PER_MINUTE', 300)),
         enable_replay_protection=not settings.DEBUG,
         enable_input_validation=not settings.DEBUG,
     )

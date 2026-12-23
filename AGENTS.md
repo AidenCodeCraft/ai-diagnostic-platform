@@ -21,7 +21,7 @@
 - 测试：`pytest` — 配置见 `pytest.ini`（`pythonpath = .`，`testpaths = tests`）。
   - 运行单个测试：`pytest tests/test_parser.py::test_name` 或 `pytest -k "expr"`。
   - 测试无需任何外部服务：`tests/conftest.py` 会自动创建内存版 SQLite 数据库，强制 `MILVUS_ENABLED=false`、`EMBEDDING_PROVIDER=hash`、`EMBEDDING_HASH_FALLBACK=true`，并关闭 Reranker 与 Celery 异步。默认 `LLM_PROVIDER=mock`，因此无需 API Key 或网络。
-- 数据库迁移：使用 Alembic，位于 `backend/migrations`。Docker 部署在启动时自动执行 `alembic upgrade head`。`alembic.ini` 中硬编码了本地 Postgres 地址，因此若要本地手动执行迁移，需要先运行一个 Postgres 实例。
+- 数据库建表：项目尚未上线，**不维护历史迁移，不使用 Alembic**。以 `backend/app/models/` 的 SQLAlchemy ORM 为唯一结构来源；启动时 `python -m scripts.db_bootstrap` 调用 `init_db()`，由 `Base.metadata.create_all()` 直接创建缺失的表。`create_all` 不会给已存在的表补列；改模型后开发库必须重建，若表结构落后，启动检查会报错而不是静默运行。首版正式上线时再固化发布后的增量升级策略。
 
 ## 前端命令（在 `apps/web/` 目录下运行）
 

@@ -162,7 +162,7 @@ spec:
               mountPath: /data/uploads
             - name: tmp
               mountPath: /tmp
-          # 就绪前等待数据库迁移完成
+          # 应用就绪前由启动命令按 ORM 元数据建表并校验
           lifecycle:
             preStop:
               exec:

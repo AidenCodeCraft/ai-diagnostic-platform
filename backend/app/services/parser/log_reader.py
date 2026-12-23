@@ -7,6 +7,8 @@ import zipfile
 from pathlib import Path
 from typing import Generator, List, Optional, Tuple
 
+from app.core.config import settings
+
 # 编码探测候选（按命中概率排序）
 _ENCODING_CANDIDATES = ("utf-8", "utf-8-sig", "gb18030", "gbk", "big5", "utf-16")
 
@@ -136,23 +138,65 @@ class LogReader:
         if suffix not in _ARCHIVE_SUFFIXES:
             return None
 
+        max_bytes = max(1, int(settings.MAX_DECOMPRESSED_MB)) * 1024 * 1024
+        max_ratio = max(1, int(settings.MAX_DECOMPRESSION_RATIO))
+        max_entries = max(1, int(settings.MAX_ARCHIVE_ENTRIES))
+
         if suffix == ".gz":
             target = file_path.with_suffix("")
             if target == file_path:
                 target = file_path.with_name(file_path.name + ".log")
-            with gzip.open(file_path, "rb") as source, target.open("wb") as dest:
-                dest.write(source.read())
-            return target, target.name
+            try:
+                with gzip.open(file_path, "rb") as source, target.open("wb") as dest:
+                    written = cls._copy_limited(source, dest, max_bytes)
+                cls._check_ratio(written, file_path.stat().st_size, max_ratio)
+                return target, target.name
+            except Exception:
+                target.unlink(missing_ok=True)
+                raise
 
-        with zipfile.ZipFile(file_path) as archive:
-            candidates = [item for item in archive.infolist() if not item.is_dir()]
-            if not candidates:
-                raise ValueError("压缩包为空")
-            preferred = [
-                item for item in candidates
-                if Path(item.filename).suffix.lower() in _TEXT_SUFFIXES
-            ]
-            chosen = (preferred or candidates)[0]
-            target = file_path.with_name(f"{file_path.stem}_{Path(chosen.filename).name}")
-            target.write_bytes(archive.read(chosen))
-            return target, Path(chosen.filename).name
+        target: Optional[Path] = None
+        try:
+            with zipfile.ZipFile(file_path) as archive:
+                infos = archive.infolist()
+                if len(infos) > max_entries:
+                    raise ValueError("压缩包条目过多")
+                candidates = [item for item in infos if not item.is_dir()]
+                if not candidates:
+                    raise ValueError("压缩包为空")
+                declared_total = sum(max(0, item.file_size) for item in candidates)
+                if declared_total > max_bytes:
+                    raise ValueError("解压后内容超过大小上限")
+                cls._check_ratio(declared_total, file_path.stat().st_size, max_ratio)
+                preferred = [
+                    item for item in candidates
+                    if Path(item.filename).suffix.lower() in _TEXT_SUFFIXES
+                ]
+                chosen = (preferred or candidates)[0]
+                target = file_path.with_name(f"{file_path.stem}_{Path(chosen.filename).name}")
+                with archive.open(chosen) as source, target.open("wb") as dest:
+                    written = cls._copy_limited(source, dest, max_bytes)
+                cls._check_ratio(written, file_path.stat().st_size, max_ratio)
+                return target, Path(chosen.filename).name
+        except Exception:
+            if target is not None:
+                target.unlink(missing_ok=True)
+            raise
+
+    @staticmethod
+    def _copy_limited(source, dest, max_bytes: int) -> int:
+        """分块复制解压流；超过上限立刻中止，避免整块读入内存。"""
+        written = 0
+        while True:
+            block = source.read(64 * 1024)
+            if not block:
+                return written
+            written += len(block)
+            if written > max_bytes:
+                raise ValueError("解压后内容超过大小上限")
+            dest.write(block)
+
+    @staticmethod
+    def _check_ratio(uncompressed: int, compressed: int, max_ratio: int) -> None:
+        if uncompressed > 0 and uncompressed > max(1, compressed) * max_ratio:
+            raise ValueError("压缩比异常，疑似解压炸弹")

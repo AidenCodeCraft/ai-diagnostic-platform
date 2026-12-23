@@ -12,6 +12,8 @@ import importlib.util
 import logging
 import math
 import re
+import threading
+import time
 from typing import Dict, List, Optional, Tuple
 
 from app.core.config import settings
@@ -391,10 +393,56 @@ class EmbeddingService:
 
 # 全局单例
 _global_embedder: Optional[EmbeddingService] = None
+_embedder_lock = threading.Lock()
 
 
 def get_embedder(config: Optional[EmbeddingConfig] = None) -> EmbeddingService:
     global _global_embedder
     if _global_embedder is None:
-        _global_embedder = EmbeddingService(config)
+        # 启动预热线程与首批请求可能同时到达；锁保证 BGE 只加载一次。
+        with _embedder_lock:
+            if _global_embedder is None:
+                _global_embedder = EmbeddingService(config)
     return _global_embedder
+
+
+def prewarm_embedder() -> bool:
+    """加载本地 BGE 并执行一次真实编码，覆盖模型加载和首次前向计算。"""
+    started = time.monotonic()
+    service = get_embedder()
+    if service.provider_name == "BGEEmbedder":
+        # 非 BGE（hash/API）不在这里做无意义的推理或外网请求。
+        service.embed("预热")
+    healthy = service.health_check()
+    elapsed = time.monotonic() - started
+    if healthy:
+        logger.info(
+            "[Embedding] Prewarmed provider=%s dim=%d elapsed=%.2fs",
+            service.provider_name, service.dimension, elapsed,
+        )
+    else:
+        logger.warning("[Embedding] Prewarm finished but provider is unhealthy (%.2fs)", elapsed)
+    return healthy
+
+
+def start_embedding_prewarm() -> Optional[threading.Thread]:
+    """按配置启动后台预热；返回线程便于测试和生命周期观测。"""
+    if not bool(getattr(settings, "EMBEDDING_PREWARM", True)):
+        return None
+    provider = str(getattr(settings, "EMBEDDING_PROVIDER", "auto") or "auto").lower()
+    # 仅对可能/明确使用进程内 BGE 的配置预热；纯 hash/API 不做额外工作。
+    if provider not in ("local", "bge") and not (
+        provider == "auto" and _sentence_transformers_available
+    ):
+        return None
+
+    def _run() -> None:
+        try:
+            if not prewarm_embedder():
+                logger.warning("[Embedding] Prewarm did not produce a healthy provider")
+        except Exception:  # noqa: BLE001 - 预热失败不应阻断服务启动，首次请求仍会重试
+            logger.exception("[Embedding] Prewarm failed; first embedding request will retry")
+
+    thread = threading.Thread(target=_run, name="embedding-prewarm", daemon=True)
+    thread.start()
+    return thread

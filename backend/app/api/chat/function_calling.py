@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.api.deps import require_auth
 from app.database import session as session_module
 from app.services.chat.function_calling_agent import FunctionCallingAgent
 
@@ -19,12 +21,24 @@ def get_db_session():
         db.close()
 
 
-router = APIRouter(prefix="/function-calling", tags=["function-calling"])
+router = APIRouter(
+    prefix="/function-calling",
+    tags=["function-calling"],
+    dependencies=[Depends(require_auth)],
+)
+
+
+class FunctionCallingRequest(BaseModel):
+    """Bounded request shape for the multi-step LLM tool loop."""
+
+    messages: List[Dict[str, Any]] = Field(..., min_length=1, max_length=20)
+    model: str = Field(default="deepseek", min_length=1, max_length=64)
+    max_iterations: int = Field(default=5, ge=1, le=10)
 
 
 @router.post("/chat")
 def chat_with_tools(
-    body: Dict[str, Any],
+    body: FunctionCallingRequest,
     db: Session = Depends(get_db_session),
 ):
     """Send a message and let LLM decide whether to call tools.
@@ -39,16 +53,9 @@ def chat_with_tools(
         tool_calls: List[Dict] - tool call history
         iterations: int - number of loops
     """
-    messages = body.get("messages", [])
-    model = body.get("model", "deepseek")
-    max_iterations = body.get("max_iterations", 5)
-
-    if not messages:
-        raise HTTPException(status_code=400, detail="messages is required")
-
     try:
-        agent = FunctionCallingAgent(db, provider_name=model)
-        result = agent.chat_with_tools(messages, max_iterations=max_iterations)
+        agent = FunctionCallingAgent(db, provider_name=body.model)
+        result = agent.chat_with_tools(body.messages, max_iterations=body.max_iterations)
         return result
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

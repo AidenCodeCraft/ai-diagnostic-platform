@@ -63,7 +63,11 @@
 
 **10.** 接通**回归门禁流水线**（P2）。
 
-> **说明**：已产出 3 条真实回归记录（`manual` / `deploy-verify` / `slot-fix-verify`，均 passed），指标落在 `regression_runs.metrics`。注意"已跑过"不等于"能拦"：CI 里真正阻断合入的是 `backend/tests/regression/` 的 pytest 断言（阈值来自 `generation_thresholds` 夹具），`regression_runs` 只是事后留痕的台账。
+> **说明**：已产出 4 条真实回归记录（`manual` / `deploy-verify` / `slot-fix-verify` / `p3-threshold-gate`，均 passed），指标落在 `regression_runs.metrics`。注意"已跑过"不等于"能拦"：CI 里真正阻断合入的是 `backend/tests/regression/` 的 pytest 断言（阈值来自 `generation_thresholds` 夹具），`regression_runs` 只是事后留痕的台账。
+>
+> **门槛已于 P3 收紧**：检索侧 `recall_at_5` / `mrr` 由 `0.85` / `0.70` 提到 **`0.95` / `0.95`**（实测 `1.000` / `0.9833`）。旧门槛的约束力接近于零——40 条样本里允许 6 条检索失败仍判通过，而实测一直是 1.000，这条闸门从未拦住过任何东西。新门槛意味着 40 条里最多容忍 2 条失效，第 3 条就红。检索侧之所以敢贴着实测值定，是因为它**确定性**（同批样本 + 同份嵌入，结果完全一致，无 LLM 采样）；生成侧仍留 `0.90` 的余量。
+>
+> 同时消除了一个真实隐患：门槛原本**分居两处**（`regression_service.DEFAULT_GATES` 与 `tests/regression/conftest.py`），靠注释约定「保持同值」。两处漂移的后果是「CI 绿、夜间任务红」这类最难查的分歧。现已收敛为单一来源——`conftest` 的夹具改调 `regression_service.gate_with_env_override()`，并由 `test_gate_thresholds_are_single_source_of_truth`、`test_retrieval_gates_are_tight_enough_to_actually_block` 两条用例钉死。
 
 **11.** 现阶段**不建训练集**（P2，属"暂不实施"决策）。
 
@@ -218,8 +222,8 @@
 | `answer_feedback` | 6（helpful 3 / not_helpful 3） | 全为自造测试数据 |
 | `chat_sessions` / `chat_messages` | 4 / 22 | 未经审核，不可直接作训练料 |
 | `golden_samples` | approved 47 / needs_recheck 5 / draft 1 | 已有标准答案字段，内容待填 |
-| `regression_runs` | 3 | 20261211T113215Z-c5224d00（manual）/ 20261211T114253Z-aeca1fa4（deploy-verify）/ 20261211T120732Z-7c1293f5（slot-fix-verify），均 passed |
-| 检索基线（最新回归） | recall@5 = 1.000、MRR = 0.9833 | 门槛 0.85 / 0.70；MRR 首跑 0.9646，重建镜像重载嵌入后 0.9833 |
+| `regression_runs` | 4 | 20261211T113215Z-c5224d00（manual）/ 20261211T114253Z-aeca1fa4（deploy-verify）/ 20261211T120732Z-7c1293f5（slot-fix-verify）/ 20261211T122606Z-1491c8e7（p3-threshold-gate），均 passed |
+| 检索基线（最新回归） | recall@5 = 1.000、MRR = 0.9833 | 门槛已收紧至 0.95 / 0.95（原 0.85 / 0.70）；MRR 首跑 0.9646，重建镜像重载嵌入后 0.9833 |
 | 结论准确率（首条真实回归） | 1.000（40 条 answered 样本） | 修复 #16/#22 后达 100% |
 | 负样本拒答准确率 | 1.000 | 独立指标 `negative_rejection_accuracy` |
 | 训练管线代码 | 无（全仓零命中） | — |
@@ -299,7 +303,7 @@
 | 域闸门（四条规则，纯函数） | `backend/app/services/chat/domain_gate.py:1-287` |
 | 检索歧义判定 | `backend/app/services/chat/retrieval_ambiguity.py:96-166` |
 | 检索回归用例 | `backend/tests/regression/test_golden_retrieval.py` |
-| 回归夹具（阈值 recall@5 0.85 / MRR 0.70） | `backend/tests/regression/conftest.py` |
+| 回归夹具（阈值单一来源：`recall_at_5` 0.95 / MRR 0.95，见 `regression_service.DEFAULT_GATES`） | `backend/tests/regression/conftest.py` |
 | 黄金集种子脚本（52 条） | `backend/scripts/seed_golden_samples.py` |
 | 后台黄金集界面 | `apps/web/src/views/admin/Quality.vue:215-257` |
 | 知识库回流闭环（唯一实现） | `backend/app/services/chat/feedback_service.py:545-599` |

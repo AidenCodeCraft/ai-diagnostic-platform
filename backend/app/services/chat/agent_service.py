@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
@@ -36,7 +36,7 @@ class AgentService:
     def __init__(self, db: Session) -> None:
         self.db = db
 
-    def run(self, log_id: int) -> Dict[str, Any]:
+    def run(self, log_id: int, owner_id: Optional[int] = None) -> Dict[str, Any]:
         """Execute the diagnostic agent on a log file."""
         log = self.db.query(Log).filter(Log.id == log_id).first()
         if not log:
@@ -73,6 +73,7 @@ class AgentService:
             tool_plan=result.tool_plan,
             summary=result.summary,
             error_message=result.error,
+            owner_id=owner_id,
         )
 
         return {

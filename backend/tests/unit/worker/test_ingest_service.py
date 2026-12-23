@@ -6,6 +6,7 @@ from app.worker.ingest_service import (
     mask_variables,
     normalize_line,
     plan_chunks,
+    plan_chunks_for_file,
     stage_progress,
     template_id,
     template_source,
@@ -31,6 +32,35 @@ def test_plan_chunks_empty_file():
 def test_plan_chunks_caps_chunk_count():
     plans = plan_chunks(10 * 1024 * 1024, chunk_bytes=1)
     assert len(plans) == MAX_CHUNKS
+
+
+def test_plan_chunks_for_file_aligns_to_complete_utf8_lines(tmp_path):
+    path = tmp_path / "lines.log"
+    path.write_bytes("第一行\n第二行内容\nthird\n".encode("utf-8"))
+    plans = plan_chunks_for_file(path, chunk_bytes=5)
+    assert plans[0].start == 0
+    assert plans[-1].end == path.stat().st_size
+    for previous, current in zip(plans, plans[1:]):
+        assert current.start == previous.end
+    pieces = []
+    with path.open("rb") as handle:
+        for plan in plans:
+            handle.seek(plan.start)
+            piece = handle.read(plan.length)
+            piece.decode("utf-8")  # 边界处不能切开多字节字符
+            pieces.append(piece)
+    assert b"".join(pieces) == path.read_bytes()
+    assert all(piece.endswith(b"\n") for piece in pieces[:-1])
+
+
+def test_plan_chunks_for_file_empty_and_single_line(tmp_path):
+    empty = tmp_path / "empty.log"
+    empty.write_bytes(b"")
+    assert plan_chunks_for_file(empty) == [ChunkPlan(index=0, start=0, length=0)]
+    single = tmp_path / "single.log"
+    single.write_bytes("无换行的一行".encode("utf-8"))
+    plans = plan_chunks_for_file(single, chunk_bytes=2)
+    assert len(plans) == 1 and plans[0].length == single.stat().st_size
 
 
 def test_mask_variables_replaces_unstable_tokens():

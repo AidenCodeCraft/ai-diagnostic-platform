@@ -55,7 +55,9 @@ client.interceptors.response.use(
         url: path, duration, extra: { status: 403 },
       })
     } else if (error.response?.status === 429) {
-      getLogger().warn('Rate limited', 'api', {
+      // 429 不能再记为 WARN：WARN 会被远端日志上报，限流时每个 429
+      // 又生成一条上报请求，形成“429 → 日志上报 → 429”的自激循环。
+      getLogger().debug('Rate limited', 'api', {
         url: path, duration, extra: { status: 429 },
       })
     } else {

@@ -23,6 +23,7 @@ from rich.table import Table
 from rich.panel import Panel
 from rich.markdown import Markdown
 
+from . import __version__
 from .client import DiagnosticClient
 
 console = Console()
@@ -62,7 +63,7 @@ def login_interactive(client: DiagnosticClient) -> bool:
 
 
 @click.group()
-@click.version_option(version="1.0.0", prog_name="diag")
+@click.version_option(version=__version__, prog_name="diag")
 def main():
     """AI Diagnostic Platform CLI - 智能故障诊断工具
 
@@ -120,9 +121,11 @@ def analyze(file: str, model: str, query: str, wait: bool):
                 console.print(f"[red]✗ 分析失败: {result.status}[/red]")
                 console.print(result.summary)
         else:
-            upload = client.upload_log(path, query)
+            upload = client.upload_log(path)
             log_id = upload.get("id")
-            analysis = client.run_analysis(log_id, model, query)
+            if not log_id:
+                raise RuntimeError("上传失败：未返回日志 ID")
+            analysis = client.run_analysis_async(log_id, model=model, query=query)
             console.print(f"[green]✓ 已提交分析任务[/green]")
             console.print(f"  日志 ID: {log_id}")
             console.print(f"  分析 ID: {analysis.get('id')}")
@@ -203,7 +206,7 @@ def upload(files):
 
 @main.command()
 @click.argument("query", type=str)
-@click.option("--type", "-t", "search_type", default="all", help="搜索类型 (all/logs/knowledge/analyses)")
+@click.option("--type", "-t", "search_type", default="all", help="搜索类型 (all/logs/knowledge/analyses/chats)")
 @click.option("--limit", "-l", default=10, help="返回数量")
 def search(query: str, search_type: str, limit: int):
     """搜索知识库和日志
@@ -227,7 +230,7 @@ def search(query: str, search_type: str, limit: int):
 
         try:
             kb = client.search_knowledge(query, limit)
-            if kb:
+            if kb.get("items"):
                 console.print(f"\n[bold]知识库结果:[/bold]")
                 console.print_json(json.dumps(kb, ensure_ascii=False, indent=2, default=str))
         except Exception:

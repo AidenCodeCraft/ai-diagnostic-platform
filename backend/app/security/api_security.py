@@ -14,6 +14,7 @@ import hashlib
 import time
 import re
 import json
+import threading
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from fastapi import FastAPI, Request, HTTPException, status
@@ -52,6 +53,14 @@ class TokenBucket:
             return True
         return False
 
+    def can_consume(self, tokens: int = 1) -> bool:
+        """只补充并检查余额，不扣令牌；用于多桶全有或全无判定。"""
+        now = time.time()
+        elapsed = now - self.last_fill
+        self.tokens = min(self.capacity, self.tokens + elapsed * self.fill_rate)
+        self.last_fill = now
+        return self.tokens >= tokens
+
 
 class RateLimiter:
     """多层级速率限制器。
@@ -64,9 +73,9 @@ class RateLimiter:
 
     def __init__(
         self,
-        global_rate: int = 600,         # 全局每分钟
+        global_rate: int = 6000,        # 全局每分钟（所有客户端合计）
         per_path_rate: int = 120,       # 每路径每分钟
-        per_ip_rate: int = 60,          # 每 IP 每分钟
+        per_ip_rate: int = 300,         # 每 IP 每分钟
         cleanup_interval: int = 300,    # 5分钟清理过期桶
     ):
         self.global_bucket = TokenBucket(global_rate, global_rate / 60.0)
@@ -74,6 +83,7 @@ class RateLimiter:
         self.per_ip_rate = per_ip_rate
         self.path_buckets: Dict[str, TokenBucket] = {}
         self.ip_buckets: Dict[str, TokenBucket] = {}
+        self._lock = threading.Lock()
         self.last_cleanup = time.time()
         self.cleanup_interval = cleanup_interval
 
@@ -91,33 +101,36 @@ class RateLimiter:
 
     def check(self, request: Request, path: str) -> Tuple[bool, str]:
         """检查请求是否被限流。返回 (allowed, reason)。"""
-        self._cleanup_if_needed()
+        with self._lock:
+            self._cleanup_if_needed()
 
-        # 1. 全局限流
-        if not self.global_bucket.consume():
-            metrics.rate_limit_rejected.labels(path="global").inc()
-            return False, "global_rate_limit"
+            ip = self._get_client_ip(request)
+            if path not in self.path_buckets:
+                self.path_buckets[path] = TokenBucket(
+                    self.per_path_rate,
+                    self.per_path_rate / 60.0,
+                )
+            if ip not in self.ip_buckets:
+                self.ip_buckets[ip] = TokenBucket(
+                    self.per_ip_rate,
+                    self.per_ip_rate / 60.0,
+                )
 
-        # 2. 路径限流
-        if path not in self.path_buckets:
-            self.path_buckets[path] = TokenBucket(
-                self.per_path_rate,
-                self.per_path_rate / 60.0,
-            )
-        if not self.path_buckets[path].consume():
-            metrics.rate_limit_rejected.labels(path=path).inc()
-            return False, f"path_rate_limit:{path}"
+            # 三层都通过才一起扣令牌：被某一层拒绝的请求不能白白消耗其他桶，
+            # 否则单一超限客户端或路径也能把全局桶耗尽、连带拒绝所有用户。
+            if not self.global_bucket.can_consume():
+                metrics.rate_limit_rejected.labels(path="global").inc()
+                return False, "global_rate_limit"
+            if not self.path_buckets[path].can_consume():
+                metrics.rate_limit_rejected.labels(path=path).inc()
+                return False, f"path_rate_limit:{path}"
+            if not self.ip_buckets[ip].can_consume():
+                metrics.rate_limit_rejected.labels(path=f"ip:{ip}").inc()
+                return False, f"ip_rate_limit:{ip}"
 
-        # 3. IP 限流
-        ip = self._get_client_ip(request)
-        if ip not in self.ip_buckets:
-            self.ip_buckets[ip] = TokenBucket(
-                self.per_ip_rate,
-                self.per_ip_rate / 60.0,
-            )
-        if not self.ip_buckets[ip].consume():
-            metrics.rate_limit_rejected.labels(path=f"ip:{ip}").inc()
-            return False, f"ip_rate_limit:{ip}"
+            self.global_bucket.consume()
+            self.path_buckets[path].consume()
+            self.ip_buckets[ip].consume()
 
         return True, ""
 
@@ -426,9 +439,9 @@ class SecurityMiddleware(BaseHTTPMiddleware):
 
 def setup_security_middleware(
     app: FastAPI,
-    global_rate_per_min: int = 600,
+    global_rate_per_min: int = 6000,
     per_path_rate_per_min: int = 120,
-    per_ip_rate_per_min: int = 60,
+    per_ip_rate_per_min: int = 300,
     max_body_mb: int = 10,
     enable_replay_protection: bool = True,
     enable_input_validation: bool = True,

@@ -16,7 +16,7 @@
 | 组件 | 版本/规格 | 说明 |
 | --- | --- | --- |
 | Docker + Docker Compose v2 | 24+ | `deploy/docker-compose.yml` 编排 postgres/redis/milvus/minio/backend/frontend/worker |
-| PostgreSQL | 15+ | 业务库；`alembic upgrade head` 由容器启动时执行 |
+| PostgreSQL | 15+ | 业务库；启动时由 `scripts.db_bootstrap` 按 ORM 元数据直接建表并校验 |
 | Redis | 7+ | Celery broker(`/1`) 与 result backend(`/2`)，同时是缓存 |
 | Milvus | **2.4+** | 向量库；集合 `knowledge_chunks_v3`（本地实测 2.4.0 可用） |
 | MinIO | 最新 | 日志与预处理产物；桶保持**私有**，访问走预签名（TTL 900s） |
@@ -78,9 +78,9 @@ cp backend/.env.example backend/.env    # 按 §2 填写
 cd deploy && docker compose up -d --build
 docker compose ps                        # 等 postgres/redis/milvus/minio 都 healthy
 
-# 3) 数据库迁移（容器启动时已自动执行，手工确认一次）
-docker compose exec backend alembic upgrade head
-#    容器启动日志里应看到 "alembic upgrade head" 无报错
+# 3) 建表校验（容器启动时已自动执行；未上线阶段不维护历史迁移）
+docker compose exec backend python -m scripts.db_bootstrap
+#    命令成功退出即表示 ORM 元数据中的表与列均已存在
 
 # 4) 健康检查
 curl -s http://localhost:8000/health              # {"status":"ok"}
@@ -197,7 +197,7 @@ nginx 反代（`/api` → backend:8000）已在 `deploy/` 里配好；自建时�
 | MinIO | 生命周期策略 | 原始日志 30~90 天；`ingest/` 产物可随日志一起过期 |
 | 配置 | `.env` 不入库，单独密钥管理 | 改配置后 `docker compose up -d` 重启生效 |
 
-回滚：镜像回退到上一 tag → `alembic downgrade -1`（仅当本次带迁移）→ 重启。
+回滚：未上线阶段若模型改动涉及表结构，退回镜像时同步重建开发数据库；首版正式发布后再固化版本化的数据库升级/回滚策略。
 **集合 schema 变更（v2→v3）不做静默兼容**：换集合名 + 重建，而不是原地升级。
 
 ## 8. 常见故障
@@ -299,7 +299,7 @@ pytest tests/regression -m golden -q
 ```
 
 期望：`1 passed`，并生成 `backend/reports/golden_report.json`
-（recall@5 ≥ `REGRESSION_RECALL_AT_5`、MRR ≥ `REGRESSION_MRR`，默认 0.85 / 0.70）。
+（recall@5 ≥ `REGRESSION_RECALL_AT_5`、MRR ≥ `REGRESSION_MRR`，默认 **0.95 / 0.95**，常量在 `app/services/quality/regression_service.py` 的 `DEFAULT_GATES`，环境变量仅用于临时诊断）。
 
 ## 5. 门禁规则（不可绕过）
 

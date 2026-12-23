@@ -16,6 +16,8 @@ from __future__ import annotations
 import gzip
 import io
 import json
+import shutil
+import tempfile
 from collections import Counter
 from pathlib import Path
 from typing import Any, Dict, List
@@ -30,7 +32,7 @@ from app.worker.ingest_service import (
     DEFAULT_CHUNK_BYTES,
     ChunkPlan,
     normalize_line,
-    plan_chunks,
+    plan_chunks_for_file,
     stage_progress,
     template_id,
 )
@@ -46,6 +48,10 @@ def _session():
     from app.database import session as session_module
 
     return session_module.create_session()
+
+
+def _decompression_limit_bytes() -> int:
+    return max(1, int(settings.MAX_DECOMPRESSED_MB)) * 1024 * 1024
 
 
 def _log_reference(log_id: int) -> str:
@@ -95,7 +101,7 @@ def ingest_prepare(self, log_id: int, chunk_bytes: int = DEFAULT_CHUNK_BYTES) ->
 
         path = LogStorage().materialize(reference)
         total_bytes = Path(path).stat().st_size
-        plans = plan_chunks(total_bytes, chunk_bytes)
+        plans = plan_chunks_for_file(path, chunk_bytes)
 
         # 整条链一次性投递：parse 分片并发，之后 template → compress → index → finalize 串行。
         # 用 si()（immutable）——每步只吃自己的参数，不吃上一步返回值，
@@ -124,28 +130,31 @@ def ingest_parse(self, log_id: int, chunk_no: int, start: int, length: int) -> D
         from app.services.diagnostics.log_storage import LogStorage
 
         path = Path(LogStorage().materialize(reference))
-        with open(path, "rb") as handle:
-            handle.seek(start)
-            data = handle.read(length)
-
         artifacts = ArtifactStore()
-        buffer = io.BytesIO()
         parsed = 0
         unparsed = 0
-        with gzip.GzipFile(fileobj=buffer, mode="wb") as out:
-            for raw in data.split(b"\n"):
-                line = raw.decode("utf-8", errors="replace").rstrip("\r")
-                if not line:
-                    continue
-                record = normalize_line(line)
-                if record is None:
-                    unparsed += 1
-                    continue
-                out.write((json.dumps(record, ensure_ascii=False) + "\n").encode("utf-8"))
-                parsed += 1
-
-        name = f"normalized_{chunk_no}.jsonl.gz"
-        stored = artifacts.put(log_id, name, buffer.getvalue())
+        with open(path, "rb") as handle, tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024) as buffer:
+            handle.seek(start)
+            remaining = max(0, int(length))
+            with gzip.GzipFile(fileobj=buffer, mode="wb") as out:
+                # 分片边界由 prepare 对齐到换行；逐行读取，不把整个 50MB 分片载入内存。
+                while remaining > 0:
+                    raw = handle.readline(remaining)
+                    if not raw:
+                        break
+                    remaining -= len(raw)
+                    line = raw.rstrip(b"\r\n").decode("utf-8", errors="replace")
+                    if not line:
+                        continue
+                    record = normalize_line(line)
+                    if record is None:
+                        unparsed += 1
+                        continue
+                    out.write((json.dumps(record, ensure_ascii=False) + "\n").encode("utf-8"))
+                    parsed += 1
+            buffer.seek(0)
+            name = f"normalized_{chunk_no}.jsonl.gz"
+            stored = artifacts.put(log_id, name, buffer.read())
 
         return {
             "stage": "parse",
@@ -177,13 +186,10 @@ def ingest_template(self, log_id: int) -> Dict[str, Any]:
         total = 0
         mined = 0
         hashed_beyond_limit = 0
+        decompressed_bytes = 0
+        max_decompressed = _decompression_limit_bytes()
         for name in artifacts.normalized_names(log_id):
             data = artifacts.get(log_id, name) or b""
-            try:
-                text = gzip.decompress(data).decode("utf-8")
-            except (OSError, UnicodeDecodeError):
-                logger.warning("[ingest] 产物无法解压，跳过: %s", name)
-                continue
             batch: List[str] = []
 
             def flush() -> None:
@@ -203,15 +209,27 @@ def ingest_template(self, log_id: int) -> Dict[str, Any]:
                     mined += len(batch)
                 batch.clear()
 
-            for line in text.splitlines():
-                try:
-                    record = json.loads(line)
-                except ValueError:
-                    continue
-                total += 1
-                batch.append(str(record.get("text", "")))
-                if len(batch) >= TEMPLATE_BATCH_SIZE:
-                    flush()
+            try:
+                with gzip.GzipFile(fileobj=io.BytesIO(data), mode="rb") as source:
+                    for raw in source:
+                        decompressed_bytes += len(raw)
+                        if decompressed_bytes > max_decompressed:
+                            raise ValueError("解压后内容超过大小上限")
+                        try:
+                            line = raw.decode("utf-8").strip()
+                            if not line:
+                                continue
+                            record = json.loads(line)
+                        except (UnicodeDecodeError, ValueError):
+                            continue
+                        total += 1
+                        batch.append(str(record.get("text", "")))
+                        if len(batch) >= TEMPLATE_BATCH_SIZE:
+                            flush()
+            except (OSError, EOFError):
+                logger.warning("[ingest] 产物无法解压，跳过: %s", name)
+                flush()
+                continue
             flush()
 
         payload = {
@@ -237,21 +255,35 @@ def ingest_compress(self, log_id: int) -> Dict[str, Any]:
         from app.services.diagnostics.artifact_store import ArtifactStore
 
         artifacts = ArtifactStore()
-        raw_parts: List[str] = []
         compressed_bytes = 0
-        for name in artifacts.normalized_names(log_id):
-            data = artifacts.get(log_id, name) or b""
-            compressed_bytes += len(data)
-            try:
-                raw_parts.append(gzip.decompress(data).decode("utf-8"))
-            except (OSError, UnicodeDecodeError):
-                logger.warning("[ingest] 产物无法解压，跳过: %s", name)
-
-        raw_text = "".join(raw_parts)
-        bundle = gzip.compress(raw_text.encode("utf-8"), compresslevel=9)
+        raw_bytes = 0
+        max_decompressed = _decompression_limit_bytes()
+        with tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024) as output:
+            with gzip.GzipFile(fileobj=output, mode="wb", compresslevel=9) as bundle_out:
+                for name in artifacts.normalized_names(log_id):
+                    data = artifacts.get(log_id, name) or b""
+                    compressed_bytes += len(data)
+                    # 先完整校验单个产物，避免损坏产物把半截记录写进最终 bundle。
+                    with tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024) as decoded:
+                        try:
+                            with gzip.GzipFile(fileobj=io.BytesIO(data), mode="rb") as source:
+                                while True:
+                                    block = source.read(64 * 1024)
+                                    if not block:
+                                        break
+                                    raw_bytes += len(block)
+                                    if raw_bytes > max_decompressed:
+                                        raise ValueError("解压后内容超过大小上限")
+                                    decoded.write(block)
+                        except (OSError, EOFError):
+                            logger.warning("[ingest] 产物无法解压，跳过: %s", name)
+                            continue
+                        decoded.seek(0)
+                        shutil.copyfileobj(decoded, bundle_out)
+            output.seek(0)
+            bundle = output.read()
         artifacts.put(log_id, "compressed.bundle.jsonl.gz", bundle)
 
-        raw_bytes = len(raw_text.encode("utf-8"))
         return {
             "stage": "compress",
             "raw_bytes": raw_bytes,

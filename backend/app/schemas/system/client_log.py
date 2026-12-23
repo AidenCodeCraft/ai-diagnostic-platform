@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class ClientLogEntrySchema(BaseModel):
@@ -20,3 +20,9 @@ class ClientLogBatchRequest(BaseModel):
     """Request schema for batch client log ingestion."""
 
     entries: List[ClientLogEntrySchema] = Field(..., min_length=1, max_length=200)
+
+    @model_validator(mode="after")
+    def _limit_total_message_bytes(self) -> "ClientLogBatchRequest":
+        if sum(len(entry.message.encode("utf-8")) for entry in self.entries) > 2 * 1024 * 1024:
+            raise ValueError("单批日志正文总大小不能超过 2MB")
+        return self

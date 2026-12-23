@@ -103,7 +103,7 @@ class KnowledgeImage(Base):
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 ```
 
-配套 Alembic 迁移：新增表 + `doc_id`/`sha256` 索引。
+新表及 `doc_id`/`sha256` 索引直接声明在 SQLAlchemy ORM 模型中，由启动建表代码 `create_all()` 创建（未上线阶段不维护迁移文件）。
 
 ### 3.2 存储介质（两档，可配置）
 
@@ -320,7 +320,7 @@ export interface ChatSource {
 
 | 改动 | 文件 |
 | --- | --- |
-| 新增 `KnowledgeImage` 模型 + 迁移 | `backend/app/models/knowledge/knowledge.py`、`backend/migrations/versions/` |
+| 新增 `KnowledgeImage` 模型（表与索引随 ORM 元数据直接创建） | `backend/app/models/knowledge/knowledge.py` |
 | 导入时抽取 Markdown 图片、上传存储、回写稳定 URL、打锚点 | `backend/app/services/knowledge/document_importer.py` |
 | 图片 CRUD/服务端点 + 列表随文档返回 | `backend/app/services/knowledge/knowledge_service.py`、`backend/app/api/knowledge/__init__.py` |
 | 图片静态服务/签名 URL 端点 | `backend/app/main.py`（挂载 `StaticFiles`）或新增 endpoint |

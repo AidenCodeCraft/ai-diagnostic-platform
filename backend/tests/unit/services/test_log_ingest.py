@@ -75,6 +75,31 @@ class TestLogReaderArchives:
         with pytest.raises(ValueError):
             LogReader.extract_archive(target)
 
+    def test_extract_gz_rejects_decompression_bomb(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(settings, "MAX_DECOMPRESSED_MB", 1)
+        target = tmp_path / "bomb.log.gz"
+        target.write_bytes(gzip.compress(b"0" * (2 * 1024 * 1024)))
+        with pytest.raises(ValueError, match="超过大小上限"):
+            LogReader.extract_archive(target)
+        assert not (tmp_path / "bomb.log").exists()
+
+    def test_extract_gz_rejects_excessive_ratio(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(settings, "MAX_DECOMPRESSION_RATIO", 2)
+        target = tmp_path / "ratio.log.gz"
+        target.write_bytes(gzip.compress(b"repeat" * 1024))
+        with pytest.raises(ValueError, match="压缩比异常"):
+            LogReader.extract_archive(target)
+        assert not (tmp_path / "ratio.log").exists()
+
+    def test_extract_zip_rejects_too_many_entries(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(settings, "MAX_ARCHIVE_ENTRIES", 1)
+        target = tmp_path / "many.zip"
+        with zipfile.ZipFile(target, "w") as archive:
+            archive.writestr("a.log", b"a")
+            archive.writestr("b.log", b"b")
+        with pytest.raises(ValueError, match="条目过多"):
+            LogReader.extract_archive(target)
+
 
 class TestLogServiceUpload:
     def _upload(self, filename: str, payload: bytes):

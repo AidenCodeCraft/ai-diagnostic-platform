@@ -1,4 +1,4 @@
-"""角色限制：知识库读接口、client-logs 仅 admin/developer 可用。"""
+"""角色限制：知识库读接口、客户端日志上报与限流。"""
 
 CLIENT_LOG_PAYLOAD = {
     "entries": [{
@@ -44,16 +44,34 @@ class TestKnowledgeReadRole:
 
 
 class TestClientLogsRole:
-    def test_requires_admin(self, anon_client, client, engineer_headers):
+    def test_anonymous_requires_login(self, anon_client):
         assert anon_client.post("/api/v1/client-logs/batch", json=CLIENT_LOG_PAYLOAD).status_code == 401
+
+    def test_engineer_can_ingest_own_client_logs(self, client, engineer_headers):
         assert client.post(
             "/api/v1/client-logs/batch", json=CLIENT_LOG_PAYLOAD, headers=engineer_headers,
-        ).status_code == 403
+        ).status_code == 201
 
     def test_admin_can_ingest(self, client, admin_headers):
+        payload = {"entries": [{**CLIENT_LOG_PAYLOAD["entries"][0], "id": "test-log-admin"}]}
         assert client.post(
-            "/api/v1/client-logs/batch", json=CLIENT_LOG_PAYLOAD, headers=admin_headers,
+            "/api/v1/client-logs/batch", json=payload, headers=admin_headers,
         ).status_code == 201
+
+    def test_client_logs_are_rate_limited_per_user(self, client, engineer_headers, monkeypatch):
+        from app.api.system import client_logs
+        from app.core.config import settings
+
+        monkeypatch.setattr(settings, "CLIENT_LOG_RATE_LIMIT_PER_MIN", 1)
+        client_logs._RATE_BUCKETS.clear()
+        payload = {"entries": [{**CLIENT_LOG_PAYLOAD["entries"][0], "id": "test-log-rate-1"}]}
+        assert client.post(
+            "/api/v1/client-logs/batch", json=payload, headers=engineer_headers,
+        ).status_code == 201
+        payload["entries"][0]["id"] = "test-log-rate-2"
+        limited = client.post("/api/v1/client-logs/batch", json=payload, headers=engineer_headers)
+        assert limited.status_code == 429
+        assert limited.headers.get("Retry-After")
 
 
 class TestChatSessionOrdering:

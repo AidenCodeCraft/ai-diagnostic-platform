@@ -1,0 +1,35 @@
+# Backend/worker builds use the repository root as their context.
+# Keep only backend sources in the context; the nested backend/.dockerignore
+# is NOT applied when the context is the repository root.
+*
+!backend
+
+# Runtime/build artifacts and local configuration inside the whitelisted tree
+backend/.venv
+backend/venv
+backend/.env
+backend/.env.*
+backend/.pytest_cache
+backend/.mypy_cache
+backend/.coverage
+backend/.tmp*
+backend/**/__pycache__
+backend/**/*.pyc
+backend/**/*.pyo
+backend/data
+backend/logs
+backend/tests
+backend/htmlcov
+backend/dist
+backend/build
+backend/*.egg-info
+backend/.vscode
+backend/.idea
+backend/.git
+
+# Never ship local credentials or deployment state
+.env
+deploy/.env
+backend/.env.local
+*.pem
+*.key

@@ -122,7 +122,6 @@ def create_sample(
             category=body.get("category"),
             device_model=body.get("device_model"),
             note=body.get("note"),
-            replay_snapshot_ref=body.get("replay_snapshot_ref"),
             trace_id=body.get("trace_id"),
             submit=bool(body.get("submit", True)),
         )

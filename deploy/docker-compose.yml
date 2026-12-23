@@ -215,6 +215,8 @@ services:
       RERANKER_ENABLED: "false"
       # BGE 冷加载超时（秒）；容器内本地 BGE 建议 120（见 docker-compose.bge.yml）
       EMBEDDING_LOAD_TIMEOUT: "${EMBEDDING_LOAD_TIMEOUT:-30}"
+      # 进程启动后在后台加载本地 BGE 并预热一次编码，避免首个向量请求冷启动
+      EMBEDDING_PREWARM: "${EMBEDDING_PREWARM:-true}"
       # ── HuggingFace / BGE（受限网络/离线部署用；Docker 内本地 BGE 见 docker-compose.bge.yml）──
       HF_ENDPOINT: "${HF_ENDPOINT:-}"
       HF_HUB_OFFLINE: "${HF_HUB_OFFLINE:-0}"
@@ -234,8 +236,12 @@ services:
       CELERY_RESULT_BACKEND: redis://redis:6379/2
       # ── 安全 ──────────────────────────────────────
       SECRET_KEY: "${SECRET_KEY:-CHANGE_ME_IN_PRODUCTION_GENERATE_RANDOM_64_CHAR}"
+      JWT_SECRET: "${JWT_SECRET:?JWT_SECRET must be a random string of at least 32 characters}"
       RATE_LIMIT_ENABLED: "true"
-      RATE_LIMIT_PER_MINUTE: "60"
+      # 全局令牌桶按所有客户端合计；管理端一次挂载/切页就会并发多个读请求
+      RATE_LIMIT_PER_MINUTE: "${RATE_LIMIT_PER_MINUTE:-6000}"
+      RATE_LIMIT_PATH_PER_MINUTE: "${RATE_LIMIT_PATH_PER_MINUTE:-120}"
+      RATE_LIMIT_IP_PER_MINUTE: "${RATE_LIMIT_IP_PER_MINUTE:-300}"
       LOG_DESENSITIZE_ENABLED: "true"
       # ── 监控 ──────────────────────────────────────
       PROMETHEUS_METRICS_ENABLED: "true"
@@ -304,6 +310,7 @@ services:
       MINIO_BUCKET: diagnostic-logs
       MINIO_SECURE: "false"
       SECRET_KEY: "${SECRET_KEY:-CHANGE_ME_IN_PRODUCTION_GENERATE_RANDOM_64_CHAR}"
+      JWT_SECRET: "${JWT_SECRET:?JWT_SECRET must be a random string of at least 32 characters}"
       DEBUG: "false"
       LOG_LEVEL: INFO
       # 与 backend 一致：任务耗时/清理窗口等按本地时区解释

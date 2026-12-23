@@ -142,6 +142,66 @@ def test_save_and_load_snapshot_roundtrip(db_session, monkeypatch, tmp_path):
     assert loaded["question"] == "往返测试"
 
 
+def test_snapshot_loader_rejects_unissued_and_escaping_references(monkeypatch, tmp_path):
+    root = tmp_path / "snapshots"
+    root.mkdir()
+    outside = tmp_path / "outside.json"
+    outside.write_text('{"secret": "do-not-read"}', encoding="utf-8")
+    monkeypatch.setattr(replay_snapshot, "_local_root", lambda: root)
+    monkeypatch.setattr(replay_snapshot, "_client", lambda: None)
+
+    # 只有 save_snapshot 产生的 golden/<id>/<12位hash>.json 才是合法键。
+    invalid_refs = [
+        str(outside),
+        "local://" + str(outside),
+        "local://../outside.json",
+        "local://golden/42/../../outside.json",
+        "local://golden/42/not-a-digest.json",
+        "local://golden/not-an-id/0123456789ab.json",
+        "minio://other-bucket/golden/42/0123456789ab.json",
+        "minio://replay-snapshots/../outside.json",
+    ]
+    for reference in invalid_refs:
+        assert replay_snapshot.load_snapshot(reference) is None, reference
+
+    # 即使键校验被放宽，resolve 后的根目录 containment 仍必须挡住越界。
+    import re
+    monkeypatch.setattr(replay_snapshot, "_SNAPSHOT_KEY_RE", re.compile(r".+"))
+    assert replay_snapshot.load_snapshot("local://../outside.json") is None
+    # 符号链接也必须按最终目标判断，不能借根目录内的链接逃逸。
+    link = root / "escape-link.json"
+    try:
+        link.symlink_to(outside)
+    except OSError:
+        pass
+    else:
+        assert replay_snapshot.load_snapshot("local://escape-link.json") is None
+
+
+def test_snapshot_loader_enforces_byte_limit_and_object_shape(monkeypatch, tmp_path):
+    monkeypatch.setattr(replay_snapshot, "_local_root", lambda: tmp_path)
+    monkeypatch.setattr(replay_snapshot, "_client", lambda: None)
+    payload = {"schema": "golden-replay-snapshot/1", "question": "限长"}
+    reference = replay_snapshot.save_snapshot(payload, sample_id=8)
+    assert reference is not None
+    assert replay_snapshot.load_snapshot(reference) == payload
+
+    monkeypatch.setattr(replay_snapshot, "_MAX_SNAPSHOT_BYTES", 8)
+    assert replay_snapshot.load_snapshot(reference) is None
+    monkeypatch.undo()
+
+    monkeypatch.setattr(replay_snapshot, "_local_root", lambda: tmp_path)
+    monkeypatch.setattr(replay_snapshot, "_client", lambda: None)
+    # 合法路径但 JSON 顶层不是对象：不能把列表/标量当快照返回。
+    bad_key = "golden/8/0123456789ab.json"
+    bad_path = tmp_path / bad_key
+    bad_path.parent.mkdir(parents=True, exist_ok=True)
+    bad_path.write_text("[1, 2, 3]", encoding="utf-8")
+    assert replay_snapshot.load_snapshot(f"local://{bad_key}") is None
+    bad_path.write_text("{not-json", encoding="utf-8")
+    assert replay_snapshot.load_snapshot(f"local://{bad_key}") is None
+
+
 def test_capture_for_sample_never_raises(db_session, monkeypatch):
     """快照失败必须只记日志 —— 它绝不能阻断样本落库。"""
     def boom(*args, **kwargs):
@@ -219,8 +279,8 @@ def test_sample_revision_recaptures_snapshot(db_session, monkeypatch, tmp_path):
 
 def test_evaluate_passes_when_all_metrics_meet_gates():
     verdict = regression_service.evaluate({
-        "recall_at_5": 0.9,
-        "mrr": 0.8,
+        "recall_at_5": 0.98,
+        "mrr": 0.97,
         "conclusion_accuracy": 0.95,
         "negative_rejection_accuracy": 1.0,
     })
@@ -265,12 +325,57 @@ def test_negative_rejection_gate_is_exactly_one():
     assert verdict["status"] == regression_service.STATUS_FAILED
 
 
+def test_gate_thresholds_are_single_source_of_truth(monkeypatch):
+    """门槛只允许有一个出处：`DEFAULT_GATES` + `gate_with_env_override`。
+
+    检索门槛曾分别写在 `DEFAULT_GATES` 与 `tests/regression/conftest.py`，
+    靠注释约定「保持同值」。这种约定必然会漂移，而漂移的表现是「CI 绿、夜间
+    任务红」——最难查的一类分歧。这里把「不设环境变量时返回值 == DEFAULT_GATES」
+    钉成断言，谁再写回另一份字面量就会立刻红。
+    """
+    for env_name in regression_service.GATE_ENV_VARS.values():
+        monkeypatch.delenv(env_name, raising=False)
+
+    for metric in regression_service.GATE_ENV_VARS:
+        assert regression_service.gate_with_env_override(metric) == regression_service.DEFAULT_GATES[metric]
+
+    # 环境变量可覆盖（临时诊断用）
+    monkeypatch.setenv("REGRESSION_MRR", "0.5")
+    assert regression_service.gate_with_env_override("mrr") == 0.5
+
+    # 非法值回落到默认值，而不是抛异常让整场回归跑不起来
+    monkeypatch.setenv("REGRESSION_MRR", "not-a-number")
+    assert regression_service.gate_with_env_override("mrr") == regression_service.DEFAULT_GATES["mrr"]
+
+    # 负样本门槛刻意不在可覆盖表里
+    assert "negative_rejection_accuracy" not in regression_service.GATE_ENV_VARS
+
+
+def test_retrieval_gates_are_tight_enough_to_actually_block():
+    """门槛必须高于「随便跑跑就能过」的水平，否则它只是装饰。
+
+    历史教训：recall@5 门槛 0.85 时，40 条样本里允许 6 条检索失败仍判通过，
+    而实测一直是 1.000 —— 这条闸门从未拦住过任何东西。把下限定在 0.95 意味着
+    40 条里最多容忍 2 条失效，第 3 条就红。
+    """
+    gates = regression_service.DEFAULT_GATES
+    assert gates["recall_at_5"] >= 0.95
+    assert gates["mrr"] >= 0.95
+
+    # 0.85 时代能过、现在必须红的具体样例
+    legacy_pass = {"recall_at_5": 0.875, "mrr": 0.80, "conclusion_accuracy": 0.95,
+                   "negative_rejection_accuracy": 1.0}
+    verdict = regression_service.evaluate(legacy_pass)
+    assert verdict["status"] == regression_service.STATUS_FAILED
+    assert {f["metric"] for f in verdict["failures"]} == {"recall_at_5", "mrr"}
+
+
 def test_record_run_persists_and_judges(db_session):
     row = regression_service.record_run(
         db_session,
         metrics={
-            "recall_at_5": 0.9,
-            "mrr": 0.85,
+            "recall_at_5": 0.98,
+            "mrr": 0.97,
             "conclusion_accuracy": 0.93,
             "negative_rejection_accuracy": 1.0,
         },

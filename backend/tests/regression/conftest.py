@@ -55,9 +55,16 @@ def golden_samples() -> List[Dict[str, Any]]:
 
 @pytest.fixture(scope="session")
 def thresholds() -> Dict[str, float]:
+    """检索侧门槛，取自 `regression_service`（单一事实来源）。
+
+    以前这里写死字面量、与 `DEFAULT_GATES` 靠注释约定同值，两处一旦漂移就会出现
+    「CI 绿、夜间任务红」这种最难查的分歧。环境变量仍可覆盖，用于临时诊断。
+    """
+    from app.services.quality.regression_service import gate_with_env_override
+
     return {
-        "recall_at_5": float(os.getenv("REGRESSION_RECALL_AT_5", "0.85")),
-        "mrr": float(os.getenv("REGRESSION_MRR", "0.70")),
+        "recall_at_5": gate_with_env_override("recall_at_5"),
+        "mrr": gate_with_env_override("mrr"),
     }
 
 
@@ -73,7 +80,9 @@ def generation_thresholds() -> Dict[str, float]:
     负样本被「技术性作答」是本系统最严重的失效形态 —— 用户会拿到一段语气
     笃定、内容无据的诊断，比直接拒答危险得多。这条闸门不容许任何折扣。
     """
+    from app.services.quality.regression_service import gate_with_env_override
+
     return {
-        "conclusion_accuracy": float(os.getenv("REGRESSION_CONCLUSION_ACCURACY", "0.90")),
+        "conclusion_accuracy": gate_with_env_override("conclusion_accuracy"),
         "negative_rejection_accuracy": 1.0,
     }

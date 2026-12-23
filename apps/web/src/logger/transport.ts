@@ -10,6 +10,7 @@ import { LogEntry, Transport } from './types'
 import { toConsole, toJSON } from './formatter'
 import { shouldReport } from './levels'
 import { sanitize } from './sanitizer'
+import { clearSessionState } from '@/utils/sessionState'
 
 // ── Console Transport ─────────────────────────────────────────
 
@@ -99,6 +100,13 @@ export class RemoteTransport implements Transport {
         keepalive: true,
       })
 
+      if (resp.status === 401) {
+        clearSessionState()
+        if (window.location.pathname !== '/login') {
+          window.location.replace('/login')
+        }
+        return false
+      }
       return resp.ok
     } catch {
       return false

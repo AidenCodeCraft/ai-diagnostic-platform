@@ -361,10 +361,19 @@ export async function getGoldenStats(): Promise<GoldenStats> {
   return data
 }
 
-/** 导出下载：直接让浏览器拿文件，不经前端内存 */
-export function goldenExportUrl(format: 'jsonl' | 'json' | 'md', includeAnswer = true): string {
-  const base = client.defaults.baseURL || '/api/v1'
-  return `${base}/quality/golden-samples/export?format=${format}&include_answer=${includeAnswer}`
+/**
+ * 导出下载：走后端鉴权接口并接收 Blob。
+ * 不能使用 window.open/open 纯 URL，因为 JWT 只在 axios 拦截器中附加。
+ */
+export async function exportGoldenSamples(
+  format: 'jsonl' | 'json' | 'md',
+  includeAnswer = true,
+): Promise<Blob> {
+  const { data } = await client.get('/quality/golden-samples/export', {
+    params: { format, include_answer: includeAnswer },
+    responseType: 'blob',
+  })
+  return data as Blob
 }
 
 export interface ReplaySnapshot {

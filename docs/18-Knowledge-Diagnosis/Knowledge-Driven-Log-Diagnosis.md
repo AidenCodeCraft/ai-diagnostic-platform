@@ -53,7 +53,7 @@
 | `source` | String(20) | `manual` / `ai_candidate` |
 | `created_at/updated_at` | DateTime | |
 
-> 选择「新表」而非给 `knowledge_documents` 加列：运行时用 `create_all()` 不会 ALTER 既有表；新表可同时兼容 `create_all` 与 alembic（与 `KnowledgeImage` 的做法一致）。自进化候选复用同表（`status=draft`, `source=ai_candidate`），无需再建表。
+> 选择「新表」而非给 `knowledge_documents` 加列：运行时用 `create_all()` 不会 ALTER 既有表；未上线阶段没有历史迁移，新表随 ORM 元数据直接创建。自进化候选复用同表（`status=draft`, `source=ai_candidate`），无需再建表。
 
 ---
 

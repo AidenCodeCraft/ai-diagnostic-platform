@@ -43,7 +43,6 @@ from app.services.quality.review_policy import (
 _EDITABLE_FIELDS = (
     "question", "expected_answer", "slots", "kb_expected", "log_expected",
     "expected_conclusion", "category", "device_model", "note",
-    "replay_snapshot_ref",
 )
 
 
@@ -78,7 +77,6 @@ class GoldenSampleService:
         category: Optional[str] = None,
         device_model: Optional[str] = None,
         note: Optional[str] = None,
-        replay_snapshot_ref: Optional[str] = None,
         trace_id: Optional[int] = None,
         submit: bool = True,
     ) -> GoldenSample:
@@ -103,7 +101,6 @@ class GoldenSampleService:
             category=category,
             device_model=device_model,
             note=note,
-            replay_snapshot_ref=replay_snapshot_ref,
             trace_id=trace_id,
             pipeline_version=stamp["pipeline_version"],
             kb_version=stamp["kb_version"],
@@ -123,18 +120,18 @@ class GoldenSampleService:
         self.db.flush()
         # 证据快照：日志有 30 天 ILM，不固化则样本过了保留期就无法重放。
         # 必须在 flush 之后（要样本 id 做对象键），失败不影响落库。
-        if not sample.replay_snapshot_ref:
-            from app.services.quality.replay_snapshot import capture_for_sample
+        from app.services.quality.replay_snapshot import capture_for_sample
 
-            sample.replay_snapshot_ref = capture_for_sample(
-                self.db,
-                sample_id=sample.id,
-                question=sample.question,
-                kb_expected=sample.kb_expected,
-                slots=sample.slots,
-                trace_id=sample.trace_id,
-            )
-            self.db.flush()
+        # 快照引用不接受外部输入，只在 flush 拿到样本 id 后由服务端生成。
+        sample.replay_snapshot_ref = capture_for_sample(
+            self.db,
+            sample_id=sample.id,
+            question=sample.question,
+            kb_expected=sample.kb_expected,
+            slots=sample.slots,
+            trace_id=sample.trace_id,
+        )
+        self.db.flush()
         self._audit(
             sample, actor_id, actor_name, normalize_role(actor_role),
             "submit" if submit else "draft",

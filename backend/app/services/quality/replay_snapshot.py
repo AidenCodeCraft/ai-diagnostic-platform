@@ -25,6 +25,7 @@ import hashlib
 import io
 import json
 import os
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -40,6 +41,9 @@ logger = get_logger(__name__)
 _MAX_LOG_SLICE_CHARS = 120_000
 # 单个证据块最多向前后各扩多少行（给命中行留上下文）
 _BLOCK_CONTEXT_LINES = 5
+# 读取端只接受服务端签发的键格式；旧版裸绝对路径一律不作为读取入口。
+_SNAPSHOT_KEY_RE = re.compile(r"^golden/(?:unbound|[0-9]+)/[0-9a-f]{12}\.json$")
+_MAX_SNAPSHOT_BYTES = 8 * 1024 * 1024
 
 
 def _bucket() -> str:
@@ -302,7 +306,7 @@ def save_snapshot(payload: Dict[str, Any], *, sample_id: Optional[int] = None) -
 
 
 def load_snapshot(reference: str) -> Optional[Dict[str, Any]]:
-    """按引用读回快照；读不到返回 None。"""
+    """按服务端签发的引用读回快照；非法引用、越界、超限或损坏返回 None。"""
     reference = str(reference or "")
     if not reference:
         return None
@@ -311,13 +315,15 @@ def load_snapshot(reference: str) -> Optional[Dict[str, Any]]:
     if reference.startswith("minio://"):
         rest = reference[len("minio://"):]
         bucket, _, key = rest.partition("/")
+        if bucket != _bucket() or not _SNAPSHOT_KEY_RE.fullmatch(key):
+            return None
         client = _client()
-        if client is None or not bucket or not key:
+        if client is None:
             return None
         try:
             response = client.get_object(bucket, key)
             try:
-                body = response.read()
+                body = response.read(_MAX_SNAPSHOT_BYTES + 1)
             finally:
                 response.close()
                 response.release_conn()
@@ -325,26 +331,32 @@ def load_snapshot(reference: str) -> Optional[Dict[str, Any]]:
             logger.warning("[snapshot] 读取 MinIO 快照失败: %s", exc)
             return None
     else:
-        # local://key 是当前口径；裸绝对路径是旧数据（回填首版写进库的），
-        # 仍按原样读，但不再产生新的绝对路径引用。
-        if reference.startswith("local://"):
-            path = _local_root() / reference[len("local://"):]
-        else:
-            path = Path(reference)
-        if not path.exists():
+        if not reference.startswith("local://"):
+            return None
+        key = reference[len("local://"):]
+        if not _SNAPSHOT_KEY_RE.fullmatch(key):
             return None
         try:
-            body = path.read_bytes()
-        except OSError:
+            root = _local_root().resolve()
+            path = (root / key).resolve()
+            # resolve 会解开符号链接；最终文件必须仍在快照根目录内且是普通文件。
+            if not path.is_relative_to(root) or not path.is_file():
+                return None
+            if path.stat().st_size > _MAX_SNAPSHOT_BYTES:
+                return None
+            with path.open("rb") as handle:
+                body = handle.read(_MAX_SNAPSHOT_BYTES + 1)
+        except (OSError, RuntimeError, ValueError):
             return None
 
-    if body is None:
+    if body is None or len(body) > _MAX_SNAPSHOT_BYTES:
         return None
     try:
-        return json.loads(body.decode("utf-8"))
+        payload = json.loads(body.decode("utf-8"))
     except (ValueError, UnicodeDecodeError) as exc:
         logger.warning("[snapshot] 快照解析失败: %s", exc)
         return None
+    return payload if isinstance(payload, dict) else None
 
 
 def capture_for_sample(

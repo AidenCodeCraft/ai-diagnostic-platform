@@ -284,11 +284,16 @@ class AnalysisRequest(BaseModel):
 
 ---
 
-# 13. 数据库迁移
+# 13. 数据库结构
 
-必须：Alembic。
+项目上线前不维护历史迁移，不使用 Alembic。表结构的唯一来源是 SQLAlchemy ORM
+模型（`backend/app/models/`）；启动时 `python -m scripts.db_bootstrap` 调用
+`Base.metadata.create_all()` 直接创建缺失的表，并校验模型与数据库的结构差异。
 
-流程：Model → Migration → Database
+流程：Model → 重建开发库 → Database。
+
+`create_all()` 不会给已存在的表补列。新增/修改字段后须重建开发库；若数据库
+表结构落后，启动检查会明确报错。首版正式上线时再固化发布后的版本升级策略。
 
 ---
 

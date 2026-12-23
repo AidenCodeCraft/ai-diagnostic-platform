@@ -80,6 +80,8 @@ export const useUserStore = defineStore('user', () => {
       }).catch(() => { /* 后端可能没有 /logout 端点，静默忽略 */ })
     } catch { /* ignore */ }
     getLogger().info('User logged out', 'user', { action: 'logout', extra: { username: user.value?.username } })
+    // 仍在 sessionStorage 保留当前用户身份时清理其待上报日志，之后才清登录态。
+    await getLogger().clearUserLogs()
     token.value = ''
     user.value = null
     // 统一清理 token / user / activeChatId，避免下次登录继承失效会话

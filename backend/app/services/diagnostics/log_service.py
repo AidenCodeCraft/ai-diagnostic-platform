@@ -201,8 +201,8 @@ class LogService:
         日志不可再解析”的不一致）；对象删除失败仅记录告警、不阻断删除
         （DB 记录已删，残留对象可按前缀离线清理）。
 
-        后续可选方案（未实施）：给 `log_events.log_id` 加 `ondelete="CASCADE"`
-        + alembic 迁移，或在 DB 层用触发器清理。
+        后续可选方案（未实施）：给 `log_events.log_id` 加 `ondelete="CASCADE"`，
+        或在 DB 层用触发器清理。上线前若调整该约束，直接改模型并重建开发库。
         """
         log = self._get_or_raise(log_id)
         reference = str(log.file_path or "")

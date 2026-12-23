@@ -62,23 +62,68 @@ function highlightCode(text: string, lang?: string): { html: string; language: s
 // 自定义渲染器
 const renderer = new marked.Renderer()
 
+/**
+ * 协议白名单是 Markdown 的最后一道安全边界：模型输出属于不可信内容，
+ * 不能依赖 marked 对链接/图片 URL 的任何默认处理。
+ */
+function decodeEntitiesForCheck(value: string): string {
+  let current = value
+  for (let i = 0; i < 3; i += 1) {
+    const next = current
+      .replace(/&#(x[0-9a-f]+|\d+);?/gi, (_m, raw: string) => {
+        const code = raw.toLowerCase().startsWith('x') ? parseInt(raw.slice(1), 16) : parseInt(raw, 10)
+        return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : ''
+      })
+      .replace(/&(colon|tab|newline);/gi, (_m, name: string) => {
+        const lower = name.toLowerCase()
+        return lower === 'colon' ? ':' : lower === 'tab' ? '\t' : '\n'
+      })
+      .replace(/&amp;/gi, '&')
+    if (next === current) break
+    current = next
+  }
+  return current
+}
+
+function safeMarkdownUrl(raw: string, kind: 'link' | 'image'): string | null {
+  const value = (raw || '').trim()
+  if (!value) return null
+  const decoded = decodeEntitiesForCheck(value)
+  const compact = decoded.replace(/[\u0000-\u0020\u007f-\u009f]/g, '')
+  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(compact)?.[1]?.toLowerCase()
+  if (scheme) {
+    if (kind === 'link' && ['http', 'https', 'mailto', 'ref'].includes(scheme)) return value
+    if (kind === 'image' && ['http', 'https', 'ref'].includes(scheme)) return value
+    if (
+      kind === 'image' &&
+      /^data:image\/(?:png|jpe?g|gif|webp);base64,[a-z0-9+/=\s]+$/i.test(decoded)
+    ) {
+      return value
+    }
+    return null
+  }
+  if (compact.startsWith('//') || compact.startsWith('\\\\') || compact.includes('\\')) return null
+  return value
+}
+
 // 增强代码块渲染 - 语法高亮 + 语言标签 + 复制按钮
 renderer.code = function ({ text, lang }: { text: string; lang?: string }) {
   const { html, language } = highlightCode(text, lang)
-  const langLabel = (lang || language || 'text').toUpperCase()
+  const langLabel = (lang || language || 'text').replace(/[^\w+#.-]/g, '').slice(0, 32).toUpperCase() || 'TEXT'
+  const languageClass = language.replace(/[^a-z0-9_+-]/gi, '').slice(0, 32) || 'text'
 
   return `
     <div class="code-block-wrapper">
       <div class="code-block-header">
-        <span class="code-block-lang">${langLabel}</span>
-        <button class="code-block-copy" onclick="copyCode(this)" title="复制代码">
+        <span class="code-block-lang">${escapeHtml(langLabel)}</span>
+        <button type="button" class="code-block-copy" title="复制代码">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <rect x="9" y="9" width="13" height="13" rx="2"/>
             <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
           </svg>
         </button>
       </div>
-      <pre><code class="hljs language-${language}">${html}</code></pre>
+      <pre><code class="hljs language-${languageClass}">${html}</code></pre>
     </div>
   `
 }
@@ -96,7 +141,9 @@ renderer.table = function (token) {
     } catch {
       inline = cell.text || ''
     }
-    return `<${tag}${align[i] ? ` align="${align[i]}"` : ''}>${inline}</${tag}>`
+    const candidate = align[i] || ''
+    const alignment = ['left', 'center', 'right'].includes(candidate) ? candidate : ''
+    return `<${tag}${alignment ? ` align="${alignment}"` : ''}>${inline}</${tag}>`
   }
   const headerHtml = token.header.map((cell, i) => renderCell(cell, 'th', i)).join('')
   const bodyHtml = token.rows
@@ -106,19 +153,34 @@ renderer.table = function (token) {
 }
 
 // 增强链接渲染 - 外部链接新窗口打开
-renderer.link = function ({ href, title, text }: { href: string; title?: string | null; text: string }) {
-  const isExternal = href.startsWith('http://') || href.startsWith('https://')
-  const titleAttr = title ? ` title="${title}"` : ''
+renderer.link = function (
+  this: { parser?: { parseInline(tokens: unknown[]): string } },
+  { href, title, text, tokens }: { href: string; title?: string | null; text: string; tokens?: unknown[] },
+) {
+  const label =
+    this?.parser && Array.isArray(tokens)
+      ? this.parser.parseInline(tokens)
+      : escapeHtml(text || '')
+  const hrefValue = safeMarkdownUrl(href, 'link')
+  if (!hrefValue) return label
+  const isExternal = /^https?:\/\//i.test(hrefValue)
+  const titleAttr = title ? ` title="${escapeHtml(title)}"` : ''
   const targetAttr = isExternal ? ' target="_blank" rel="noopener noreferrer"' : ''
-  return `<a href="${href}"${titleAttr}${targetAttr}>${text}</a>`
+  return `<a href="${escapeHtml(hrefValue)}"${titleAttr}${targetAttr}>${label}</a>`
 }
 
 // 增强图片渲染 - 解析 ref://img/<id> 与平台相对路径，懒加载 + 失败降级
 renderer.image = function ({ href, title, text }: { href: string; title?: string | null; text: string }) {
-  const alt = (text || title || '图片').replace(/"/g, '&quot;')
+  const label = text || title || '图片'
+  const src = safeMarkdownUrl(resolveImageUrl(href), 'image')
+  if (!src) return `<span class="kb-image-blocked">[图片已阻止：${escapeHtml(label)}]</span>`
   const titleAttr = title ? ` title="${escapeHtml(title)}"` : ''
-  const src = resolveImageUrl(href)
-  return `<img class="kb-image" src="${src}" alt="${alt}"${titleAttr} loading="lazy" decoding="async" data-original-src="${escapeHtml(href)}" />`
+  return `<img class="kb-image" src="${escapeHtml(src)}" alt="${escapeHtml(label)}"${titleAttr} loading="lazy" decoding="async" data-original-src="${escapeHtml(href)}">`
+}
+
+// 原始 HTML 一律按文本展示，禁止模型输出直接注入 DOM。
+renderer.html = function (token: { text?: string }) {
+  return escapeHtml(token.text || '')
 }
 
 /**
@@ -140,9 +202,79 @@ function escapeHtml(value: string): string {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
 }
 
 marked.use({ renderer })
+
+const ALLOWED_TAGS = new Set([
+  'a', 'p', 'br', 'strong', 'em', 'del', 'code', 'pre', 'span', 'div', 'button', 'input',
+  'svg', 'rect', 'path', 'polyline', 'table', 'thead', 'tbody', 'tr', 'th', 'td',
+  'ul', 'ol', 'li', 'blockquote', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr', 'img',
+])
+const ALLOWED_ATTRIBUTES = new Set([
+  'class', 'title', 'href', 'target', 'rel', 'src', 'alt', 'loading', 'decoding',
+  'data-original-src', 'align', 'type', 'disabled', 'checked', 'width', 'height',
+  'viewbox', 'fill', 'stroke', 'stroke-width', 'x', 'y', 'rx', 'ry', 'd', 'points',
+])
+const DROP_WITH_CONTENT = new Set([
+  'script', 'style', 'iframe', 'object', 'embed', 'form', 'textarea', 'select',
+  'meta', 'link', 'base', 'noscript', 'template',
+])
+
+/**
+ * 最终输出再做一次 DOM 白名单清洗：即使未来某个 renderer 回归，也只允许
+ * 内容展示所需的标签/属性，所有 on* 事件属性和危险协议都会被移除。
+ * 无 DOM（SSR/单测 Node）时 renderer 已逐项转义，可直接返回。
+ */
+function sanitizeHtml(html: string): string {
+  if (typeof document === 'undefined') return html
+  const template = document.createElement('template')
+  template.innerHTML = html
+  const walk = (parent: ParentNode) => {
+    for (const node of Array.from(parent.childNodes)) {
+      if (node.nodeType === Node.COMMENT_NODE) {
+        node.remove()
+        continue
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE) continue
+      const el = node as Element
+      const tag = el.tagName.toLowerCase()
+      if (DROP_WITH_CONTENT.has(tag)) {
+        el.remove()
+        continue
+      }
+      walk(el)
+      if (!ALLOWED_TAGS.has(tag)) {
+        el.replaceWith(...Array.from(el.childNodes))
+        continue
+      }
+      if (tag === 'input') {
+        const inputType = el.getAttribute('type')?.toLowerCase()
+        if (inputType !== 'checkbox') {
+          el.remove()
+          continue
+        }
+      }
+      for (const attr of Array.from(el.attributes)) {
+        const name = attr.name.toLowerCase()
+        if (!ALLOWED_ATTRIBUTES.has(name)) {
+          el.removeAttribute(attr.name)
+          continue
+        }
+        if (name === 'href' && !safeMarkdownUrl(attr.value, 'link')) {
+          el.removeAttribute(attr.name)
+        }
+        if (name === 'src' && !safeMarkdownUrl(attr.value, 'image')) {
+          el.removeAttribute(attr.name)
+        }
+      }
+      if (tag === 'img' && !el.getAttribute('src')) el.remove()
+    }
+  }
+  walk(template.content)
+  return template.innerHTML
+}
 
 /**
  * 将 ref:// 链接 URL 中的空格编码为 %20。
@@ -168,10 +300,10 @@ function encodeRefUrlSpaces(text: string): string {
 export function renderMarkdown(text: string): string {
   try {
     const normalized = encodeRefUrlSpaces(text)
-    return marked.parse(normalized) as string
+    return sanitizeHtml(marked.parse(normalized) as string)
   } catch (error) {
     console.error('Markdown render error:', error)
-    return text.replace(/\n/g, '<br>')
+    return escapeHtml(text).replace(/\n/g, '<br>')
   }
 }
 
@@ -209,6 +341,16 @@ if (typeof window !== 'undefined') {
     } catch (error) {
       console.error('Copy failed:', error)
     }
+  }
+
+  // 使用事件委托绑定复制按钮，替代可被 HTML 注入伪造的内联 onclick。
+  if (!(window as Window & { __dshMarkdownCopyBound?: boolean }).__dshMarkdownCopyBound) {
+    ;(window as Window & { __dshMarkdownCopyBound?: boolean }).__dshMarkdownCopyBound = true
+    document.addEventListener('click', (event) => {
+      const target = event.target as Element | null
+      const button = target?.closest?.('.code-block-copy') as HTMLButtonElement | null
+      if (button) void window.copyCode(button)
+    })
   }
 }
 
