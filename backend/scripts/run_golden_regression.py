@@ -20,10 +20,15 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 REPORT_DIR = BACKEND_ROOT / "reports"
+REPORT_FILES = (
+    "golden_report.json",
+    "golden_generation_report.json",
+    "golden_negative_report.json",
+)
 
 
 def _run_pytest(extra: str = "") -> int:
@@ -71,6 +76,86 @@ def collect_metrics() -> Dict[str, Any]:
     return metrics
 
 
+def metrics_with_evidence_total(
+    metrics: Dict[str, Any], sample_results: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Use the union of per-stage rows as the run's sample denominator.
+
+    ``retrieval.total`` only counts samples with expected documents and
+    ``generation.total`` excludes samples recorded as skipped/out-of-scope.
+    Neither alone equals the number of distinct samples represented in
+    ``sample_evidence``; keeping the old denominator would make even a clean
+    full-suite run fail evidence cardinality checks.
+    """
+    normalized = dict(metrics)
+    normalized["total_samples"] = len(sample_results)
+    return normalized
+
+
+def collect_sample_evidence() -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    """从本次 pytest 刚写出的报告提取逐样本结果与实际测试配置。
+
+    只认带 sample_version 的明细；配置以两份生成/检索报告一致为准，缺失或
+    不一致时返回空配置，由证据层拒绝将其当作强证明。旧报告在运行前清空，
+    不会被拿来补齐本次结果。
+    """
+    reports = [
+        _load_report("golden_report.json") or {},
+        _load_report("golden_generation_report.json") or {},
+        _load_report("golden_negative_report.json") or {},
+    ]
+    retrieval, generation, negative = reports
+    configs = [report.get("config") for report in reports]
+    tested_config: Dict[str, Any] = (
+        dict(configs[0])
+        if all(isinstance(config, dict) for config in configs)
+        and all(config == configs[0] for config in configs)
+        else {}
+    )
+    by_sample: Dict[int, Dict[str, Any]] = {}
+
+    def _add(row: Any, stage: str, passed: bool, error: Optional[str]) -> None:
+        if not isinstance(row, dict):
+            return
+        sample_id = row.get("sample_id")
+        if isinstance(sample_id, bool) or not isinstance(sample_id, int) or sample_id <= 0:
+            return
+        entry = by_sample.setdefault(sample_id, {
+            "sample_id": sample_id,
+            "sample_version": row.get("sample_version"),
+            "passed": True,
+            "error": None,
+            "stages": [],
+        })
+        # A sample changing version mid-suite makes the whole record stale.
+        if row.get("sample_version") != entry["sample_version"]:
+            entry["sample_version"] = None
+        existing = next((item for item in entry["stages"] if item["stage"] == stage), None)
+        if existing is None:
+            entry["stages"].append({"stage": stage, "passed": bool(passed)})
+        else:
+            existing["passed"] = existing["passed"] and bool(passed)
+        entry["passed"] = entry["passed"] and bool(passed)
+        if not passed and entry["error"] is None:
+            entry["error"] = error
+
+    for row in retrieval.get("details") or []:
+        rank = row.get("rank") if isinstance(row, dict) else None
+        passed = isinstance(rank, int) and not isinstance(rank, bool) and 1 <= rank <= 5
+        _add(row, "retrieval", passed, None if passed else f"retrieval rank={rank!r}")
+    for row in generation.get("details") or []:
+        passed = isinstance(row, dict) and row.get("matched") is True
+        _add(row, "generation", passed, None if passed else "conclusion branch mismatch")
+    for row in generation.get("skipped_out_of_scope") or []:
+        _add(row, "generation", False, str(row.get("reason") or "out of replay scope"))
+    for row in negative.get("details") or []:
+        # Generation details cover the overall match; the independent negative
+        # gate adds its stricter exact-branch requirement for the same stage.
+        passed = isinstance(row, dict) and row.get("strict") is True
+        _add(row, "generation", passed, None if passed else "negative rejection gate failed")
+    return list(by_sample.values()), tested_config
+
+
 def _failure_detail() -> list:
     """把两次报告里的失败样本拼成可读的失败清单。"""
     detail = []
@@ -103,6 +188,11 @@ def main(argv: Optional[list] = None) -> int:
     args = parser.parse_args(argv)
 
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
+    for name in REPORT_FILES:
+        try:
+            (REPORT_DIR / name).unlink()
+        except FileNotFoundError:
+            pass
     exit_code = _run_pytest(args.pytest_args)
 
     if args.no_record:
@@ -111,8 +201,11 @@ def main(argv: Optional[list] = None) -> int:
 
     metrics = collect_metrics()
     detail = _failure_detail()
+    sample_results, tested_config = collect_sample_evidence()
+    metrics = metrics_with_evidence_total(metrics, sample_results)
 
     from app.database.session import SessionLocal
+    from app.services.quality.regression_evidence import FULL_REGRESSION
     from app.services.quality.regression_service import record_run
 
     db = SessionLocal()
@@ -122,11 +215,16 @@ def main(argv: Optional[list] = None) -> int:
             metrics=metrics,
             total_samples=int(metrics.get("total_samples") or 0),
             failed=len(detail),
+            status="failed" if exit_code != 0 else None,
             commit_sha=args.commit or os.getenv("GIT_COMMIT_SHA"),
             triggered_by=args.triggered_by,
             failure_detail=detail,
             report_ref=str(REPORT_DIR),
             pipeline_version=metrics.get("details", {}).get("pipeline_version") or None,
+            kb_version=tested_config.get("kb_version"),
+            sample_results=sample_results,
+            evidence_scope=FULL_REGRESSION,
+            tested_config=tested_config,
         )
     finally:
         db.close()

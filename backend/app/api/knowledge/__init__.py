@@ -9,7 +9,6 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_admin, require_auth
-from app.core.config import settings
 from app.database import session as session_module
 from app.schemas import (
     KnowledgeCreate,
@@ -31,6 +30,7 @@ from app.services import (
 )
 from app.services.knowledge.polish_service import KnowledgePolishService
 from app.services.knowledge.templates import list_templates
+from app.services.system.system_config import get_upload_policy
 
 
 class PolishRequest(BaseModel):
@@ -86,8 +86,11 @@ def _standardize(db: Session, doc_id: int) -> Dict[str, Any]:
         merged["source"] = "template"
         KnowledgeProfileService(db).upsert(doc_id, merged)
 
-    # 规范化后内容已变化，重新同步向量索引（Milvus 启用时）
-    KnowledgeService(db).reindex(doc_id, doc.content or "")
+    # 规范化后内容已变化：经统一索引路径重建索引，并把结果持久化为索引状态
+    # （失败记 failed + 脱敏错误摘要，可经重试接口恢复；不再静默吞掉）
+    from app.services.knowledge.index_state_service import KnowledgeIndexStateService
+
+    KnowledgeIndexStateService(db).index_document(doc_id)
     return fmt
 
 
@@ -136,7 +139,6 @@ def upload_document(
     db: Session = Depends(get_db_session),
 ) -> Any:
     """Upload a document file (.md, .txt) and import into knowledge base."""
-    from app.core.config import settings
     from app.core.upload_staging import (
         safe_original_filename,
         safe_original_stem,
@@ -145,12 +147,14 @@ def upload_document(
     from app.services import DocumentImporter
 
     source_name = safe_original_filename(file.filename)
-    max_mb = max(1, int(settings.MAX_UPLOAD_MB))
+    policy = get_upload_policy()
+    max_mb = policy["max_upload_mb"]
+    max_bytes = policy["max_upload_bytes"]
     with staged_upload(
         file,
         allowed_suffixes=(".md", ".txt", ".log", ".text"),
-        max_bytes=max_mb * 1024 * 1024,
-        too_large_detail=f"文件超过上传大小限制（{max_mb}MB）",
+        max_bytes=max_bytes,
+        too_large_detail=f"文件超过上传大小限制（{max_mb}MB，{max_bytes} bytes）",
     ) as (tmp_dir, tmp_path):
         importer = DocumentImporter()
         result = importer.parse_file(tmp_path)
@@ -270,11 +274,13 @@ def upload_image(
     """上传单张知识库图片（编辑器插入用），返回可访问 URL。"""
     from app.core.upload_staging import read_upload_bytes
 
-    max_bytes = int(settings.MAX_IMAGE_SIZE_MB) * 1024 * 1024
+    policy = get_upload_policy()
+    max_mb = policy["max_image_size_mb"]
+    max_bytes = policy["max_image_bytes"]
     data = read_upload_bytes(
         file,
         max_bytes=max_bytes,
-        too_large_detail=f"图片过大（最大 {settings.MAX_IMAGE_SIZE_MB}MB）",
+        too_large_detail=f"图片过大（最大 {max_mb}MB，{max_bytes} bytes）",
     )
     if not data:
         raise HTTPException(status_code=400, detail="图片内容为空")
@@ -378,6 +384,49 @@ def format_preview(body: Dict[str, Any]) -> Dict[str, Any]:
         doc_type=body.get("doc_type"),
         title=body.get("title"),
     )
+
+
+# ------------------------------------------------------------------
+# 索引状态：待办/失败列表 + 管理员重试（审核通过/入库 ≠ 可被检索）
+# 注意：静态路径必须声明在 GET /{doc_id} 之前
+# ------------------------------------------------------------------
+
+
+@router.get("/index-issues", dependencies=[Depends(require_admin)])
+def list_index_issues(
+    state: Optional[str] = Query(default=None, description="pending / failed / indexed；省略为 pending+failed"),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    db: Session = Depends(get_db_session),
+) -> Dict[str, Any]:
+    """管理员查询索引待办/失败列表（含全局 pending/failed/indexed 计数）。"""
+    from app.services.knowledge.index_state_service import KnowledgeIndexStateService
+
+    try:
+        return KnowledgeIndexStateService(db).list_issues(
+            state=state, page=page, page_size=page_size,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/{doc_id}/index/retry", dependencies=[Depends(require_admin)])
+def retry_document_index(
+    doc_id: int,
+    db: Session = Depends(get_db_session),
+) -> Dict[str, Any]:
+    """管理员重试索引：同步使用已存储的文档内容重建索引并返回最新状态。
+
+    - 成功：{ok: true, index_state: "indexed", ...}
+    - 失败：HTTP 200，{ok: false, index_state: "failed", index_error: 摘要, attempts+1}
+    - 已 indexed：幂等空操作，不重复索引。
+    """
+    from app.services.knowledge.index_state_service import KnowledgeIndexStateService
+
+    try:
+        return KnowledgeIndexStateService(db).retry(doc_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.get("/{doc_id}", response_model=KnowledgeResponse, dependencies=[Depends(require_auth)])

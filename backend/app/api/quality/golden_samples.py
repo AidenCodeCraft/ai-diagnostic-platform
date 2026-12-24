@@ -6,7 +6,10 @@
 
 from __future__ import annotations
 
+import csv
+import io
 import json
+import random
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
@@ -14,7 +17,8 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Respon
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db_session
-from app.models import GoldenSample, User
+from app.models import GoldenSample, RetrievalTrace, User
+from app.models.quality.golden_sample import SAMPLE_STATUSES
 from app.services.quality import GoldenSampleError, GoldenSampleService
 from app.services.quality.review_policy import next_reviewer
 
@@ -65,6 +69,10 @@ def _serialize(sample, creator: Optional[str] = None) -> Dict[str, Any]:
         "category": sample.category,
         "device_model": sample.device_model,
         "status": sample.status,
+        # 来源与闭环追踪：旧/种子样本为 manual + source_feedback_id=null；
+        # 反馈转样本为 feedback + 原反馈 id。缺失属性时按 null 返回，避免旧对象报错。
+        "source_type": getattr(sample, "source_type", None),
+        "source_feedback_id": getattr(sample, "source_feedback_id", None),
         "sample_version": sample.sample_version,
         "review_chain": sample.review_chain or [],
         "review_step": sample.review_step or 0,
@@ -309,9 +317,33 @@ async def import_samples(
 @router.get("/export")
 def export_samples(
     format: str = Query(default="jsonl", description="jsonl / json / md"),
+    export_format: Optional[str] = Query(
+        default=None, description="兼容别名：jsonl / csv / json / markdown（优先于 format）",
+    ),
     include_answer: bool = Query(default=True, description="是否带标准答案正文"),
     include_internal: bool = Query(
         default=False, description="是否带审核等内部字段（管理员导出归档用）",
+    ),
+    status: Optional[str] = Query(
+        default=None, description="按样本状态过滤；缺省 approved（兼容旧行为），all 表示全部",
+    ),
+    category: Optional[str] = Query(default=None, description="按现象类别精确过滤"),
+    device_model: Optional[str] = Query(default=None, description="按设备型号精确过滤"),
+    source_type: Optional[str] = Query(default=None, description="按样本来源精确过滤"),
+    sample_ids: Optional[str] = Query(
+        default=None, description="按样本 id 过滤，逗号分隔（如 1,3,5）",
+    ),
+    sample_size: Optional[int] = Query(
+        default=None, ge=1, le=1000,
+        description="可选抽样条数（1..1000）；先按 id 升序排序，再用稳定随机种子抽样",
+    ),
+    seed: int = Query(default=42, description="抽样随机种子，默认 42"),
+    include_trace: bool = Query(default=False, description="是否关联 RetrievalTrace 摘要"),
+    include_review_chain: Optional[bool] = Query(
+        default=None, description="是否带审核链（增强格式默认 true）",
+    ),
+    include_expected: Optional[bool] = Query(
+        default=None, description="是否带期望字段（默认 true；false 时隐藏 expected_answer/conclusion）",
     ),
     db: Session = Depends(get_db_session),
     user: User = Depends(get_current_user),
@@ -324,30 +356,92 @@ def export_samples(
 
     必须声明在 `/{sample_id}` 之前，否则 "export" 会被当成 sample_id。
     """
-    rows = GoldenSampleService(db).export_approved()
-    if not include_answer:
-        for row in rows:
-            row["expected_answer"] = None
-    if not include_internal:
-        # export_approved 本身不含审核内部字段；此处保留开关位，便于将来扩展
-        pass
+    fmt = (export_format or format or "jsonl").strip().lower()
+    if fmt == "md":
+        fmt = "markdown"
+    if fmt == "ndjson":
+        fmt = "jsonl"
+    if fmt not in ("jsonl", "csv", "json", "markdown"):
+        raise HTTPException(
+            status_code=422,
+            detail=f"不支持的导出格式：{fmt!r}（可选：jsonl/csv/json/markdown）",
+        )
 
-    fmt = (format or "jsonl").lower()
-    if fmt == "json":
+    # 旧调用（仅 format=json，且不带任何增强参数）继续返回旧的裸列表，
+    # 避免破坏既有调用方；带增强参数或使用 export_format=json 时返回带
+    # exported_at/count/filters/samples 的标准导出包。
+    has_enhancement = (
+        export_format is not None
+        or status is not None
+        or category is not None
+        or device_model is not None
+        or source_type is not None
+        or sample_ids is not None
+        or sample_size is not None
+        or seed != 42
+        or include_trace
+        or include_review_chain is not None
+        or include_expected is not None
+    )
+    if fmt == "json" and not has_enhancement:
+        rows = GoldenSampleService(db).export_approved()
+        if not include_answer:
+            for row in rows:
+                row["expected_answer"] = None
         payload = json.dumps(rows, ensure_ascii=False, indent=2, default=str)
         return Response(
             content=payload,
             media_type="application/json",
             headers={"Content-Disposition": 'attachment; filename="golden_samples.json"'},
         )
-    if fmt == "md":
-        payload = _to_markdown(rows, include_answer=include_answer)
+
+    rows_out, filters = _build_export_rows(
+        db,
+        status=status,
+        category=category,
+        device_model=device_model,
+        source_type=source_type,
+        sample_ids=sample_ids,
+        sample_size=sample_size,
+        seed=seed,
+        include_trace=include_trace,
+        include_review_chain=True if include_review_chain is None else include_review_chain,
+        include_expected=True if include_expected is None else include_expected,
+        include_answer=include_answer,
+        # 单次行数上限只约束 enhanced/新参数导出；仅用旧参数（format /
+        # include_answer / include_internal）的默认 JSONL/CSV/markdown 导出
+        # 保持旧行为，不会因 >5000 行被拒绝。
+        enforce_row_limit=has_enhancement,
+    )
+
+    if fmt == "json":
+        envelope = {
+            "exported_at": datetime.now(timezone.utc).isoformat(),
+            "count": len(rows_out),
+            "filters": filters,
+            "samples": rows_out,
+        }
+        payload = json.dumps(envelope, ensure_ascii=False, indent=2, default=str)
+        return Response(
+            content=payload,
+            media_type="application/json",
+            headers={"Content-Disposition": 'attachment; filename="golden_samples.json"'},
+        )
+    if fmt == "markdown":
+        payload = _to_markdown(rows_out, include_answer=include_answer)
         return Response(
             content=payload,
             media_type="text/markdown; charset=utf-8",
             headers={"Content-Disposition": 'attachment; filename="golden_samples.md"'},
         )
-    body = "\n".join(json.dumps(row, ensure_ascii=False, default=str) for row in rows)
+    if fmt == "csv":
+        payload = _to_csv(rows_out, include_trace=include_trace, include_review_chain=filters["include_review_chain"])
+        return Response(
+            content=payload,
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="golden_samples.csv"'},
+        )
+    body = "\n".join(json.dumps(row, ensure_ascii=False, default=str) for row in rows_out)
     if body:
         body += "\n"
     return Response(
@@ -355,6 +449,182 @@ def export_samples(
         media_type="application/x-ndjson; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="golden_samples.jsonl"'},
     )
+
+
+_EXPORT_MAX_ROWS = 5000
+_CSV_BASE_COLUMNS = [
+    "sample_id", "sample_version", "question", "expected_answer", "expected_conclusion",
+    "category", "device_model", "status", "source_type", "source_feedback_id",
+    "trace_id", "pipeline_version", "kb_version", "prompt_version", "replay_snapshot_ref",
+]
+
+
+def _parse_export_sample_ids(raw: Optional[str]) -> Optional[list[int]]:
+    if raw is None:
+        return None
+    parts = [part.strip() for part in raw.split(",")]
+    if not parts or any(not part for part in parts):
+        raise HTTPException(status_code=422, detail="sample_ids 格式非法：应为逗号分隔的正整数")
+    try:
+        ids = [int(part) for part in parts]
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="sample_ids 格式非法：应为逗号分隔的正整数") from exc
+    if any(value <= 0 for value in ids):
+        raise HTTPException(status_code=422, detail="sample_ids 格式非法：样本 id 必须为正整数")
+    return list(dict.fromkeys(ids))
+
+
+def _trace_to_export(row: RetrievalTrace) -> Dict[str, Any]:
+    """只导出白名单内的轨迹字段，不带 session/message/log 关联等内部标识。"""
+    created_at = row.created_at.isoformat() if isinstance(row.created_at, datetime) else row.created_at
+    return {
+        "id": row.id,
+        "conclusion": row.conclusion,
+        "kb_candidates": row.kb_candidates,
+        "log_patterns": row.log_patterns,
+        "timings": row.timings,
+        "pipeline_version": row.pipeline_version,
+        "kb_version": row.kb_version,
+        "prompt_version": row.prompt_version,
+        "created_at": created_at,
+    }
+
+
+def _build_export_rows(
+    db: Session,
+    *,
+    status: Optional[str],
+    category: Optional[str],
+    device_model: Optional[str],
+    source_type: Optional[str],
+    sample_ids: Optional[str],
+    sample_size: Optional[int],
+    seed: int,
+    include_trace: bool,
+    include_review_chain: bool,
+    include_expected: bool,
+    include_answer: bool,
+    enforce_row_limit: bool,
+) -> tuple[list[Dict[str, Any]], Dict[str, Any]]:
+    status_filter = status if status is not None else "approved"
+    if status_filter != "all" and status_filter not in SAMPLE_STATUSES:
+        raise HTTPException(
+            status_code=422,
+            detail=f"无效的 status：{status_filter!r}（可选：all 或 {'/'.join(SAMPLE_STATUSES)}）",
+        )
+    ids = _parse_export_sample_ids(sample_ids)
+
+    query = db.query(GoldenSample)
+    if status_filter != "all":
+        query = query.filter(GoldenSample.status == status_filter)
+    if category is not None:
+        query = query.filter(GoldenSample.category == category)
+    if device_model is not None:
+        query = query.filter(GoldenSample.device_model == device_model)
+    if source_type is not None:
+        query = query.filter(GoldenSample.source_type == source_type)
+    if ids is not None:
+        query = query.filter(GoldenSample.id.in_(ids))
+    samples = query.order_by(GoldenSample.id.asc()).all()
+
+    if sample_size is not None:
+        # 先按 id 升序固化全集，再用固定种子抽样；抽样结果仍按 id 升序输出，保证可复现。
+        rng = random.Random(seed)
+        picked = rng.sample(samples, k=min(sample_size, len(samples)))
+        picked_ids = {item.id for item in picked}
+        samples = [item for item in samples if item.id in picked_ids]
+    if enforce_row_limit and len(samples) > _EXPORT_MAX_ROWS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"单次导出样本数超过上限 {_EXPORT_MAX_ROWS}，请使用筛选条件或 sample_size 缩小范围",
+        )
+
+    trace_map: Dict[int, RetrievalTrace] = {}
+    if include_trace:
+        trace_ids = {item.trace_id for item in samples if item.trace_id is not None}
+        if trace_ids:
+            traces = db.query(RetrievalTrace).filter(RetrievalTrace.id.in_(trace_ids)).all()
+            trace_map = {trace.id: trace for trace in traces}
+
+    rows: list[Dict[str, Any]] = []
+    for sample in samples:
+        expected_answer = sample.expected_answer
+        expected_conclusion = sample.expected_conclusion
+        if not include_expected:
+            expected_answer = None
+            expected_conclusion = None
+        elif not include_answer:
+            expected_answer = None
+        row: Dict[str, Any] = {
+            "sample_id": sample.id,
+            # 旧 JSON/JSONL 调用方按 id 取值；保留别名以兼容旧导出脚本。
+            "id": sample.id,
+            "sample_version": sample.sample_version,
+            "question": sample.question,
+            "expected_answer": expected_answer,
+            "expected_conclusion": expected_conclusion,
+            "slots": sample.slots,
+            "kb_expected": sample.kb_expected,
+            "log_expected": sample.log_expected,
+            "category": sample.category,
+            "device_model": sample.device_model,
+            "status": sample.status,
+            "source_type": sample.source_type,
+            "source_feedback_id": sample.source_feedback_id,
+            "note": sample.note,
+            "trace_id": sample.trace_id,
+            "pipeline_version": sample.pipeline_version,
+            "kb_version": sample.kb_version,
+            "prompt_version": sample.prompt_version,
+            "replay_snapshot_ref": sample.replay_snapshot_ref,
+        }
+        if include_review_chain:
+            row["review_chain"] = sample.review_chain or []
+        if include_trace:
+            trace = trace_map.get(sample.trace_id) if sample.trace_id is not None else None
+            row["trace"] = _trace_to_export(trace) if trace is not None else None
+        rows.append(row)
+
+    filters: Dict[str, Any] = {
+        "status": status_filter,
+        "category": category,
+        "device_model": device_model,
+        "source_type": source_type,
+        "sample_ids": ids,
+        "sample_size": sample_size,
+        "seed": seed,
+        "include_trace": include_trace,
+        "include_review_chain": include_review_chain,
+        "include_expected": include_expected,
+        "include_answer": include_answer,
+    }
+    return rows, filters
+
+
+def _to_csv(rows: list[Dict[str, Any]], *, include_trace: bool, include_review_chain: bool) -> str:
+    """增强 CSV 导出：UTF-8 BOM（兼容 Excel），review_chain/trace 以 JSON 字符串落入单元格。"""
+    columns = list(_CSV_BASE_COLUMNS)
+    if include_review_chain:
+        columns.append("review_chain")
+    if include_trace:
+        columns.append("trace")
+    buf = io.StringIO()
+    writer = csv.writer(buf, lineterminator="\r\n")
+    writer.writerow(columns)
+    for row in rows:
+        values: list[Any] = []
+        for column in columns:
+            if column == "sample_id":
+                values.append(row.get("sample_id"))
+            elif column == "review_chain":
+                values.append(json.dumps(row.get("review_chain", []), ensure_ascii=False, default=str))
+            elif column == "trace":
+                trace = row.get("trace")
+                values.append(json.dumps(trace, ensure_ascii=False, default=str) if trace is not None else "")
+            else:
+                values.append(row.get(column))
+        writer.writerow(["" if value is None else value for value in values])
+    return "\ufeff" + buf.getvalue()
 
 
 def _to_markdown(rows: list[Dict[str, Any]], *, include_answer: bool) -> str:

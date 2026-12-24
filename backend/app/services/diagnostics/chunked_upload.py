@@ -27,11 +27,23 @@ from app.core.config import settings
 from app.core.logging_config import get_logger
 from app.models import Log
 from app.services.diagnostics.log_service import LogService, LogUploadError
+from app.services.system.system_config import get_upload_policy
 
 logger = get_logger(__name__)
 
-CHUNK_SIZE = 8 * 1024 * 1024
 _UPLOAD_ID_RE = re.compile(r"^[0-9a-f]{32}$")
+
+
+def _chunk_size() -> int:
+    """当前分片大小（唯一来源：upload_policy.max_chunk_size_bytes）。"""
+    return int(get_upload_policy()["max_chunk_size_bytes"])
+
+
+def _oversize_message(policy: Dict[str, Any]) -> str:
+    return (
+        f"文件超过上传大小限制（{policy['max_upload_mb']}MB，"
+        f"{policy['max_upload_bytes']} bytes）"
+    )
 
 
 class ChunkedUploadError(LogUploadError):
@@ -81,7 +93,7 @@ class ChunkedUploadService:
             "upload_id": path.name,
             "filename": meta.get("filename"),
             "size": meta.get("size"),
-            "chunk_size": CHUNK_SIZE,
+            "chunk_size": int(meta.get("chunk_size") or _chunk_size()),
             "total_chunks": meta.get("total_chunks"),
             "received": received,
             "received_count": len(received),
@@ -99,12 +111,14 @@ class ChunkedUploadService:
         request_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         safe_name = Path(filename or "upload.log").name
-        max_bytes = max(1, int(settings.MAX_UPLOAD_MB)) * 1024 * 1024
+        policy = get_upload_policy()
+        max_bytes = policy["max_upload_bytes"]
+        chunk_bytes = policy["max_chunk_size_bytes"]
         if size <= 0:
             raise ChunkedUploadError("文件为空", status_code=400)
         if size > max_bytes:
             raise ChunkedUploadError(
-                f"文件超过上传大小限制（{settings.MAX_UPLOAD_MB}MB）",
+                _oversize_message(policy),
                 status_code=413,
             )
 
@@ -120,6 +134,11 @@ class ChunkedUploadService:
                 if (
                     meta.get("fingerprint") == fingerprint
                     and int(meta.get("size") or 0) == int(size)
+                    and (
+                        upload_user_id is None
+                        or meta.get("upload_user_id") == upload_user_id
+                    )
+                    and meta.get("request_id") == request_id
                     and not meta.get("completed")
                 ):
                     return self._payload(candidate, meta)
@@ -130,8 +149,8 @@ class ChunkedUploadService:
         meta = {
             "filename": safe_name,
             "size": int(size),
-            "chunk_size": CHUNK_SIZE,
-            "total_chunks": max(1, math.ceil(size / CHUNK_SIZE)),
+            "chunk_size": chunk_bytes,
+            "total_chunks": max(1, math.ceil(size / chunk_bytes)),
             "upload_user_id": upload_user_id,
             "description": description,
             "fingerprint": fingerprint,
@@ -145,20 +164,37 @@ class ChunkedUploadService:
         )
         return self._payload(path, meta)
 
-    def status(self, upload_id: str) -> Dict[str, Any]:
-        path = self._dir(upload_id)
-        return self._payload(path, self._read_meta(path))
-
-    def save_chunk(self, upload_id: str, index: int, data: bytes) -> Dict[str, Any]:
+    def _owned_meta(self, upload_id: str, user_id: Optional[int]) -> tuple[Path, Dict[str, Any]]:
         path = self._dir(upload_id)
         meta = self._read_meta(path)
+        if user_id is not None and meta.get("upload_user_id") != int(user_id):
+            # 不泄漏他人上传任务是否存在或进行到哪一块。
+            raise ChunkedUploadError("上传任务不存在或已过期", status_code=404)
+        return path, meta
+
+    def status(self, upload_id: str, *, user_id: Optional[int] = None) -> Dict[str, Any]:
+        path, meta = self._owned_meta(upload_id, user_id)
+        return self._payload(path, meta)
+
+    def save_chunk(
+        self, upload_id: str, index: int, data: bytes, *, user_id: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        path, meta = self._owned_meta(upload_id, user_id)
         total = int(meta.get("total_chunks") or 0)
         if index < 0 or index >= total:
             raise ChunkedUploadError("分片序号越界", status_code=400)
         if not data:
             raise ChunkedUploadError("分片内容为空", status_code=400)
-        if len(data) > CHUNK_SIZE + 1024:
-            raise ChunkedUploadError("分片过大", status_code=413)
+        policy = get_upload_policy()
+        chunk_bytes = policy["max_chunk_size_bytes"]
+        if len(data) > chunk_bytes + 1024:
+            raise ChunkedUploadError(
+                f"分片过大（最大 {policy['max_chunk_size_mb']}MB，"
+                f"{chunk_bytes} bytes）",
+                status_code=413,
+            )
+        if int(meta.get("size") or 0) > policy["max_upload_bytes"]:
+            raise ChunkedUploadError(_oversize_message(policy), status_code=413)
         (path / f"{index:08d}.part").write_bytes(data)
         payload = self._payload(path, meta)
         logger.debug(
@@ -167,9 +203,8 @@ class ChunkedUploadService:
         )
         return payload
 
-    def complete(self, upload_id: str) -> Log:
-        path = self._dir(upload_id)
-        meta = self._read_meta(path)
+    def complete(self, upload_id: str, *, user_id: Optional[int] = None) -> Log:
+        path, meta = self._owned_meta(upload_id, user_id)
         total = int(meta.get("total_chunks") or 0)
         received = self._received(path)
         if len(received) != total:
@@ -177,6 +212,9 @@ class ChunkedUploadService:
             raise ChunkedUploadError(
                 f"分片不完整，缺少 {len(missing)} 块", status_code=400,
             )
+        policy = get_upload_policy()
+        if int(meta.get("size") or 0) > policy["max_upload_bytes"]:
+            raise ChunkedUploadError(_oversize_message(policy), status_code=413)
 
         assembled = path / "assembled.log"
         try:
@@ -188,7 +226,7 @@ class ChunkedUploadService:
                 upload = UploadFile(file=handle, filename=str(meta.get("filename") or "upload.log"))
                 log = LogService(self.db).upload_log(
                     file=upload,
-                    upload_user_id=meta.get("upload_user_id"),
+                    upload_user_id=user_id if user_id is not None else meta.get("upload_user_id"),
                     description=meta.get("description"),
                     request_id=meta.get("request_id"),
                 )

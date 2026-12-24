@@ -2,9 +2,9 @@ from typing import Any, Dict, List
 
 from fastapi import APIRouter, Form, Query, UploadFile, File
 
-from app.core.config import settings
 from app.core.upload_staging import staged_upload
 from app.services import LogParserService
+from app.services.system.system_config import get_upload_policy
 
 router = APIRouter(prefix="/parser", tags=["parser"])
 
@@ -23,12 +23,14 @@ def parse_log_text(text: str = Form(...)) -> List[Dict[str, object]]:
 @router.post("/parse-file")
 def parse_log_file(file: UploadFile = File(...)) -> List[Dict[str, object]]:
     """Parse an uploaded log file into structured events."""
-    max_mb = max(1, int(settings.MAX_UPLOAD_MB))
+    policy = get_upload_policy()
+    max_mb = policy["max_upload_mb"]
+    max_bytes = policy["max_upload_bytes"]
     with staged_upload(
         file,
         allowed_suffixes=PARSER_UPLOAD_SUFFIXES,
-        max_bytes=max_mb * 1024 * 1024,
-        too_large_detail=f"文件超过上传大小限制（{max_mb}MB）",
+        max_bytes=max_bytes,
+        too_large_detail=f"文件超过上传大小限制（{max_mb}MB，{max_bytes} bytes）",
     ) as (_, temp_path):
         return LogParserService().parse_file(temp_path)
 

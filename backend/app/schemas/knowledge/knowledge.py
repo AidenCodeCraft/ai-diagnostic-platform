@@ -51,6 +51,11 @@ class KnowledgeResponse(BaseModel):
     is_pinned: bool = False
     vector_id: Optional[str] = None
     quality_score: Optional[float] = None
+    # 索引状态：pending / indexed / failed；null = 无状态记录（历史/种子数据）
+    index_state: Optional[str] = None
+    index_error: Optional[str] = None
+    index_attempts: int = 0
+    index_updated_at: Optional[datetime] = None
     images: List[KnowledgeImageResponse] = []
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None

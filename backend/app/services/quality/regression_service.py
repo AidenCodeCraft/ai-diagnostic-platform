@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 
 from app.core.logging_config import get_logger
 from app.models.quality.golden_sample import RegressionRun
+from app.services.quality.regression_evidence import attach_sample_evidence
 
 logger = get_logger(__name__)
 
@@ -171,6 +172,9 @@ def record_run(
     gates: Optional[Dict[str, float]] = None,
     pipeline_version: Optional[str] = None,
     kb_version: Optional[str] = None,
+    sample_results: Optional[List[Dict[str, Any]]] = None,
+    evidence_scope: Optional[str] = None,
+    tested_config: Optional[Dict[str, Any]] = None,
 ) -> Optional[RegressionRun]:
     """落一条回归记录；失败返回 None（不抛异常）。
 
@@ -202,6 +206,16 @@ def record_run(
             started_at=datetime.now(timezone.utc),
             finished_at=datetime.now(timezone.utc),
         )
+        if sample_results is not None:
+            # Stored inside the existing JSON metrics column; no schema change
+            # is needed for databases that already contain regression_runs.
+            attach_sample_evidence(
+                db,
+                row,
+                sample_results,
+                scope=evidence_scope or "",
+                tested_config=tested_config or {},
+            )
         with db.begin_nested():
             db.add(row)
         db.commit()

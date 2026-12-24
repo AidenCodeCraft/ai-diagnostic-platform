@@ -60,6 +60,7 @@ class DocumentIndexer:
         doc_id: int,
         content: Optional[str] = None,
         force: bool = False,  # noqa: ARG002 — reserved for future force reindex logic
+        raise_on_error: bool = False,
     ) -> int:
         """索引单个文档。
 
@@ -67,6 +68,8 @@ class DocumentIndexer:
             doc_id: 文档 ID
             content: 文档内容（None 时从 DB 读取）
             force: 是否强制重新索引（即使内容未变）
+            raise_on_error: True 时失败不再吞成 0，而是抛出原始异常
+                （供索引状态跟踪保留明确失败原因；默认行为不变）
 
         Returns:
             索引的向量数
@@ -74,13 +77,17 @@ class DocumentIndexer:
         if content is None:
             content = self._get_document_content(doc_id)
 
-        if not content:
+        if not content or not content.strip():
             logger.warning("[DocumentIndexer] No content for doc %d, skipping", doc_id)
+            if raise_on_error:
+                raise ValueError("文档内容为空，无法建立索引")
             return 0
 
+        vector_kwargs: Dict[str, Any] = {"title": self._get_document_title(doc_id)}
+        if raise_on_error:
+            vector_kwargs["raise_on_error"] = True
         try:
-            title = self._get_document_title(doc_id)
-            chunk_count = self.vector_service.index_document(doc_id, content, title=title)
+            chunk_count = self.vector_service.index_document(doc_id, content, **vector_kwargs)
             self._index_stats["total_indexed"] += chunk_count
             logger.info("[DocumentIndexer] Indexed doc %d: %d chunks", doc_id, chunk_count)
             return chunk_count
@@ -88,6 +95,8 @@ class DocumentIndexer:
         except Exception as exc:
             self._index_stats["total_failed"] += 1
             logger.error("[DocumentIndexer] Failed to index doc %d: %s", doc_id, exc)
+            if raise_on_error:
+                raise
             return 0
 
     def index_documents_batch(

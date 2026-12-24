@@ -10,6 +10,7 @@ from app.core.logging_config import get_logger
 from app.models import Log, LogEvent
 from app.services.diagnostics.log_storage import LogStorage
 from app.services.parser.log_reader import LogReader
+from app.services.system.system_config import get_upload_policy
 
 logger = get_logger(__name__)
 
@@ -47,9 +48,13 @@ class LogService:
         重试）直接返回已存在的日志，避免产生孤儿日志与重复预处理。
         """
         if request_id:
+            existing_query = self.db.query(Log).filter(Log.request_id == request_id)
+            if upload_user_id is not None:
+                existing_query = existing_query.filter(
+                    Log.upload_user_id == int(upload_user_id),
+                )
             existing = (
-                self.db.query(Log)
-                .filter(Log.request_id == request_id)
+                existing_query
                 .order_by(Log.id.asc())
                 .first()
             )
@@ -64,7 +69,9 @@ class LogService:
         filename = Path(file.filename or "upload.log").name
         destination = self._unique_destination(upload_dir, filename)
 
-        max_bytes = max(1, int(settings.MAX_UPLOAD_MB)) * 1024 * 1024
+        policy = get_upload_policy()
+        max_mb = policy["max_upload_mb"]
+        max_bytes = policy["max_upload_bytes"]
         bytes_written = 0
         try:
             with destination.open("wb") as buffer:
@@ -72,7 +79,7 @@ class LogService:
                     bytes_written += len(chunk)
                     if bytes_written > max_bytes:
                         raise LogUploadError(
-                            f"文件超过上传大小限制（{settings.MAX_UPLOAD_MB}MB）",
+                            f"文件超过上传大小限制（{max_mb}MB，{max_bytes} bytes）",
                             status_code=413,
                         )
                     buffer.write(chunk)
@@ -150,12 +157,16 @@ class LogService:
     def get_log(self, log_id: int) -> Optional[Log]:
         return self.db.query(Log).filter(Log.id == log_id).first()
 
-    def get_log_by_request(self, request_id: str) -> Optional[Log]:
+    def get_log_by_request(
+        self, request_id: str, *, user_id: Optional[int] = None,
+    ) -> Optional[Log]:
         if not request_id:
             return None
+        query = self.db.query(Log).filter(Log.request_id == request_id)
+        if user_id is not None:
+            query = query.filter(Log.upload_user_id == int(user_id))
         return (
-            self.db.query(Log)
-            .filter(Log.request_id == request_id)
+            query
             .order_by(Log.id.asc())
             .first()
         )

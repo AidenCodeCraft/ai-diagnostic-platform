@@ -55,6 +55,20 @@ def normalize(raw: Dict[str, Any]) -> Dict[str, Any]:
         key = KEY_ALIASES.get(key, key)
         if key not in result:
             continue
+        if key == "max_upload_mb":
+            # 上传限额只接受 1..1024（MB）；非法值保留已有有效值/默认值，
+            # 不允许 0、负数或超大值让上传入口失效或失控。
+            if isinstance(value, bool):
+                continue
+            try:
+                ivalue = int(value)
+            except (TypeError, ValueError):
+                continue
+            if isinstance(value, float) and not value.is_integer():
+                continue
+            if 1 <= ivalue <= 1024:
+                result[key] = ivalue
+            continue
         if key in _INT_KEYS:
             try:
                 ivalue = int(value)
@@ -81,3 +95,34 @@ def get_system_config() -> Dict[str, Any]:
     except (FileNotFoundError, json.JSONDecodeError, OSError):
         raw = {}
     return normalize(raw)
+
+
+# 分片大小固定 8MB（前端按 upload-policy 返回的 chunk_size 切块）。
+_MAX_CHUNK_SIZE_MB = 8
+
+
+def get_upload_policy() -> Dict[str, Any]:
+    """上传限额单一来源：统一读取运行期系统参数 max_upload_mb。
+
+    每次调用都从 get_system_config() 读取，后台保存后立即生效。
+    """
+    configured = get_system_config().get("max_upload_mb")
+    try:
+        max_mb = int(configured)
+    except (TypeError, ValueError):
+        max_mb = int(DEFAULTS["max_upload_mb"])
+    if not 1 <= max_mb <= 1024:
+        max_mb = int(DEFAULTS["max_upload_mb"])
+    max_bytes = max_mb * 1024 * 1024
+    chunk_bytes = _MAX_CHUNK_SIZE_MB * 1024 * 1024
+    return {
+        "max_upload_mb": max_mb,
+        "max_upload_bytes": max_bytes,
+        "max_image_size_mb": max_mb,
+        "max_image_bytes": max_bytes,
+        "max_chat_images": 5,
+        "max_chunk_size_mb": _MAX_CHUNK_SIZE_MB,
+        "max_chunk_size_bytes": chunk_bytes,
+        "accepted_chat_extensions": [".log", ".txt", ".zip", ".md"],
+        "accepted_screenshot_types": ["image/png", "image/jpeg", "image/webp"],
+    }

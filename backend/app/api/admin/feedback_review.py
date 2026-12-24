@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_admin_user
@@ -24,6 +24,7 @@ from app.database import session as session_module
 from app.models import User
 from app.services.chat.feedback_service import (
     FeedbackService,
+    FeedbackValidationError,
     ReviewConflict,
     ReviewNotFound,
 )
@@ -52,6 +53,10 @@ def list_review_items(
     status: Optional[str] = Query(default=None),
     type_code: Optional[str] = Query(default=None),
     keyword: Optional[str] = Query(default=None),
+    source: Optional[str] = Query(default=None),
+    process_status: Optional[str] = Query(default=None),
+    model: Optional[str] = Query(default=None),
+    days: Optional[int] = Query(default=None),
     db: Session = Depends(get_db_session),
 ) -> Dict[str, Any]:
     """用户反馈列表：按提交时间倒序分页。"""
@@ -61,6 +66,10 @@ def list_review_items(
         status=status,
         type_code=type_code,
         keyword=keyword,
+        source=source,
+        process_status=process_status,
+        model=model,
+        days=days,
     )
 
 
@@ -68,6 +77,16 @@ def list_review_items(
 def list_feedback_types() -> Dict[str, Any]:
     """反馈类型枚举（审核页的筛选与编辑下拉共用）。"""
     return {"items": FeedbackService.types()}
+
+
+@router.get("/assignees")
+def list_feedback_assignees(
+    query: Optional[str] = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=200),
+    db: Session = Depends(get_db_session),
+) -> Dict[str, Any]:
+    """可指派的反馈负责人（仅启用的管理员/工程师/开发者，附未关闭反馈数）。"""
+    return FeedbackService(db).list_assignees(query=query, limit=limit)
 
 
 @router.get("/knowledge-paths")
@@ -93,6 +112,19 @@ def feedback_stats(
         recent_page=recent_page,
         recent_page_size=recent_page_size,
     )
+
+
+@router.get("/clusters")
+def feedback_clusters(
+    days: int = Query(default=30, ge=0, le=3650),
+    source: str = Query(default="answer"),
+    db: Session = Depends(get_db_session),
+) -> Dict[str, Any]:
+    """反馈聚合：按类型/模型/处理状态/账龄，仅统计 active 的 answer 来源。"""
+    try:
+        return FeedbackService(db).clusters(days=days, source=source)
+    except FeedbackValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/batch/{action}")
@@ -151,6 +183,47 @@ def update_review_item(
         return FeedbackService(db).update_item(item_id, body or {})
     except ReviewNotFound as exc:
         raise HTTPException(status_code=404, detail="审核项不存在") from exc
+
+
+@router.patch("/{item_id}/workflow")
+def update_feedback_workflow(
+    item_id: str,
+    request: Request,
+    body: Optional[Dict[str, Any]] = None,
+    db: Session = Depends(get_db_session),
+    operator: User = Depends(require_admin_user),
+) -> Dict[str, Any]:
+    """更新处理流程：process_status / assigned_to / resolution_type / resolution_note。"""
+    try:
+        return FeedbackService(db).update_workflow(
+            item_id, body or {}, operator=operator, request=request,
+        )
+    except ReviewNotFound as exc:
+        raise HTTPException(status_code=404, detail="审核项不存在") from exc
+    except FeedbackValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except ReviewConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/{item_id}/golden-sample")
+def convert_feedback_to_golden_sample(
+    item_id: str,
+    body: Optional[Dict[str, Any]] = None,
+    db: Session = Depends(get_db_session),
+    operator: User = Depends(require_admin_user),
+) -> Dict[str, Any]:
+    """将无帮助反馈转为草稿黄金样本（幂等）。"""
+    try:
+        return FeedbackService(db).convert_to_golden_sample(
+            item_id, body or {}, operator=operator,
+        )
+    except ReviewNotFound as exc:
+        raise HTTPException(status_code=404, detail="审核项不存在") from exc
+    except FeedbackValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except ReviewConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @router.post("/{item_id}/check")

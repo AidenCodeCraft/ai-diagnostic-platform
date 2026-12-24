@@ -1,4 +1,4 @@
-"""用户侧回答反馈 API —— 类型注册表 + 提交反馈。
+"""用户侧回答反馈 API —— 类型注册表 + 提交 / 收据 / 修改 / 撤回。
 
 对话界面里：
 
@@ -11,13 +11,18 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db_session, require_auth
 from app.core.logging_config import get_logger
 from app.models.chat.feedback import KIND_HELPFUL, KIND_NOT_HELPFUL
-from app.services.chat.feedback_service import FeedbackService
+from app.services.chat.feedback_service import (
+    FeedbackService,
+    FeedbackValidationError,
+    ReviewConflict,
+    ReviewNotFound,
+)
 
 logger = get_logger(__name__)
 
@@ -31,6 +36,19 @@ _INT32_MAX = 2_147_483_647
 def list_feedback_types() -> Dict[str, Any]:
     """反馈类型枚举（可扩展：后端注册表新增类型后前端自动带上）。"""
     return {"items": FeedbackService.types()}
+
+
+@router.get("/receipts")
+def list_my_feedback_receipts(
+    session_id: Optional[int] = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=100),
+    db: Session = Depends(get_db_session),
+    user_id: int = Depends(require_auth),
+) -> Dict[str, Any]:
+    """当前用户的反馈收据列表（倒序，可按会话过滤）。"""
+    return FeedbackService(db).list_receipts(
+        user_id=user_id, session_id=session_id, limit=limit,
+    )
 
 
 @router.post("")
@@ -74,11 +92,103 @@ def submit_feedback(
         )
         message_id = None
 
-    return FeedbackService(db).submit(
-        user_id=user_id,
-        session_id=session_id,
-        message_id=message_id,
-        kind=kind,
-        type_code=body.get("type_code"),
-        content=body.get("content"),
-    )
+    try:
+        return FeedbackService(db).submit(
+            user_id=user_id,
+            session_id=session_id,
+            message_id=message_id,
+            kind=kind,
+            type_code=body.get("type_code"),
+            content=body.get("content"),
+            source=body.get("source"),
+            answer_version=body.get("answer_version"),
+            model=body.get("model"),
+        )
+    except ReviewNotFound as exc:
+        raise HTTPException(status_code=404, detail="反馈关联的会话或消息不存在") from exc
+    except FeedbackValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+def _user_feedback_exception(exc: Exception, status_code: int = 400) -> HTTPException:
+    if isinstance(exc, ReviewNotFound):
+        return HTTPException(status_code=404, detail="反馈不存在")
+    if isinstance(exc, ReviewConflict):
+        return HTTPException(status_code=409, detail=str(exc))
+    return HTTPException(status_code=status_code, detail=str(exc))
+
+
+# ----------------------------------------------------------------------
+# N1「我的反馈与处理结果」——只读、仅本人、安全投影。
+# 必须声明在 `GET /{identifier}` 之前，否则 `/mine` 会被当成反馈标识捕获。
+# ----------------------------------------------------------------------
+
+
+@router.get("/mine")
+def list_my_feedbacks(
+    status: Optional[str] = Query(default=None),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    db: Session = Depends(get_db_session),
+    user_id: int = Depends(require_auth),
+) -> Dict[str, Any]:
+    """当前登录用户的反馈列表（分页，仅返回本人记录的安全字段）。"""
+    try:
+        return FeedbackService(db).list_my_feedback(
+            user_id, status=status, page=page, page_size=page_size,
+        )
+    except FeedbackValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/mine/{identifier}")
+def get_my_feedback_result(
+    identifier: str,
+    db: Session = Depends(get_db_session),
+    user_id: int = Depends(require_auth),
+) -> Dict[str, Any]:
+    """查看本人单条反馈与处理结果；非本人或不存在统一 404。"""
+    try:
+        return FeedbackService(db).get_my_feedback_detail(user_id, identifier)
+    except ReviewNotFound as exc:
+        raise _user_feedback_exception(exc) from exc
+
+
+@router.get("/{identifier}")
+def get_my_feedback(
+    identifier: str,
+    db: Session = Depends(get_db_session),
+    user_id: int = Depends(require_auth),
+) -> Dict[str, Any]:
+    """查看本人反馈收据详情；不存在或非本人统一 404。"""
+    try:
+        return FeedbackService(db).get_user_feedback(user_id, identifier)
+    except ReviewNotFound as exc:
+        raise _user_feedback_exception(exc) from exc
+
+
+@router.patch("/{identifier}")
+def update_my_feedback(
+    identifier: str,
+    body: Dict[str, Any],
+    db: Session = Depends(get_db_session),
+    user_id: int = Depends(require_auth),
+) -> Dict[str, Any]:
+    """修改本人反馈（仅活跃且在审的无帮助反馈可改类型/内容/版本）。"""
+    try:
+        return FeedbackService(db).update_user_feedback(user_id, identifier, body or {})
+    except (ReviewNotFound, ReviewConflict, FeedbackValidationError) as exc:
+        raise _user_feedback_exception(exc) from exc
+
+
+@router.delete("/{identifier}")
+def withdraw_my_feedback(
+    identifier: str,
+    db: Session = Depends(get_db_session),
+    user_id: int = Depends(require_auth),
+) -> Dict[str, Any]:
+    """软撤回本人反馈（幂等）。"""
+    try:
+        return FeedbackService(db).withdraw_feedback(user_id, identifier)
+    except ReviewNotFound as exc:
+        raise _user_feedback_exception(exc) from exc

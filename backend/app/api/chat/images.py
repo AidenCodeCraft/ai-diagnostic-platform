@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_db_session, require_auth
 from app.models import ChatImageUpload
+from app.services.system.system_config import get_upload_policy
 from app.services.vision.image_service import ChatImageError, ChatImageService
 
 router = APIRouter(prefix="/chat/images", tags=["chat"])
@@ -42,8 +43,23 @@ async def upload_image(
     db: Session = Depends(get_db_session),
     user_id: int = Depends(require_auth),
 ) -> Dict[str, Any]:
-    """上传截图并识别（PNG / JPEG / WebP，≤20MB）。"""
-    data = await file.read()
+    """上传截图并识别（大小上限由运行期上传策略 max_image_bytes 决定）。"""
+    policy = get_upload_policy()
+    max_bytes = policy["max_image_bytes"]
+    chunks = []
+    total = 0
+    while chunk := await file.read(1024 * 1024):
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"图片超过 {policy['max_image_size_mb']}MB"
+                    f"（{max_bytes} bytes）上限"
+                ),
+            )
+        chunks.append(chunk)
+    data = b"".join(chunks)
     try:
         record = ChatImageService(db).upload(
             data, filename=file.filename, session_id=session_id, user_id=user_id,

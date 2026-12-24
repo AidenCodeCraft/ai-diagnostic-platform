@@ -17,7 +17,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import Column, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, String, Text
 
 from app.database.base import Base
 
@@ -29,12 +29,14 @@ KIND_NOT_HELPFUL = "not_helpful"
 STATUS_PENDING = "pending"
 STATUS_APPROVED = "approved"
 STATUS_REJECTED = "rejected"
-FEEDBACK_STATUSES = (STATUS_PENDING, STATUS_APPROVED, STATUS_REJECTED)
+STATUS_WITHDRAWN = "withdrawn"
+FEEDBACK_STATUSES = (STATUS_PENDING, STATUS_APPROVED, STATUS_REJECTED, STATUS_WITHDRAWN)
 
 STATUS_LABELS: Dict[str, str] = {
     STATUS_PENDING: "待审核",
     STATUS_APPROVED: "已通过",
     STATUS_REJECTED: "已驳回",
+    STATUS_WITHDRAWN: "已撤回",
 }
 
 # 反馈类型注册表 —— 新增类型只需在这里追加一行（前端从接口拉取，无需改前端）
@@ -90,6 +92,13 @@ class AnswerFeedback(Base):
     message_id = Column(Integer, ForeignKey("chat_messages.id"), nullable=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
 
+    # 数据来源：answer = 对某个回答的有用/无用反馈；platform = 平台使用问题。
+    # 回答质量统计只统计 answer 来源，避免和平台问题混在一起。
+    source = Column(String(20), nullable=False, default="answer", index=True)
+    # 用户可从对话内撤回自己的反馈；撤回记录留档但不再参与统计/审核。
+    is_active = Column(Boolean, nullable=False, default=True, index=True)
+    withdrawn_at = Column(DateTime, nullable=True)
+
     # helpful / not_helpful
     kind = Column(String(20), nullable=False, default=KIND_NOT_HELPFUL, index=True)
 
@@ -103,6 +112,9 @@ class AnswerFeedback(Base):
     # 上下文快照：审核与统计都靠它，不依赖会话是否还在
     question = Column(Text, nullable=True)
     answer_excerpt = Column(Text, nullable=True)
+    # 回答版本证据：同一条消息可切换/编辑多个版本，反馈必须能定位到具体版本。
+    answer_version = Column(Integer, nullable=True)
+    model = Column(String(120), nullable=True)
 
     # 审核状态（helpful 恒为 approved，不进入审核队列）
     status = Column(String(20), nullable=False, default=STATUS_PENDING, index=True)
@@ -112,6 +124,14 @@ class AnswerFeedback(Base):
     knowledge_parent_id = Column(Integer, nullable=True)
     knowledge_path_label = Column(String(500), nullable=True)
     knowledge_doc_id = Column(Integer, nullable=True)
+
+    # 用户反馈闭环：排查 → 计划 → 修复验证 → 关闭；转黄金样本后回填关联。
+    process_status = Column(String(24), nullable=False, default="open", index=True)
+    assigned_to = Column(Integer, nullable=True)
+    resolution_type = Column(String(32), nullable=True)
+    resolution_note = Column(Text, nullable=True)
+    golden_sample_id = Column(Integer, nullable=True, index=True)
+    resolved_at = Column(DateTime, nullable=True)
 
     reviewed_by = Column(Integer, nullable=True)
     reviewed_at = Column(DateTime, nullable=True)
@@ -130,6 +150,7 @@ __all__ = [
     "STATUS_PENDING",
     "STATUS_APPROVED",
     "STATUS_REJECTED",
+    "STATUS_WITHDRAWN",
     "FALLBACK_TYPE_CODE",
     "FALLBACK_TYPE_LABEL",
     "feedback_types",

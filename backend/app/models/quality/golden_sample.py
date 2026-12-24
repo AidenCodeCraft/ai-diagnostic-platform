@@ -63,6 +63,9 @@ class GoldenSample(Base):
     # 只有人的判断可信：让模型写答案等于模型给自己判卷（循环论证），所以此列
     # 不接受自动生成，只由出题人填写。
     expected_answer = Column(Text, nullable=True)
+    # 样本来源与闭环追踪：feedback 来源保留原反馈 id，便于反馈→样本→回归反查。
+    source_type = Column(String(24), nullable=False, default="manual", index=True)
+    source_feedback_id = Column(Integer, nullable=True, index=True)
     # 五项槽位（键名与 services/chat/slot_gate.py 的 live 抽取完全一致）：
     #   {city, device, phenomenon, time, attachment}
     # 可选扩展：{version, image_evidence, log_hint}

@@ -14,18 +14,18 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from app.core.logging_config import get_logger
-from app.models import ChatImageUpload
+from app.models import ChatImageUpload, ChatSession
 from app.services.diagnostics.log_storage import LogStorage
 from app.services.providers.vision import (
     DeepSeekVisionProvider,
     VisionProviderError,
     load_vision_prompt,
 )
+from app.services.system.system_config import get_upload_policy
 from app.services.vision.routing import PATH_OCR, PATH_OCR_VISION, PATH_VISION, decide_path
 
 logger = get_logger(__name__)
 
-MAX_BYTES = 32 * 1024 * 1024  # 文档：base64/URL 单图上限 32MiB
 MAX_TEXT_FOR_CONTEXT = 6000
 
 # 只按文件头判断类型：扩展名可伪造，直接把 .exe 改名 .png 会送去解码失败
@@ -76,7 +76,35 @@ class ChatImageService:
     ):
         self.db = db
         self.provider = provider or DeepSeekVisionProvider()
+        self._provider_explicit = provider is not None
         self.storage = storage or LogStorage()
+
+    def _resolve_experiment_provider(
+        self, session_id: Optional[int], user_id: Optional[int],
+    ) -> Optional[Dict[str, Any]]:
+        """截图识别场景的灰度路由；未命中/异常时保留默认视觉 Provider。"""
+        if self._provider_explicit:
+            return None
+        try:
+            from app.services.quality.experiment_service import resolve_routed_model
+
+            uid = user_id
+            if uid is None and session_id is not None:
+                session = self.db.query(ChatSession).filter(ChatSession.id == session_id).first()
+                uid = getattr(session, "user_id", None) if session is not None else None
+            identity = f"user:{uid}" if uid is not None else f"session:{session_id if session_id is not None else 'anonymous'}"
+            default_model = str(getattr(self.provider, "model", "") or "deepseek-flash")
+            route = resolve_routed_model(
+                self.db, "screenshot_ocr", identity,
+                {"model": default_model, "provider": "deepseek"},
+            )
+            if route.get("experiment_id") is not None and route.get("model"):
+                self.provider = DeepSeekVisionProvider(model=str(route["model"]))
+                return route
+            return None
+        except Exception:  # noqa: BLE001 - 实验路由失败不能阻断截图识别
+            logger.warning("[chat-image] resolve routed model failed; fallback to default", exc_info=True)
+            return None
 
     # ------------------------------------------------------------------
     # 上传与识别
@@ -91,11 +119,16 @@ class ChatImageService:
     ) -> ChatImageUpload:
         if not data:
             raise ChatImageError("文件为空")
-        if len(data) > MAX_BYTES:
-            raise ChatImageError(f"图片超过 {MAX_BYTES // (1024 * 1024)}MB 上限")
+        policy = get_upload_policy()
+        max_bytes = policy["max_image_bytes"]
+        if len(data) > max_bytes:
+            raise ChatImageError(
+                f"图片超过 {policy['max_image_size_mb']}MB（{max_bytes} bytes）上限"
+            )
 
         mime = sniff_mime(data)
-        if mime is None:
+        accepted_types = policy.get("accepted_screenshot_types") or []
+        if mime is None or mime not in accepted_types:
             raise ChatImageError("只支持 PNG / JPEG / WebP 图片")
 
         digest = hashlib.sha256(data).hexdigest()
@@ -112,8 +145,32 @@ class ChatImageService:
         self.db.commit()
         self.db.refresh(record)
 
+        route = self._resolve_experiment_provider(session_id, user_id)
         record.storage_ref = self._store(data, mime)
         self._recognize(record, data, mime)
+        usage = dict(record.usage or {})
+        if usage.get("reused_from"):
+            # 缓存命中没有再次调用模型，不把当前路由模型冒记成实际识别模型
+            cached_usage = (
+                self.db.query(ChatImageUpload.usage)
+                .filter(ChatImageUpload.id == usage.get("reused_from"))
+                .scalar()
+            )
+            cached_model = cached_usage.get("model") if isinstance(cached_usage, dict) else None
+            if cached_model:
+                usage["model"] = cached_model
+        else:
+            actual_model = getattr(self.provider, "model", None)
+            if actual_model:
+                usage["model"] = str(actual_model)
+            if route:
+                usage.update({
+                    "experiment_id": route.get("experiment_id"),
+                    "variant_id": route.get("variant_id"),
+                    "traffic_route": route.get("reason"),
+                })
+        if usage:
+            record.usage = usage
         self.db.commit()
         self.db.refresh(record)
         return record

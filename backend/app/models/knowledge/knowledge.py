@@ -18,6 +18,8 @@ class KnowledgeDocument(Base):
     parent_id = Column(Integer, ForeignKey("knowledge_documents.id"), nullable=True)  # 文件夹层级
     status = Column(String(50), default="active")
     is_pinned = Column(Boolean, default=False)
+    # 运营人工复核时间：用于区分“最后编辑”与“最后验证有效”，旧数据为空表示未验证。
+    last_verified_at = Column(DateTime, nullable=True)
     vector_id = Column(String(200), nullable=True)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     updated_at = Column(
@@ -171,6 +173,41 @@ class KnowledgeDocumentMeta(Base):
     features = Column(JSON, default=dict)
     normalized_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(
+        DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )
+
+
+# 知识文档索引状态（「审核通过/入库」只代表内容落库，不代表可被检索）
+INDEX_STATE_PENDING = "pending"   # 已入队/尝试中，尚无定论
+INDEX_STATE_INDEXED = "indexed"   # 索引建立成功，可被检索
+INDEX_STATE_FAILED = "failed"     # 索引失败，保留脱敏错误摘要，可重试
+INDEX_STATE_VALUES = (INDEX_STATE_PENDING, INDEX_STATE_INDEXED, INDEX_STATE_FAILED)
+
+
+class KnowledgeIndexState(Base):
+    """文档索引状态 — 独立新表，避免给已存在的 knowledge_documents 补列。
+
+    doc_id 唯一；每个文档至多一行。旧数据/种子数据没有该行时，文档 API 返回
+    index_state=null（未记录），不会谎报为 indexed。
+    """
+
+    __tablename__ = "knowledge_index_states"
+
+    id = Column(Integer, primary_key=True)
+    doc_id = Column(
+        Integer,
+        ForeignKey("knowledge_documents.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+    state = Column(String(20), nullable=False, default=INDEX_STATE_PENDING)
+    # 脱敏后的错误摘要（凭证/令牌已抹去，长度截断）
+    last_error = Column(Text, nullable=True)
+    attempts = Column(Integer, nullable=False, default=0)
     updated_at = Column(
         DateTime,
         default=lambda: datetime.now(timezone.utc),

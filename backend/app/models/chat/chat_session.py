@@ -34,6 +34,8 @@ class ChatMessage(Base):
     session_id = Column(Integer, ForeignKey("chat_sessions.id"), nullable=False)
     role = Column(String(20), nullable=False)  # user / assistant / system
     content = Column(Text, nullable=False)
+    # 实际生成该回答的模型标识（provider/model）。老消息为空时由前端回退到会话模型。
+    model = Column(String(120), nullable=True)
     sources = Column(JSON, nullable=True)
     thinking = Column(JSON, nullable=True)  # { text: str, elapsed: int }
     feedback = Column(String(10), nullable=True)  # null / 'like' / 'dislike'

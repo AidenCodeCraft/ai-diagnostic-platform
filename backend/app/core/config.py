@@ -39,6 +39,9 @@ class Settings(BaseSettings):
 
     # ── LLM ─────────────────────────────────────────────────
     LLM_PROVIDER: str = "mock"
+    # 实验流量总开关（安全默认关闭）：false 时管理员也不能启用实验自动线上分流，
+    # 仅允许离线实验（创建/运行/结果查看/对比）与显式采纳默认路由。
+    EXPERIMENT_TRAFFIC_ENABLED: bool = False
     DEEPSEEK_API_KEY: str = ""
     DEEPSEEK_BASE_URL: str = "https://api.deepseek.com/v1/chat/completions"
     DEEPSEEK_MODEL: str = "deepseek-chat"
@@ -140,7 +143,7 @@ class Settings(BaseSettings):
     @field_validator("DEBUG", "MILVUS_ENABLED", "MINIO_ENABLED", "OLLAMA_ENABLED",
                      "MINIO_SECURE", "RATE_LIMIT_ENABLED", "LOG_DESENSITIZE_ENABLED",
                      "PROMETHEUS_METRICS_ENABLED", "EMBEDDING_HASH_FALLBACK",
-                     "KNOWLEDGE_INDEX_ASYNC", mode="before")
+                     "KNOWLEDGE_INDEX_ASYNC", "EXPERIMENT_TRAFFIC_ENABLED", mode="before")
     @classmethod
     def parse_bool(cls, v: object) -> bool:
         if isinstance(v, bool):

@@ -555,6 +555,7 @@ class VectorService:
         chunk_size: int = 500,  # noqa: ARG002 - 章节切分取代固定窗口，保留参数兼容旧调用
         overlap: int = 50,      # noqa: ARG002
         title: str = "",
+        raise_on_error: bool = False,
     ) -> int:
         """索引一个文档（分块嵌入后插入 Milvus）。
 
@@ -568,17 +569,26 @@ class VectorService:
             索引的向量数量（chunk 数量）
         """
         if not self.available:
+            if raise_on_error:
+                detail = self._schema_error or "Milvus 不可用或 embedding 服务未就绪"
+                raise RuntimeError(str(detail))
             logger.debug("[VectorService] Milvus unavailable, skip indexing doc %d", doc_id)
             return 0
 
         if not content or not content.strip():
+            if raise_on_error:
+                raise ValueError("文档内容为空，无法建立向量索引")
             return 0
 
         try:
             if self._collection is None:
+                if raise_on_error:
+                    raise RuntimeError("Milvus 集合不可用")
                 return 0
             if self._embedding is None:
                 logger.warning("[VectorService] Embedding service unavailable, skipping index")
+                if raise_on_error:
+                    raise RuntimeError("Embedding 服务不可用")
                 return 0
 
             # 1. 删除旧向量（如果存在）
@@ -587,15 +597,19 @@ class VectorService:
             # 2. 按章节切分（一条记录 = 一个章节，命中粒度=知识点）
             doc_title, chunks = self._build_chunks(doc_id, content, doc_title=title)
             if not chunks:
+                if raise_on_error:
+                    raise ValueError("文档未解析出可索引的章节分块")
                 return 0
 
             embeddings = self._embedding.embed_batch([chunk["index_text"] for chunk in chunks])
             if embeddings and len(embeddings[0]) != self._dim:
-                logger.error(
-                    "[VectorService] Embedding dim mismatch: got %d, expected %d; "
-                    "please align EMBEDDING_DIM/MILVUS_DIM or recreate the collection",
-                    len(embeddings[0]), self._dim,
-                )
+                message = (
+                    "Embedding dim mismatch: got %d, expected %d; "
+                    "please align EMBEDDING_DIM/MILVUS_DIM or recreate the collection"
+                ) % (len(embeddings[0]), self._dim)
+                logger.error("[VectorService] %s", message)
+                if raise_on_error:
+                    raise ValueError(message)
                 return 0
 
             # 3. 构建插入数据（主键 = doc_id * MAX_CHUNKS_PER_DOC + chunk_index）
@@ -631,6 +645,8 @@ class VectorService:
 
         except Exception as exc:
             logger.error("[VectorService] Index document %d failed: %s", doc_id, exc)
+            if raise_on_error:
+                raise
             return 0
 
     def index_documents_batch(

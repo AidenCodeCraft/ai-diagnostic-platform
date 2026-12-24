@@ -17,6 +17,8 @@ os.environ.setdefault("CELERY_ASYNC_INGEST", "false")
 # 测试不加载精排模型：装上 sentence-transformers 后 bge-reranker 真的会被加载，
 # 每个用例多等几十秒且与断言语义无关
 os.environ.setdefault("RERANKER_ENABLED", "false")
+# 实验自动线上分流安全默认关闭；需要验证开启行为的用例必须显式 monkeypatch settings。
+os.environ.setdefault("EXPERIMENT_TRAFFIC_ENABLED", "false")
 # 测试环境使用固定的高强度 JWT 密钥；生产环境不允许默认值
 os.environ.setdefault(
     "JWT_SECRET",

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from typing import Any, Dict, List, Optional, Type
 
@@ -9,6 +10,8 @@ from app.services.providers.base import BaseProvider
 from app.services.providers.deepseek_provider import DeepSeekProvider
 from app.services.providers.mock_provider import MockProvider
 from app.services.providers.openai_compatible_provider import OpenAICompatibleProvider
+
+logger = logging.getLogger(__name__)
 
 # 与 admin API 使用完全相同的配置文件路径（backend/data/raw/system_config.json）
 # admin API:  backend/app/api/admin/__init__.py → ../../.. → backend/data/raw/
@@ -80,7 +83,7 @@ class ProviderRegistry:
         # 1. Exact canonical name match
         provider_cls = self.providers.get(selected)
         if provider_cls:
-            return self._instantiate(provider_cls)
+            return self._finalize(self._instantiate(provider_cls), selected)
 
         # 2. Admin config models list lookup — fully dynamic
         model_cfg = _get_model_config(selected)
@@ -88,16 +91,32 @@ class ProviderRegistry:
             provider_name = model_cfg.get("provider", "")
             provider_cls = self.providers.get(provider_name)
             if provider_cls:
-                return self._instantiate(provider_cls, model_cfg=model_cfg)
+                return self._finalize(
+                    self._instantiate(provider_cls, model_cfg=model_cfg), selected,
+                )
             # provider field points to an unknown provider → try prefix
-            return self._resolve_by_prefix(selected, model_cfg)
+            return self._finalize(
+                self._resolve_by_prefix(selected, model_cfg), selected,
+            )
 
         # 3. Prefix heuristic
-        return self._resolve_by_prefix(selected)
+        return self._finalize(self._resolve_by_prefix(selected), selected)
 
     # ------------------------------------------------------------------
     # Internal
     # ------------------------------------------------------------------
+
+    def _finalize(self, provider: BaseProvider, selected: str) -> BaseProvider:
+        """生产环境解析到 mock 时持续告警（不改变路由、不硬禁用）。"""
+        resolved_name = str(getattr(provider, "name", "") or "").lower()
+        environment = os.getenv("ENVIRONMENT", "").strip().lower()
+        if environment == "production" and resolved_name == "mock":
+            logger.warning(
+                "LLM_PROVIDER resolved to mock in production (requested=%r, resolved=%r); "
+                "mock is non-real demo output, configure a real LLM model/provider.",
+                selected, resolved_name,
+            )
+        return provider
 
     def _resolve_by_prefix(
         self, selected: str, model_cfg: Optional[Dict[str, Any]] = None,

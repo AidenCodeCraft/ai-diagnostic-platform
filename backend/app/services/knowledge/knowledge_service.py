@@ -179,6 +179,10 @@ class KnowledgeService:
         quality_map = {int(m.doc_id): m.quality_score for m in metas}
         for doc in docs:
             setattr(doc, "quality_score", quality_map.get(int(doc.id)))
+        # 索引状态（pending/indexed/failed；无记录为 None）随文档一起返回
+        from app.services.knowledge.index_state_service import KnowledgeIndexStateService
+
+        KnowledgeIndexStateService(self.db).attach(docs)
 
     def create(
         self, data: Dict[str, Any], auto_index: bool = True,
@@ -704,8 +708,17 @@ class KnowledgeService:
         self._delete_children(doc_id)
         self.db.flush()  # 确保子节点删除已写入数据库，避免 FK 约束冲突
         self.db.delete(doc)
+        self._remove_index_state(doc_id)
         self.db.commit()
         self._remove_index(doc_id)
+
+    def _remove_index_state(self, doc_id: int) -> None:
+        """删除文档时同步清理索引状态行（SQLite 未开 FK 级联时也不留孤儿）。"""
+        from app.models.knowledge.knowledge import KnowledgeIndexState
+
+        self.db.query(KnowledgeIndexState).filter(
+            KnowledgeIndexState.doc_id == int(doc_id)
+        ).delete(synchronize_session=False)
 
     def _delete_children(self, parent_id: int) -> None:
         """Recursively delete all child documents of a given parent."""
@@ -717,6 +730,7 @@ class KnowledgeService:
         for child in children:
             self._delete_children(int(child.id))  # type: ignore[arg-type]  # 递归删除孙节点
             self.db.delete(child)
+            self._remove_index_state(int(child.id))  # type: ignore[arg-type]
             self.db.flush()  # 每个子节点立即 flush，确保递归删除时序正确
             self._remove_index(int(child.id))  # type: ignore[arg-type]
 

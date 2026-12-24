@@ -19,11 +19,11 @@ import httpx
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.core.config import settings
 from app.core.logging_config import get_logger
 from app.models import KnowledgeImage, KnowledgeImageFeedback
 from app.services.knowledge.document_importer import DocumentImporter
 from app.services.knowledge.image_storage import KnowledgeImageStorage
+from app.services.system.system_config import get_upload_policy
 
 logger = get_logger(__name__)
 
@@ -513,7 +513,7 @@ class KnowledgeImageService:
             p = (root / rel).resolve()
             if not p.is_relative_to(root) or not p.is_file():
                 return None
-            max_bytes = int(getattr(settings, "MAX_IMAGE_SIZE_MB", 10)) * 1024 * 1024
+            max_bytes = int(get_upload_policy()["max_image_bytes"])
             if p.stat().st_size > max_bytes:
                 logger.warning("[ImageService] local image too large: %s", s[:120])
                 return None
@@ -545,7 +545,7 @@ class KnowledgeImageService:
 
     def _download(self, src: str) -> Optional[Tuple[bytes, str, str]]:
         try:
-            max_bytes = int(getattr(settings, "MAX_IMAGE_SIZE_MB", 10)) * 1024 * 1024
+            max_bytes = int(get_upload_policy()["max_image_bytes"])
             resp = httpx.get(src, timeout=15.0, follow_redirects=True)
             resp.raise_for_status()
             data = resp.content

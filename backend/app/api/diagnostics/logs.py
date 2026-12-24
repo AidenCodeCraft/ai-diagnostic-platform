@@ -42,12 +42,14 @@ def upload_log(
     description: Optional[str] = Form(default=None),
     request_id: Optional[str] = Form(default=None),
     db: Session = Depends(get_db_session),
+    user_id: int = Depends(require_auth),
 ) -> Log:
     """Upload a log file and persist the metadata in the database."""
     try:
         return LogService(db).upload_log(
             file=file,
-            upload_user_id=upload_user_id,
+            # 归属只认登录身份；保留表单字段仅兼容旧客户端，值被忽略。
+            upload_user_id=user_id,
             device=device,
             version=version,
             description=description,
@@ -80,7 +82,8 @@ def init_chunked_upload(
     try:
         return ChunkedUploadService(db).init(
             body.filename, body.size,
-            upload_user_id=body.upload_user_id or user_id,
+            # 分片任务的归属只能来自已认证身份，不能信任客户端表单。
+            upload_user_id=user_id,
             description=body.description,
             fingerprint=body.fingerprint,
             request_id=body.request_id,
@@ -95,10 +98,13 @@ async def put_chunk(
     index: int,
     request: Request,
     db: Session = Depends(get_db_session),
+    user_id: int = Depends(require_auth),
 ) -> Dict[str, Any]:
     try:
         data = await request.body()
-        return ChunkedUploadService(db).save_chunk(upload_id, index, data)
+        return ChunkedUploadService(db).save_chunk(
+            upload_id, index, data, user_id=user_id,
+        )
     except LogUploadError as exc:
         raise _chunk_error(exc) from exc
 
@@ -107,9 +113,10 @@ async def put_chunk(
 def chunked_upload_status(
     upload_id: str,
     db: Session = Depends(get_db_session),
+    user_id: int = Depends(require_auth),
 ) -> Dict[str, Any]:
     try:
-        return ChunkedUploadService(db).status(upload_id)
+        return ChunkedUploadService(db).status(upload_id, user_id=user_id)
     except LogUploadError as exc:
         raise _chunk_error(exc) from exc
 
@@ -118,9 +125,10 @@ def chunked_upload_status(
 def complete_chunked_upload(
     upload_id: str,
     db: Session = Depends(get_db_session),
+    user_id: int = Depends(require_auth),
 ) -> Log:
     try:
-        return ChunkedUploadService(db).complete(upload_id)
+        return ChunkedUploadService(db).complete(upload_id, user_id=user_id)
     except LogUploadError as exc:
         raise _chunk_error(exc) from exc
 
@@ -186,9 +194,13 @@ def pipeline_questions(
 
 
 @router.get("/by-request/{request_id}", response_model=LogResponse)
-def get_log_by_request(request_id: str, db: Session = Depends(get_db_session)) -> Log:
+def get_log_by_request(
+    request_id: str,
+    db: Session = Depends(get_db_session),
+    user_id: int = Depends(require_auth),
+) -> Log:
     """按客户端上传幂等键查日志：刷新恢复时用它在“上传成功但页面已丢失”后找回 log_id。"""
-    log = LogService(db).get_log_by_request(request_id)
+    log = LogService(db).get_log_by_request(request_id, user_id=user_id)
     if not log:
         raise HTTPException(status_code=404, detail="log not found for request_id")
     return log

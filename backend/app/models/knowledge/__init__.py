@@ -5,6 +5,23 @@ from app.models.knowledge.knowledge import (
     KnowledgeDiagnosisProfile,
     KnowledgeSection,
     KnowledgeDocumentMeta,
+    KnowledgeIndexState,
+    INDEX_STATE_PENDING,
+    INDEX_STATE_INDEXED,
+    INDEX_STATE_FAILED,
+    INDEX_STATE_VALUES,
+)
+from app.models.knowledge.knowledge_candidate import (
+    KnowledgeCandidate,
+    SOURCE_TYPE_FAVORITE,
+    SOURCE_TYPE_TASK,
+    SOURCE_TYPE_ANSWER,
+    CANDIDATE_SOURCE_TYPES,
+    STATUS_PENDING as CANDIDATE_STATUS_PENDING,
+    STATUS_APPROVED as CANDIDATE_STATUS_APPROVED,
+    STATUS_REJECTED as CANDIDATE_STATUS_REJECTED,
+    CANDIDATE_STATUSES,
+    CANDIDATE_STATUS_LABELS,
 )
 
 __all__ = [
@@ -14,4 +31,19 @@ __all__ = [
     "KnowledgeDiagnosisProfile",
     "KnowledgeSection",
     "KnowledgeDocumentMeta",
+    "KnowledgeIndexState",
+    "INDEX_STATE_PENDING",
+    "INDEX_STATE_INDEXED",
+    "INDEX_STATE_FAILED",
+    "INDEX_STATE_VALUES",
+    "KnowledgeCandidate",
+    "SOURCE_TYPE_FAVORITE",
+    "SOURCE_TYPE_TASK",
+    "SOURCE_TYPE_ANSWER",
+    "CANDIDATE_SOURCE_TYPES",
+    "CANDIDATE_STATUS_PENDING",
+    "CANDIDATE_STATUS_APPROVED",
+    "CANDIDATE_STATUS_REJECTED",
+    "CANDIDATE_STATUSES",
+    "CANDIDATE_STATUS_LABELS",
 ]

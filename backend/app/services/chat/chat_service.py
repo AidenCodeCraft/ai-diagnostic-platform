@@ -86,12 +86,23 @@ class ChatService:
         ).offset((page - 1) * page_size).limit(page_size).all()
         return {"items": items, "total": total, "page": page, "page_size": page_size}
 
-    def update_session(self, session_id: int, title: Optional[str] = None, context: Optional[Dict[str, Any]] = None, is_pinned: Optional[bool] = None, user_id: Optional[int] = None) -> ChatSession:
+    def update_session(self, session_id: int, title: Optional[str] = None, context: Optional[Dict[str, Any]] = None, is_pinned: Optional[bool] = None, user_id: Optional[int] = None, model: Optional[str] = None) -> ChatSession:
         s = self.get_session(session_id, user_id)
         if title is not None:
             setattr(s, 'title', title)
         if is_pinned is not None:
             setattr(s, 'is_pinned', bool(is_pinned))
+        if model is not None:
+            # chat_sessions.model 是 String(50)：会话绑定只接受短模型标识；
+            # 空字符串在路由层视为“未提供”，这里只校验真正要落库的值。
+            if not isinstance(model, str):
+                raise ValueError("模型标识必须是字符串")
+            if not model.strip():
+                raise ValueError("模型标识不能为空")
+            normalized_model = model.strip()
+            if len(normalized_model) > 50:
+                raise ValueError("模型标识长度不能超过50个字符")
+            setattr(s, 'model', normalized_model)
         if context is not None:
             # 必须赋新 dict：SQLAlchemy 的 JSON 列不追踪原地修改，直接 update 会丢更新
             existing = dict(s.context or {})
@@ -188,6 +199,7 @@ class ChatService:
         analysis_id: Optional[int] = None,
         log_id: Optional[int] = None,
         request_id: Optional[str] = None,
+        model: Optional[str] = None,
     ) -> ChatMessage:
         session = self.get_session(session_id, user_id)  # 归属校验
         msg = ChatMessage(
@@ -198,6 +210,7 @@ class ChatService:
             status=status or "ok", error_message=error_message,
             analysis_id=analysis_id, log_id=log_id,
             request_id=request_id,
+            model=model,
         )
         self.db.add(msg)
         # 会话更新时间随消息刷新，侧栏「最近对话」按此倒序排列
@@ -222,7 +235,7 @@ class ChatService:
         allowed = {
             "content", "sources", "thinking", "versions", "active_version",
             "image_ids", "status", "error_message", "analysis_id", "log_id",
-            "request_id",
+            "request_id", "model",
         }
         clearable = {"error_message"}
         for key, value in (fields or {}).items():
@@ -539,7 +552,8 @@ class ChatService:
     ) -> Dict[str, Any]:
         """Send a user message and get an AI reply (non-streaming, with diagnostic context)."""
         session = self.get_session(session_id, user_id)
-        provider_name = str(model or session.model or "mock")
+        base_model = str(model or session.model or "mock")
+        provider_name = base_model
         self.add_message(session_id, "user", content, user_id=user_id)
         messages = self._build_messages(session_id)
 
@@ -566,6 +580,18 @@ class ChatService:
                     "time_options": mismatch.get("options") or [],
                 }
 
+        route = self._resolve_experiment_route(
+            session, base_model, user_id, "log_diagnosis" if resolved_analysis else "knowledge_qa",
+        )
+        provider_name = str(route.get("model") or base_model)
+        is_routed = bool(route.get("experiment_id") or route.get("adoption_id"))
+        provider_key = str(route.get("provider") or base_model) if is_routed else base_model
+        explicit_provider = (
+            str(route["provider"])
+            if is_routed and route.get("provider")
+            else None
+        )
+
         # Enrich with diagnostic context（按会话所属项目过滤知识）
         agent = DiagnosticChatAgent(
             self.db, provider_name,
@@ -580,18 +606,24 @@ class ChatService:
             collected: List[Dict[str, Any]] = []
             try:
                 with usage_scope(collected.append):
-                    reply = self._get_provider(provider_name).chat(messages)
+                    reply = self._get_provider(provider_name, explicit_provider).chat(messages)
             except Exception as e:
                 reply = f"[AI 服务暂时不可用: {e}]"
             self._record_token_usage(
                 collected, session_id=session_id, user_id=user_id,
-                provider=provider_name, model=provider_name, scene="chat_sync",
+                provider=provider_key, model=provider_name, scene="chat_sync",
                 messages=messages, reply=reply,
             )
 
-        self.add_message(session_id, "assistant", reply, user_id=user_id)
+        self.add_message(
+            session_id, "assistant", reply, user_id=user_id, model=provider_name,
+        )
         self._auto_title(session_id, content)
-        return {"reply": reply, "model": provider_name}
+        return {
+            "reply": reply, "model": provider_name,
+            "experiment_id": route.get("experiment_id"),
+            "traffic_route": route.get("reason"),
+        }
 
     def send_message_stream(
         self,
@@ -607,7 +639,8 @@ class ChatService:
         Subsequent messages in the same session will auto-inherit via session.context.last_analysis.
         """
         session = self.get_session(session_id, user_id)
-        provider_name = str(model or session.model or "mock")
+        base_model = str(model or session.model or "mock")
+        provider_name = base_model
         # 用户消息由前端 saveMessage 统一持久化，后端不再重复保存
         messages = self._build_messages(session_id)
 
@@ -635,6 +668,18 @@ class ChatService:
                     yield f"data: {json.dumps({'token': char}, ensure_ascii=False)}\n\n"
                 yield f"data: {json.dumps({'done': True, 'model': provider_name})}\n\n"
                 return
+
+        route = self._resolve_experiment_route(
+            session, base_model, user_id, "log_diagnosis" if resolved_analysis else "knowledge_qa",
+        )
+        provider_name = str(route.get("model") or base_model)
+        is_routed = bool(route.get("experiment_id") or route.get("adoption_id"))
+        provider_key = str(route.get("provider") or base_model) if is_routed else base_model
+        explicit_provider = (
+            str(route["provider"])
+            if is_routed and route.get("provider")
+            else None
+        )
 
         # Enrich with diagnostic context (knowledge search + analysis)
         try:
@@ -678,7 +723,7 @@ class ChatService:
         scope = usage_scope(collected_usage.append)
         scope.__enter__()
         try:
-            provider = self._get_provider(provider_name)
+            provider = self._get_provider(provider_name, explicit_provider)
             stream_iter = provider.chat_stream(messages)
             for chunk in stream_iter:
                 if isinstance(chunk, dict):
@@ -713,7 +758,7 @@ class ChatService:
                         pass
             self._record_token_usage(
                 collected_usage, session_id=session_id, user_id=user_id,
-                provider=provider_name, model=provider_name, scene="chat",
+                provider=provider_key, model=provider_name, scene="chat",
                 messages=messages, reply=full_reply,
             )
 
@@ -724,11 +769,33 @@ class ChatService:
 
         # 注意：assistant 消息由前端 saveMessage 统一持久化（含 thinking/sources），
         # 后端不再重复保存，避免 message 重复。
-        yield f"data: {json.dumps({'done': True, 'model': provider_name})}\n\n"
+        yield f"data: {json.dumps({'done': True, 'model': provider_name, 'experiment_id': route.get('experiment_id'), 'traffic_route': route.get('reason')}, ensure_ascii=False)}\n\n"
 
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
+
+    def _resolve_experiment_route(
+        self, session: ChatSession, base_model: str, user_id: Optional[int], scene: str,
+    ) -> Dict[str, Any]:
+        """按场景+用户/会话身份分桶选择灰度模型；任何解析异常均回落默认模型。"""
+        fallback = {
+            "model": base_model, "provider": None,
+            "experiment_id": None, "variant_id": None,
+            "adoption_id": None, "source": "default",
+            "reason": "resolution_error",
+        }
+        try:
+            from app.services.quality.experiment_service import resolve_routed_model
+
+            uid = user_id if user_id is not None else getattr(session, "user_id", None)
+            identity = f"user:{uid}" if uid is not None else f"session:{getattr(session, 'id', 'anonymous')}"
+            return resolve_routed_model(
+                self.db, scene, identity, {"model": base_model},
+            )
+        except Exception:  # noqa: BLE001 - 灰度解析失败不能阻断聊天
+            logger.warning("[chat] resolve routed model failed; fallback to default", exc_info=True)
+            return fallback
 
     def _record_token_usage(
         self,
@@ -760,7 +827,16 @@ class ChatService:
     _provider_registry: ProviderRegistry | None = None
 
     @classmethod
-    def _get_provider(cls, name: str):
+    def _get_provider(cls, name: str, provider: Optional[str] = None):
+        """解析实际调用的 provider；实验灰度需同时尊重 provider 与 model。
+
+        未命中灰度时保持既有模型名路由。命中后 variant 显式指定的 provider
+        不能在注册表里被吞掉（canonical 名字会退回该 provider 的默认模型）。
+        """
+        if provider:
+            from app.services.quality.experiment_service import get_provider
+
+            return get_provider(provider, model=name)
         if cls._provider_registry is None:
             cls._provider_registry = ProviderRegistry()
         return cls._provider_registry.get_provider(name)

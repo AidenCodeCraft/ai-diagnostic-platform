@@ -66,14 +66,22 @@ def update_session(
     db: Session = Depends(get_db_session),
     user_id: int = Depends(require_auth),
 ):
+    # 空字符串视为未提供（兼容前端清空输入框）；非字符串/超长值交由
+    # ChatService 在校验会话归属之后拒绝，避免向他人会话泄露校验细节。
+    model = body.get("model")
+    if isinstance(model, str) and not model.strip():
+        model = None
     try:
         return ChatService(db).update_session(
             session_id,
             title=body.get("title"),
             is_pinned=body.get("is_pinned"),
             user_id=user_id,
+            model=model,
         )
     except ValueError as exc:
+        if str(exc).startswith("模型标识"):
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         raise HTTPException(status_code=404, detail="会话不存在") from exc
 
 
@@ -109,6 +117,7 @@ def add_message(
             analysis_id=body.get("analysis_id"),
             log_id=body.get("log_id"),
             request_id=body.get("request_id"),
+            model=body.get("model"),
             user_id=user_id,
         )
     except ValueError as exc:
