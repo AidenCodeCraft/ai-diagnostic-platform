@@ -86,6 +86,7 @@ def db():
 
 def test_golden_retrieval_quality(db, golden_samples, thresholds):
     from app.core.config import settings
+    from app.services.quality.regression_evidence import current_replay_config
 
     if not getattr(settings, "MILVUS_ENABLED", False):
         pytest.skip("MILVUS_ENABLED=false：语义检索回归需要真实向量库")
@@ -108,6 +109,7 @@ def test_golden_retrieval_quality(db, golden_samples, thresholds):
         rank = section_rank
         scored.append({
             "sample_id": sample.get("id"),
+            "sample_version": sample.get("sample_version"),
             "question": sample["question"],
             "expected": sorted(expected),
             "retrieved": got,
@@ -122,6 +124,7 @@ def test_golden_retrieval_quality(db, golden_samples, thresholds):
     mrr = sum((1.0 / r) for r in ranks if r > 0) / len(ranks)
 
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
+    replay_config = current_replay_config(db)
     report = {
         "total": len(scored),
         "recall_at_5": round(recall_at_5, 4),
@@ -131,6 +134,7 @@ def test_golden_retrieval_quality(db, golden_samples, thresholds):
         "mrr": round(mrr, 4),
         "thresholds": thresholds,
         "pipeline_version": os.getenv("REGRESSION_PIPELINE_VERSION", ""),
+        "config": replay_config,
         "failures": [row for row in scored if row["rank"] == 0 or row["rank"] > 5],
         "details": scored,
     }

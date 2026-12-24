@@ -18,7 +18,9 @@ SESSIONS = "/api/v1/chat-sessions"
 def _seed_session_with_messages(db_title="USB 不识别"):
     db = session_module.create_session()
     try:
-        session = ChatSession(title=db_title, model="mock")
+        # 该 fixture 不是要测「演示模型排除」语义，用真实模型名保留旧统计断言原意；
+        # mock 排除由 test_feedback_closure_api.py 专门覆盖。
+        session = ChatSession(title=db_title, model="deepseek-chat", user_id=1)
         db.add(session)
         db.commit()
         db.refresh(session)

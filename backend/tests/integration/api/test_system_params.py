@@ -3,7 +3,7 @@
 import pytest
 
 from app.services.system.concurrency import ConcurrencyGate
-from app.services.system.system_config import get_system_config, normalize
+from app.services.system.system_config import get_system_config, get_upload_policy, normalize
 
 
 @pytest.fixture
@@ -78,6 +78,79 @@ class TestSystemConfig:
         got = client.get("/api/v1/admin/config/system", headers=admin_headers).json()
         assert got["max_online_users"] == 300
         assert got["max_upload_mb"] == 100  # 未提交字段保持默认
+
+    def test_normalize_clamps_upload_limit(self):
+        assert normalize({"max_upload_mb": 1})["max_upload_mb"] == 1
+        assert normalize({"max_upload_mb": 1024})["max_upload_mb"] == 1024
+        for bad in (0, -1, 1025, "abc", True, 1.5):
+            assert normalize({"max_upload_mb": bad})["max_upload_mb"] == 100
+        # 同一份配置里的非法别名不得覆盖前面已经有效的值
+        assert normalize({"max_upload_mb": 42, "maxUploadMb": 0})["max_upload_mb"] == 42
+
+    def test_upload_policy_contract_and_dynamic_read(self, isolated_config):
+        isolated_config.write_text(
+            '{"system": {"max_upload_mb": 3}}', encoding="utf-8",
+        )
+        assert get_upload_policy() == {
+            "max_upload_mb": 3,
+            "max_upload_bytes": 3 * 1024 * 1024,
+            "max_image_size_mb": 3,
+            "max_image_bytes": 3 * 1024 * 1024,
+            "max_chat_images": 5,
+            "max_chunk_size_mb": 8,
+            "max_chunk_size_bytes": 8 * 1024 * 1024,
+            "accepted_chat_extensions": [".log", ".txt", ".zip", ".md"],
+            "accepted_screenshot_types": ["image/png", "image/jpeg", "image/webp"],
+        }
+
+    def test_save_system_config_updates_policy_immediately(
+        self, client, admin_headers, isolated_config,
+    ):
+        resp = client.put(
+            "/api/v1/admin/config/system",
+            json={"max_upload_mb": 12}, headers=admin_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["config"]["max_upload_mb"] == 12
+        policy = get_upload_policy()
+        assert policy["max_upload_mb"] == 12
+        assert policy["max_upload_bytes"] == 12 * 1024 * 1024
+        assert policy["max_image_size_mb"] == 12
+        assert policy["max_image_bytes"] == 12 * 1024 * 1024
+        got = client.get("/api/v1/admin/config/system", headers=admin_headers).json()
+        assert got["max_upload_mb"] == 12
+
+    @pytest.mark.parametrize("bad", [0, -1, 1025, "abc", True, 1.5, None])
+    def test_save_rejects_invalid_upload_limit(
+        self, client, admin_headers, isolated_config, bad,
+    ):
+        resp = client.put(
+            "/api/v1/admin/config/system",
+            json={"max_upload_mb": bad}, headers=admin_headers,
+        )
+        assert resp.status_code in (400, 422)
+        assert "max_upload_mb" in resp.json()["detail"]
+        assert get_upload_policy()["max_upload_mb"] == 100
+
+    def test_public_upload_policy_route_needs_no_auth_and_reflects_save(
+        self, client, admin_headers, isolated_config,
+    ):
+        anon = client.get("/api/v1/config/upload-policy")
+        assert anon.status_code == 200, anon.text
+        assert anon.json()["max_upload_mb"] == 100
+        assert anon.json()["max_upload_bytes"] == 100 * 1024 * 1024
+
+        saved = client.put(
+            "/api/v1/admin/config/system",
+            json={"max_upload_mb": 9}, headers=admin_headers,
+        )
+        assert saved.status_code == 200, saved.text
+        after = client.get("/api/v1/config/upload-policy")
+        assert after.status_code == 200
+        assert after.json()["max_upload_mb"] == 9
+        assert after.json()["max_upload_bytes"] == 9 * 1024 * 1024
+        assert after.json()["max_image_size_mb"] == 9
+        assert after.json()["max_image_bytes"] == 9 * 1024 * 1024
 
 
 class TestConcurrencyGate:
@@ -181,7 +254,9 @@ class TestChatConcurrencyLimit:
         from app.services.chat.chat_service import ChatService
 
         monkeypatch.setattr(
-            ChatService, "_get_provider", classmethod(lambda cls, name: FakeProvider())
+            ChatService,
+            "_get_provider",
+            classmethod(lambda cls, name, provider=None: FakeProvider()),
         )
         svc = ChatService(db_session)
         session = svc.create_session(title="t", model="mock")

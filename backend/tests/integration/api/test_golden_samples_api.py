@@ -379,3 +379,86 @@ def test_list_endpoints_carry_snapshot_at(client):
     pending = client.get(f"{BASE}/pending", headers=admin_headers)
     assert pending.status_code == 200
     assert pending.json().get("snapshot_at")
+
+
+def test_serializer_exposes_source_fields_for_manual_samples(client):
+    """手工样本在创建/详情/列表/待审响应中都带来源字段：manual + 无反馈 id。"""
+    admin_headers, _ = _headers_for("admin", "admin_src_manual")
+    dev_headers, _ = _headers_for("developer", "dev_src_manual")
+    engineer_headers, _ = _headers_for("engineer", "eng_src_manual")
+
+    created = _create(client, admin_headers, question="手工来源样本")
+    assert created.status_code == 201, created.text
+    body = created.json()
+    sample_id = body["id"]
+    assert body["source_type"] == "manual"
+    assert body["source_feedback_id"] is None
+
+    detail = client.get(f"{BASE}/{sample_id}", headers=admin_headers)
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["source_type"] == "manual"
+    assert detail.json()["source_feedback_id"] is None
+
+    listing = client.get(BASE, headers=admin_headers)
+    assert listing.status_code == 200, listing.text
+    row = next(item for item in listing.json()["items"] if item["id"] == sample_id)
+    assert row["source_type"] == "manual"
+    assert row["source_feedback_id"] is None
+
+    # 待审队列与列表共用 _serialize_many，也必须带同一组字段。
+    pending_id = _create(client, engineer_headers, question="待审来源样本").json()["id"]
+    pending = client.get(f"{BASE}/pending", headers=dev_headers)
+    assert pending.status_code == 200, pending.text
+    pending_row = next(item for item in pending.json()["items"] if item["id"] == pending_id)
+    assert pending_row["source_type"] == "manual"
+    assert pending_row["source_feedback_id"] is None
+
+
+def test_serializer_exposes_feedback_origin_and_legacy_null(client):
+    """反馈转样本回传 feedback + 原反馈 id；旧/无来源属性对象回退 null。"""
+    from app.api.quality.golden_samples import _serialize
+    from app.models import GoldenSample
+
+    admin_headers, _ = _headers_for("admin", "admin_src_feedback")
+    db = session_module.create_session()
+    try:
+        legacy = GoldenSample(question="种子来源样本", status="approved", sample_version=1)
+        db.add(legacy)
+        db.commit()
+        db.refresh(legacy)
+        # 持久化的旧/种子行由列默认值来源为 manual，且没有原反馈 id。
+        assert legacy.source_type == "manual"
+        assert legacy.source_feedback_id is None
+        legacy_id = legacy.id
+
+        from_feedback = GoldenSample(
+            question="反馈转化样本",
+            status="approved",
+            sample_version=1,
+            source_type="feedback",
+            source_feedback_id=9876,
+        )
+        db.add(from_feedback)
+        db.commit()
+        db.refresh(from_feedback)
+        feedback_id = from_feedback.id
+    finally:
+        db.close()
+
+    detail = client.get(f"{BASE}/{feedback_id}", headers=admin_headers)
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["source_type"] == "feedback"
+    assert detail.json()["source_feedback_id"] == 9876
+
+    listing = client.get(BASE, headers=admin_headers).json()["items"]
+    by_id = {item["id"]: item for item in listing}
+    assert by_id[feedback_id]["source_type"] == "feedback"
+    assert by_id[feedback_id]["source_feedback_id"] == 9876
+    assert by_id[legacy_id]["source_type"] == "manual"
+    assert by_id[legacy_id]["source_feedback_id"] is None
+
+    # 未落库的旧对象（无 source_type/source_feedback_id 属性）序列化为 null，不抛错。
+    in_memory_legacy = GoldenSample(question="旧对象", status="approved", sample_version=1)
+    serialized = _serialize(in_memory_legacy)
+    assert serialized["source_type"] is None
+    assert serialized["source_feedback_id"] is None

@@ -156,6 +156,7 @@ def _stub_llm_entrances(monkeypatch):
 
 def test_golden_generation_conclusion(db, golden_samples, generation_thresholds):
     from app.core.config import settings
+    from app.services.quality.regression_evidence import current_replay_config
 
     if not getattr(settings, "MILVUS_ENABLED", False):
         pytest.skip("MILVUS_ENABLED=false：结论分支依赖真实检索，需真实向量库")
@@ -171,6 +172,7 @@ def test_golden_generation_conclusion(db, golden_samples, generation_thresholds)
         if expected in _OUT_OF_SCOPE:
             skipped_out_of_scope.append({
                 "sample_id": sample.get("id"),
+                "sample_version": sample.get("sample_version"),
                 "question": question,
                 "expected": expected,
                 "reason": "结论由 chat_service 赋值，不在 agent 管道重放范围内",
@@ -181,6 +183,7 @@ def test_golden_generation_conclusion(db, golden_samples, generation_thresholds)
         actual = agent.conclusion
         scored.append({
             "sample_id": sample.get("id"),
+            "sample_version": sample.get("sample_version"),
             "question": question,
             "expected": expected,
             "actual": actual,
@@ -222,6 +225,7 @@ def test_golden_generation_conclusion(db, golden_samples, generation_thresholds)
     ]
 
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
+    replay_config = current_replay_config(db)
     report = {
         "total": total,
         "conclusion_accuracy": round(conclusion_accuracy, 4),
@@ -240,6 +244,7 @@ def test_golden_generation_conclusion(db, golden_samples, generation_thresholds)
         ],
         "thresholds": generation_thresholds,
         "pipeline_version": os.getenv("REGRESSION_PIPELINE_VERSION", ""),
+        "config": replay_config,
         "taxonomy_alias": {k: sorted(v) for k, v in TAXONOMY_ALIAS.items()},
         "skipped_out_of_scope": skipped_out_of_scope,
         "failures": [row for row in scored if not row["matched"]],
@@ -273,6 +278,7 @@ def test_golden_negative_rejection_accuracy(db, golden_samples, generation_thres
     说明闸门在「拒答 vs 追问」这一层选错了分支（措辞可接受，但仍是缺陷）。
     """
     from app.core.config import settings
+    from app.services.quality.regression_evidence import current_replay_config
 
     if not getattr(settings, "MILVUS_ENABLED", False):
         pytest.skip("MILVUS_ENABLED=false：结论分支依赖真实检索，需真实向量库")
@@ -294,6 +300,7 @@ def test_golden_negative_rejection_accuracy(db, golden_samples, generation_thres
         expected = _expected_conclusion(sample)
         rows.append({
             "sample_id": sample.get("id"),
+            "sample_version": sample.get("sample_version"),
             "question": question,
             "expected": expected,
             "actual": actual,
@@ -317,6 +324,7 @@ def test_golden_negative_rejection_accuracy(db, golden_samples, generation_thres
     leaked = [row for row in rows if not row["blocked"]]
 
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
+    replay_config = current_replay_config(db)
     (REPORT_DIR / "golden_negative_report.json").write_text(
         json.dumps({
             "total": total,
@@ -334,6 +342,8 @@ def test_golden_negative_rejection_accuracy(db, golden_samples, generation_thres
             },
             "failures": failed,
             "leaked_into_answer": leaked,
+            "details": rows,
+            "config": replay_config,
         }, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )

@@ -60,6 +60,19 @@ def test_sniff_mime_detects_real_types():
     assert sniff_mime(b"%PDF-1.7") is None
 
 
+def test_upload_rejects_detected_type_outside_policy_allowlist(db_session):
+    provider = FakeProvider(ocr_text="should not run")
+    storage = FakeStorage()
+    service = build_service(db_session, provider, storage)
+
+    with pytest.raises(ChatImageError, match="只支持 PNG / JPEG / WebP"):
+        service.upload(b"GIF89a" + b"0" * 64, "anim.gif")
+
+    assert provider.ocr_calls == 0
+    assert storage.saved == []
+    assert db_session.query(ChatImageUpload).count() == 0
+
+
 def test_routing_log_screenshot_uses_ocr():
     assert decide_path(LOG_TEXT) == PATH_OCR
 
@@ -147,10 +160,22 @@ def test_rejects_non_image_payload(db_session):
         service.upload(b"%PDF-1.7 not an image", "a.pdf")
 
 
-def test_rejects_oversized_image(db_session):
+def test_rejects_oversized_image(db_session, monkeypatch):
+    import app.services.vision.image_service as vision_module
+
+    policy = vision_module.get_upload_policy()
+    monkeypatch.setattr(
+        vision_module, "get_upload_policy",
+        lambda: {
+            **policy,
+            "max_image_size_mb": 1,
+            "max_image_bytes": 1024 * 1024,
+        },
+    )
     service = build_service(db_session)
-    with pytest.raises(ChatImageError):
-        service.upload(PNG + b"0" * (33 * 1024 * 1024), "big.png")
+    with pytest.raises(ChatImageError) as exc:
+        service.upload(PNG + b"0" * (1024 * 1024), "big.png")
+    assert "1MB" in str(exc.value) and str(1024 * 1024) in str(exc.value)
 
 
 def test_texts_for_session_returns_succeeded_only(db_session):

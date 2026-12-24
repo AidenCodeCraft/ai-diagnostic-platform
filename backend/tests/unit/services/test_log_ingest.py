@@ -2,6 +2,7 @@
 
 import gzip
 import io
+import json
 import zipfile
 
 import pytest
@@ -121,11 +122,18 @@ class TestLogServiceUpload:
 
     def test_upload_rejects_oversize(self, db_session, tmp_path, monkeypatch):
         monkeypatch.setattr(settings, "UPLOAD_DIR", str(tmp_path))
-        monkeypatch.setattr(settings, "MAX_UPLOAD_MB", 1)
+        import app.services.system.system_config as system_config
+
+        cfg_file = tmp_path / "system_config.json"
+        cfg_file.write_text(
+            json.dumps({"system": {"max_upload_mb": 1}}), encoding="utf-8",
+        )
+        monkeypatch.setattr(system_config, "CONFIG_FILE", str(cfg_file))
         payload = b"x" * (1024 * 1024 + 10)
         with pytest.raises(LogUploadError) as exc:
             LogService(db_session).upload_log(self._upload("big.log", payload))
         assert exc.value.status_code == 413
+        assert "1MB" in str(exc.value) and str(1024 * 1024) in str(exc.value)
 
     def test_upload_rejects_binary(self, db_session, tmp_path, monkeypatch):
         monkeypatch.setattr(settings, "UPLOAD_DIR", str(tmp_path))

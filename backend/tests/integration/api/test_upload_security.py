@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import tempfile
 from pathlib import Path
 
@@ -116,27 +117,39 @@ def test_knowledge_upload_is_randomized_and_bounded(client, tmp_path, monkeypatc
     assert "body text" in payload["content"]
     assert not Path(escaped).exists()
 
-    from app.core.config import settings
+    import app.services.system.system_config as system_config
 
-    monkeypatch.setattr(settings, "MAX_UPLOAD_MB", 0)
+    cfg_file = tmp_path / "system_config.json"
+    cfg_file.write_text(
+        json.dumps({"system": {"max_upload_mb": 1}}), encoding="utf-8",
+    )
+    monkeypatch.setattr(system_config, "CONFIG_FILE", str(cfg_file))
     rejected = client.post(
         "/api/v1/knowledge/upload",
         files=_multipart("oversize.md", b"x" * (1024 * 1024 + 1)),
     )
     assert rejected.status_code == 413
+    assert "1MB" in rejected.text and str(1024 * 1024) in rejected.text
 
 
 def test_knowledge_image_upload_enforces_limit_without_loading_whole_body(
-    client, monkeypatch,
+    client, tmp_path, monkeypatch,
 ):
-    from app.core.config import settings
+    import app.services.system.system_config as system_config
 
-    monkeypatch.setattr(settings, "MAX_IMAGE_SIZE_MB", 0)
+    cfg_file = tmp_path / "system_config.json"
+    cfg_file.write_text(
+        json.dumps({"system": {"max_upload_mb": 1}}), encoding="utf-8",
+    )
+    monkeypatch.setattr(system_config, "CONFIG_FILE", str(cfg_file))
     response = client.post(
         "/api/v1/knowledge/images",
-        files=_multipart("pixel.png", b"\x89PNG\r\n\x1a\npayload", "image/png"),
+        files=_multipart(
+            "pixel.png", b"\x89PNG\r\n\x1a\n" + b"0" * (1024 * 1024), "image/png",
+        ),
     )
     assert response.status_code == 413
+    assert "1MB" in response.text and str(1024 * 1024) in response.text
 
 
 def test_document_image_ingest_cannot_read_outside_upload_dir(
