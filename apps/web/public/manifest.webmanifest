@@ -1,0 +1,56 @@
+{
+  "id": "/mobile-field",
+  "name": "AI 设备诊断 · 移动现场入口",
+  "short_name": "现场诊断",
+  "description": "现场拍下设备屏幕或选择日志，离线排队、联网自动上传并识别，带着结果去提问。",
+  "lang": "zh-CN",
+  "dir": "ltr",
+  "start_url": "/mobile-field",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "theme_color": "#4f63e8",
+  "background_color": "#f3f6fc",
+  "categories": ["productivity", "utilities"],
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "拍设备屏幕",
+      "short_name": "现场采集",
+      "description": "打开移动现场入口，拍摄或选择截图与日志",
+      "url": "/mobile-field",
+      "icons": [
+        {
+          "src": "/icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    }
+  ]
+}

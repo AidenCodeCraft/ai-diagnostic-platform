@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="现场诊断">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5b7cfa"/>
+      <stop offset="1" stop-color="#3b4fd8"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <rect x="138" y="96" width="236" height="320" rx="32" fill="#fff"/>
+  <rect x="160" y="126" width="192" height="228" rx="14" fill="#eef3ff"/>
+  <rect x="176" y="152" width="126" height="14" rx="7" fill="#93a7f6"/>
+  <rect x="176" y="184" width="90" height="12" rx="6" fill="#b7c4fa"/>
+  <rect x="176" y="210" width="110" height="12" rx="6" fill="#b7c4fa"/>
+  <circle cx="316" cy="302" r="58" fill="#4f63e8"/>
+  <path d="M288 302h56M316 274v56" stroke="#fff" stroke-width="14" stroke-linecap="round"/>
+  <rect x="212" y="378" width="88" height="12" rx="6" fill="#c9d4f8"/>
+</svg>
