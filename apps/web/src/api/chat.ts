@@ -7,6 +7,8 @@ export interface ChatMessageVersion {
     text: string
     elapsed: number
   }
+  /** 生成该版本时实际使用的模型（由流式 done.model 回填；历史版本各自保留） */
+  model?: string
 }
 
 export interface ChatMessage {
@@ -27,6 +29,8 @@ export interface ChatMessage {
   image_ids?: number[]
   /** 消息状态：ok / pending / failed（文件分析失败可重试） */
   status?: 'ok' | 'pending' | 'failed' | string
+  /** 该条消息实际使用的模型（不是会话创建时的模型） */
+  model?: string | null
   error_message?: string | null
   /** 关联的异步分析任务（chat_sessions/{id}/analysis 恢复用） */
   analysis_id?: number | null
@@ -62,7 +66,7 @@ export const chatApi = {
   getSession(id: number) {
     return client.get<ChatSession>(`/chat-sessions/${id}`)
   },
-  updateSession(id: number, data: { title?: string; is_pinned?: boolean }) {
+  updateSession(id: number, data: { title?: string; is_pinned?: boolean; model?: string }) {
     return client.put<ChatSession>(`/chat-sessions/${id}`, data)
   },
   deleteSession(id: number) {
@@ -94,6 +98,7 @@ export const chatApi = {
       analysis_id?: number | null
       log_id?: number | null
       request_id?: string | null
+      model?: string | null
     },
   ) {
     return client.post<ChatMessage>(`/chat-sessions/${sessionId}/messages`, {
@@ -114,6 +119,7 @@ export const chatApi = {
     analysis_id?: number | null
     log_id?: number | null
     request_id?: string | null
+    model?: string | null
   }) {
     return client.put<ChatMessage>(`/chat-sessions/${sessionId}/messages/${messageId}`, payload)
   },

@@ -51,6 +51,7 @@ import './styles/admin.css'
 import { createLogger } from './logger'
 import { LoggerPlugin } from './plugins/logger-plugin'
 import { initTheme } from './composables/useTheme'
+import { initPWA } from './pwa'
 
 const logger = createLogger()
 initTheme()
@@ -82,5 +83,6 @@ for (const component of [
 app.use(ElLoading)
 
 app.mount('#app')
+initPWA(router)
 
 logger.info('App mounted successfully', 'business', { url: window.location.href })

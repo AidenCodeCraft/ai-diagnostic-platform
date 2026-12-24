@@ -1,5 +1,9 @@
 <template>
   <div class="input-container">
+    <!-- PM-M3 演示模式：选择/使用 Mock 模型时持续显著提示 -->
+    <div v-if="isMockSelected" class="demo-mode-banner" role="status" data-testid="demo-mode-banner">
+      <strong>演示模式：</strong>Mock 回答仅用于体验，不作为真实诊断结论，也不计入正式质量/费用统计
+    </div>
     <!-- 附件列表 -->
     <div v-if="files.length > 0" class="upload-area">
       <div v-for="fa in files" :key="fa.id" class="upload-file-card">
@@ -47,26 +51,33 @@
         @keydown.enter.exact.prevent="$emit('send')" @input="autoResize" @paste="onPaste"></textarea>
       <div class="input-actions">
         <div class="actions-left">
-          <el-select :model-value="selectedModel" size="small" class="model-select" popper-class="model-select-popper"
-            @update:model-value="emit('modelChange', $event as string)">
-            <el-option v-for="m in availableModels" :key="m.value" :label="m.label" :value="m.value" />
+          <el-select :model-value="currentSelected" size="small" class="model-select" popper-class="model-select-popper"
+            :disabled="modelSelectDisabled" :loading="modelsLoading"
+            :placeholder="modelsLoading ? '加载模型中…' : '暂无可用模型'"
+            @update:model-value="onSelectModel($event as string)">
+            <el-option v-for="m in modelOptions" :key="m.value" :label="optionLabel(m)" :value="m.value" />
           </el-select>
+          <span v-if="modelNotice" class="model-notice" role="status">
+            {{ modelNotice }}
+            <button type="button" class="model-retry-btn" @click="loadAvailableModels">重试</button>
+          </span>
+          <span v-if="uploadPolicyFallback" class="upload-policy-notice">上传限额为保守默认值（配置暂不可用）</span>
         </div>
         <div class="actions-right">
-          <label class="action-btn attach-btn" title="上传截图（PNG/JPG/WebP，可粘贴）">
+          <label class="action-btn attach-btn" :title="imageUploadTitle">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <rect x="3" y="3" width="18" height="18" rx="2" />
               <circle cx="8.5" cy="8.5" r="1.5" />
               <path d="m21 15-5-5L5 21" />
             </svg>
-            <input type="file" accept="image/png,image/jpeg,image/webp" multiple @change="onImageChange" hidden />
+            <input type="file" :accept="imageAccept" multiple @change="onImageChange" hidden />
           </label>
-          <label class="action-btn attach-btn" title="上传文件 (最大 200MB)">
+          <label class="action-btn attach-btn" :title="fileUploadTitle">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path
                 d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
             </svg>
-            <input ref="fileInputRef" type="file" accept=".log,.txt,.zip" @change="$emit('fileInput', $event)" hidden multiple />
+            <input ref="fileInputRef" type="file" :accept="fileAccept" @change="$emit('fileInput', $event)" hidden multiple />
           </label>
           <button v-if="isStreaming" class="action-btn stop-btn" title="停止生成" @click="$emit('stop')">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="none">
@@ -87,11 +98,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, onMounted, onUnmounted } from 'vue'
+import { computed, ref, watch, onMounted, onUnmounted } from 'vue'
 import { useFormat } from '@/composables/useFormat'
 import { adminApi, type ModelOption } from '@/api/admin'
 import type { FileAttachment, ImageAttachment } from './types'
 import { stageLabel } from '@/utils/ingestProgress'
+import { isMockOption } from '@/utils/feedbackReceipt'
 
 const { formatFileSize } = useFormat()
 
@@ -103,6 +115,14 @@ const props = defineProps<{
   isUploading: boolean
   /** 当前对话正在流式生成中 */
   isStreaming?: boolean
+  /** 动态上传限额（由 ChatLayout 从 /config/upload-policy 注入；缺省为保守兜底） */
+  maxUploadMb?: number
+  maxImageMb?: number
+  maxImages?: number
+  acceptedChatExtensions?: string[]
+  acceptedScreenshotTypes?: string[]
+  /** 服务端限额暂不可用、当前显示的是保守兜底值 */
+  uploadPolicyFallback?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -123,12 +143,61 @@ const model = computed({
 
 const textareaRef = ref<HTMLTextAreaElement>()
 const modelsLoading = ref(false)
-const availableModels = ref<ModelOption[]>([
-  { label: 'DeepSeek V4 Flash', value: 'deepseek-v4-flash', isDefault: true },
-  { label: 'DeepSeek V4 Pro', value: 'deepseek-v4-pro', isDefault: false },
-])
+const availableModels = ref<ModelOption[]>([])
+/** 模型列表为空/加载失败：禁用下拉但保留当前值继续可发送（兼容无模型目录的部署与测试） */
+const modelsEmpty = ref(false)
+const modelsError = ref(false)
+const currentSelected = ref(props.selectedModel || '')
 
-const MAX_FILE_SIZE = 200 * 1024 * 1024  // 200MB
+watch(() => props.selectedModel, (v) => { currentSelected.value = v || '' })
+
+const modelOptions = computed<ModelOption[]>(() => {
+  if (availableModels.value.length) return availableModels.value
+  const value = currentSelected.value || props.selectedModel || ''
+  return value ? [{ label: value, value, isDefault: false }] : []
+})
+const modelSelectDisabled = computed(() => modelsLoading.value || modelsError.value || modelsEmpty.value || availableModels.value.length === 0)
+const modelNotice = computed(() => {
+  if (modelsError.value) return '模型列表加载失败，沿用当前模型'
+  if (modelsEmpty.value) return '暂无可用模型，沿用当前模型'
+  return ''
+})
+const isMockSelected = computed(() => {
+  const value = currentSelected.value || props.selectedModel
+  const option = availableModels.value.find(m => m.value === value)
+  return isMockOption(option || { value }) || isMockOption({ value })
+})
+
+function optionLabel(m: ModelOption): string {
+  const base = m.label || m.value
+  return (m as any).is_mock ? `${base}（演示模式）` : base
+}
+
+function onSelectModel(value: string) {
+  if (modelSelectDisabled.value) return
+  currentSelected.value = value
+  try { localStorage.setItem('selectedModel', value) } catch { /* ignore */ }
+  emit('modelChange', value)
+}
+
+// ── 动态上传限额展示（真正校验在 ChatLayout；这里负责文案与 accept）──
+const effectiveMaxUploadMb = computed(() => props.maxUploadMb ?? 200)
+const effectiveMaxImageMb = computed(() => props.maxImageMb ?? effectiveMaxUploadMb.value)
+const effectiveMaxImages = computed(() => props.maxImages ?? 5)
+const effectiveExtensions = computed(() =>
+  props.acceptedChatExtensions?.length ? props.acceptedChatExtensions : ['.log', '.txt', '.zip', '.md'])
+const effectiveScreenshotTypes = computed(() =>
+  props.acceptedScreenshotTypes?.length ? props.acceptedScreenshotTypes : ['image/png', 'image/jpeg', 'image/webp'])
+const fileAccept = computed(() => effectiveExtensions.value.join(','))
+const imageAccept = computed(() => effectiveScreenshotTypes.value.join(','))
+const fileUploadTitle = computed(() =>
+  `上传文件 (最大 ${effectiveMaxUploadMb.value}MB，支持 ${effectiveExtensions.value.join('/')})`)
+const imageTypeLabels = computed(() => effectiveScreenshotTypes.value.map(t => {
+  const sub = t.split('/')[1] || t
+  return sub === 'jpeg' ? 'JPG' : sub.toUpperCase()
+}))
+const imageUploadTitle = computed(() =>
+  `上传截图（${imageTypeLabels.value.join('/')}，单张最大 ${effectiveMaxImageMb.value}MB，最多 ${effectiveMaxImages.value} 张，可粘贴）`)
 
 const images = computed(() => props.images || [])
 
@@ -157,6 +226,7 @@ function onPaste(e: ClipboardEvent) {
   if (!items) return
   const files: File[] = []
   for (const item of Array.from(items)) {
+    // 仅图片进入截图识别管线；application/pdf 等非图片粘贴不当截图处理
     if (item.kind === 'file' && item.type.startsWith('image/')) {
       const file = item.getAsFile()
       if (file) files.push(file)
@@ -170,18 +240,46 @@ function onPaste(e: ClipboardEvent) {
 
 async function loadAvailableModels() {
   modelsLoading.value = true
+  modelsError.value = false
   try {
     const { data } = await adminApi.getAvailableModels()
-    if (data?.models?.length) {
-      availableModels.value = data.models
-    } else {
-      console.warn('[ChatInputArea] API returned empty models, using defaults')
+    const raw: any = Array.isArray(data) ? data : ((data as any)?.models || (data as any)?.items || [])
+    const list: ModelOption[] = (Array.isArray(raw) ? raw : [])
+      .filter((m: any) => m && typeof m.value === 'string' && m.value.trim())
+      .map((m: any) => ({
+        ...m,
+        value: m.value,
+        label: m.label || m.value,
+        isDefault: !!m.isDefault,
+      }))
+    if (!list.length) {
+      // 不硬编码深层默认，也不覆盖用户当前选择；仅禁用下拉并保留当前值发送
+      availableModels.value = []
+      modelsEmpty.value = true
+      console.warn('[ChatInputArea] API returned empty models; keep current selection')
+      return
     }
+    availableModels.value = list
+    modelsEmpty.value = false
+    revalidateSelection(list)
   } catch (err) {
     console.error('[ChatInputArea] Failed to load models:', err)
+    // 保留当前选择，明确提示失败并可重试；不悄悄切到别的模型
+    modelsError.value = true
   } finally {
     modelsLoading.value = false
   }
+}
+
+/** 校验当前值仍在 live 列表中；失效时选 isDefault（否则 first），并同步本地存储/emit */
+function revalidateSelection(list: ModelOption[]) {
+  const current = currentSelected.value || props.selectedModel
+  if (current && list.some(m => m.value === current)) return
+  const fallback = list.find(m => m.isDefault) || list[0]
+  if (!fallback) return
+  currentSelected.value = fallback.value
+  try { localStorage.setItem('selectedModel', fallback.value) } catch { /* ignore */ }
+  emit('modelChange', fallback.value)
 }
 
 function handleConfigUpdate() {
@@ -473,6 +571,35 @@ defineExpose({ openFilePicker })
 
 .model-select {
   width: 175px;
+}
+
+.model-notice,
+.upload-policy-notice {
+  font-size: 11px;
+  color: var(--chat-source-muted, #6b7280);
+  white-space: nowrap;
+}
+
+.model-retry-btn {
+  margin-left: 4px;
+  padding: 0 6px;
+  border: 1px solid var(--chat-input-action-border, #d1d5db);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--chat-source-link, #2563eb);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.demo-mode-banner {
+  margin: 0 0 8px;
+  padding: 8px 12px;
+  border: 1px solid #f59e0b;
+  border-radius: 8px;
+  background: #fffbeb;
+  color: #92400e;
+  font-size: 13px;
+  line-height: 1.5;
 }
 
 /* Element Plus 2.7+ 的 el-select 使用 .el-select__wrapper（旧版为 .el-input__wrapper），

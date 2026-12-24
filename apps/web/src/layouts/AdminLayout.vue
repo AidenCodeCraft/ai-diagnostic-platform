@@ -22,7 +22,7 @@
           <!-- 概览：跨域汇总，独立一级项 -->
           <router-link to="/admin/overview" class="menu-item" active-class="active">
             <svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" v-html="icons.overview" />
-            <span class="menu-text">概览</span>
+            <span class="menu-text">运营概览</span>
           </router-link>
 
           <div v-for="group in groups" :key="group.key" class="menu-group">
@@ -89,6 +89,9 @@ const icons: Record<string, string> = {
   operationLogs: '<path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
   costs: '<circle cx="12" cy="12" r="9"/><path d="M8.5 8.5l3.5 4.5 3.5-4.5"/><line x1="12" y1="13" x2="12" y2="17"/><line x1="9" y1="14.5" x2="15" y2="14.5"/>',
+  experiment: '<path d="M9 3h6"/><path d="M10 3v6l-5 8a2 2 0 0 0 1.7 3h10.6a2 2 0 0 0 1.7-3l-5-8V3"/><line x1="7" y1="15" x2="17" y2="15"/>',
+  triage: '<path d="M10.3 3.6a2 2 0 0 1 3.4 0l.8 1.4H19a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-11a2 2 0 0 1 2-2h4.5z"/><line x1="12" y1="10" x2="12" y2="14"/><circle cx="12" cy="17" r="0.6"/>',
+  candidate: '<path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9"/>',
   about: '<circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>',
 }
 
@@ -123,8 +126,11 @@ const groups: MenuGroup[] = [
     title: '内容与质量',
     items: [
       { title: '用户反馈', to: '/admin/audit', icon: 'audit', badge: 'audit' },
-      { title: '质量统计', to: '/admin/stats', icon: 'stats' },
-      { title: '黄金集', to: '/admin/quality', icon: 'quality', badge: 'quality' },
+      { title: '知识候选审核', to: '/admin/knowledge-candidates', icon: 'candidate' },
+      { title: '回答质量', to: '/admin/stats', icon: 'stats' },
+      { title: '黄金集回归', to: '/admin/quality', icon: 'quality', badge: 'quality' },
+      { title: '失败归因', to: '/admin/regression-failures', icon: 'triage' },
+      { title: '模型实验', to: '/admin/experiments', icon: 'experiment' },
     ],
   },
   {

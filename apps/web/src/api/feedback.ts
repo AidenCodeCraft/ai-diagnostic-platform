@@ -10,6 +10,60 @@ export interface FeedbackType {
 
 export type FeedbackKind = 'helpful' | 'not_helpful'
 
+/** 用户侧反馈回执（GET /feedbacks/receipts 与提交/PATCH 返回的持久记录） */
+export interface FeedbackReceipt {
+  id?: number | string
+  receipt_no?: string
+  kind?: FeedbackKind | string
+  status?: 'pending' | 'approved' | 'rejected' | 'withdrawn' | string
+  type_code?: string | null
+  type_label?: string | null
+  content?: string | null
+  question?: string | null
+  answer_excerpt?: string | null
+  session_id?: number | null
+  message_id?: number | null
+  answer_version?: number | null
+  model?: string | null
+  source?: string | null
+  is_active?: boolean
+  process_status?: string | null
+  golden_sample_id?: number | null
+  created_at?: string | null
+  updated_at?: string | null
+  withdrawn_at?: string | null
+  duplicate?: boolean
+  [key: string]: any
+}
+
+export interface SubmitFeedbackPayload {
+  kind: FeedbackKind
+  session_id?: number | null
+  message_id?: number | null
+  answer_version?: number | null
+  model?: string | null
+  type_code?: string | null
+  content?: string | null
+}
+
+export interface SubmitFeedbackResult {
+  ok: boolean
+  id: number | string
+  receipt_no?: string
+  kind: FeedbackKind | string
+  status?: string
+  type_code?: string | null
+  type_label?: string | null
+  duplicate?: boolean
+  /** 部分后端版本会把完整回执放在 receipt 里 */
+  receipt?: FeedbackReceipt
+  [key: string]: any
+}
+
+export interface FeedbackReceiptList {
+  items: FeedbackReceipt[]
+}
+
 export interface ReviewItem {
   id: string
   raw_id: number
@@ -28,6 +82,8 @@ export interface ReviewItem {
   reject_reason: string | null
   knowledge_parent_id: number | null
   knowledge_path_label: string | null
+  /** 通过审核后生成的知识文档 id（未通过为 null；后端 P1 起返回） */
+  knowledge_doc_id?: number | null
   title: string
   doc_type: string | null
   quality_score: number | null
@@ -118,14 +174,39 @@ export async function listFeedbackTypes(): Promise<{ items: FeedbackType[] }> {
 }
 
 /** 对话侧：提交反馈（有帮助直接计入统计；无帮助进入用户反馈队列） */
-export async function submitFeedback(payload: {
-  kind: FeedbackKind
-  session_id?: number | null
-  message_id?: number | null
-  type_code?: string | null
-  content?: string | null
-}): Promise<{ ok: boolean; id: number; kind: FeedbackKind; status?: string }> {
+export async function submitFeedback(payload: SubmitFeedbackPayload): Promise<SubmitFeedbackResult> {
   const { data } = await client.post('/feedbacks', payload)
+  return data
+}
+
+/** 对话侧：拉取当前用户的反馈回执（按会话过滤；用于刷新后恢复每条回答的反馈状态） */
+export async function listFeedbackReceipts(
+  sessionIdOrParams?: number | null | { session_id?: number | null },
+): Promise<FeedbackReceiptList> {
+  let params: { session_id?: number | null } | undefined
+  if (typeof sessionIdOrParams === 'object' && sessionIdOrParams !== null) {
+    params = sessionIdOrParams
+  } else if (sessionIdOrParams != null) {
+    params = { session_id: sessionIdOrParams }
+  }
+  const { data } = await client.get('/feedbacks/receipts', { params })
+  return data
+}
+
+/** 对话侧：修改已提交的反馈（identifier 可为 receipt_no 或 id） */
+export async function updateFeedbackReceipt(
+  identifier: string | number,
+  payload: { type_code?: string | null; content?: string | null; answer_version?: number | null },
+): Promise<FeedbackReceipt & { ok?: boolean }> {
+  const { data } = await client.patch(`/feedbacks/${encodeURIComponent(String(identifier))}`, payload)
+  return data
+}
+
+/** 对话侧：撤回已提交的反馈（identifier 可为 receipt_no 或 id） */
+export async function withdrawFeedbackReceipt(
+  identifier: string | number,
+): Promise<{ ok?: boolean; receipt?: FeedbackReceipt } & Record<string, any>> {
+  const { data } = await client.delete(`/feedbacks/${encodeURIComponent(String(identifier))}`)
   return data
 }
 
@@ -170,7 +251,17 @@ export async function checkApproval(
 export async function approveReviewItem(
   id: string,
   payload: { parent_id?: number | null; doc_type?: string | null; path_label?: string | null },
-): Promise<{ ok: boolean; doc_id?: number; quality_score?: number | null; issues?: FormatIssue[] }> {
+): Promise<{
+  ok: boolean
+  doc_id?: number
+  quality_score?: number | null
+  issues?: FormatIssue[]
+  /** 审核接口返回的知识索引状态（M2）：ok=true 仅表示内容已入库，index_state==='indexed' 才可检索 */
+  index_state?: string | null
+  index_error?: string | null
+  index_attempts?: number
+  index_updated_at?: string | null
+}> {
   const { data } = await client.post(`/admin/feedbacks/${id}/approve`, payload)
   return data
 }

@@ -1,8 +1,11 @@
 <template>
   <div class="admin-page stats-page">
     <div class="page-head">
-      <h2 class="page-title">质量统计</h2>
+      <h2 class="page-title">回答质量统计</h2>
     </div>
+    <p class="page-desc">
+      统计用户在回答下的主动评价（有帮助/无帮助），不是回答成功率，也不等于黄金集通过率。
+    </p>
 
     <!-- 时间范围与刷新：位于标题下方，样式与「运行监控」工具栏一致 -->
     <div class="monitor-toolbar">
@@ -21,17 +24,17 @@
       <div class="stat-card">
         <div class="stat-label">有帮助</div>
         <div class="stat-value">{{ stats?.summary.helpful ?? 0 }}</div>
-        <div class="stat-sub">用户点击「有帮助」</div>
+        <div class="stat-sub">用户点击「有帮助」的回答反馈</div>
       </div>
       <div class="stat-card">
         <div class="stat-label">无帮助</div>
         <div class="stat-value">{{ stats?.summary.not_helpful ?? 0 }}</div>
-        <div class="stat-sub">用户提交的反馈</div>
+        <div class="stat-sub">用户提交的「无帮助」反馈</div>
       </div>
       <div class="stat-card">
-        <div class="stat-label">有帮助率</div>
+        <div class="stat-label">好评率（有帮助占比）</div>
         <div class="stat-value">{{ helpfulRateText }}</div>
-        <div class="stat-sub">有帮助 /（有帮助 + 无帮助）</div>
+        <div class="stat-sub">有帮助 ÷（有帮助 + 无帮助），仅有效回答反馈</div>
       </div>
       <div class="stat-card">
         <div class="stat-label">待审核</div>
@@ -40,10 +43,53 @@
       </div>
     </div>
 
-    <!-- 提问类型分布 -->
+    <!-- 按回答模型：仅使用 getFeedbackStats 返回的 model_breakdown（旧接口无此字段时显示空态，不额外发请求） -->
+    <div class="chart-card model-card" data-section="model-breakdown">
+      <div class="chart-head">
+        <span class="chart-title-group">
+          <span class="chart-title">按回答模型</span>
+          <span class="chart-sub">回答反馈口径</span>
+        </span>
+        <span class="chart-hint">有帮助 / 无帮助均来自用户主动评价，不代表回答成功率</span>
+      </div>
+      <div v-if="modelRows.length === 0" class="model-empty">暂无模型评价数据</div>
+      <div v-else class="model-scroll">
+        <table class="model-table">
+          <thead>
+            <tr>
+              <th>模型</th>
+              <th>有帮助</th>
+              <th>无帮助</th>
+              <th>好评率</th>
+              <th>待处理</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="(row, idx) in modelRows" :key="(row.model || 'model') + '-' + idx">
+              <td class="model-cell">
+                <span v-if="row.is_mock" class="demo-tag" title="Mock 演示模型流量，不计入正式统计">演示</span>
+                <span>{{ row.model || '未知模型' }}</span>
+              </td>
+              <td>{{ formatNumber(row.helpful) }}</td>
+              <td>{{ formatNumber(row.not_helpful) }}</td>
+              <td>{{ modelRateText(row) }}</td>
+              <td>{{ formatNumber(row.pending_review) }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p v-if="modelRows.length" class="model-foot">
+        好评率 = 有帮助 ÷（有帮助 + 无帮助），无有效评价时显示 —；标记「演示」的为 Mock 演示模型流量，不计入正式质量统计。
+      </p>
+    </div>
+
+    <!-- 无帮助类型分布（负反馈聚类） -->
     <div class="chart-card">
       <div class="chart-head">
-        <span class="chart-title">无帮助反馈类型分布</span>
+        <span class="chart-title-group">
+          <span class="chart-title">无帮助类型分布</span>
+          <span class="chart-sub">负反馈聚类</span>
+        </span>
         <span class="chart-hint" v-if="stats?.top_type">
           最集中的是「{{ stats.top_type.label }}」，共 {{ stats.top_type.count }} 条
         </span>
@@ -63,7 +109,7 @@
     <!-- 趋势图：与「运行监控」的柱列图同款布局与配色 -->
     <div class="chart-card">
       <div class="chart-head">
-        <span class="chart-title">有帮助 / 无帮助趋势</span>
+        <span class="chart-title">回答反馈趋势（有帮助 / 无帮助）</span>
         <div class="legend">
           <span class="legend-item">
             <i class="legend-line helpful"></i>有帮助
@@ -155,14 +201,27 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { getFeedbackStats, type FeedbackStats, type FeedbackTrendPoint as ApiTrendPoint } from '@/api/feedback'
-import { formatUtcDateTime } from '@/utils/format'
+import { formatNumber, formatUtcDateTime } from '@/utils/format'
+
+/** 可选扩展：后端新增的按回答模型评价拆分（旧响应没有该字段） */
+interface ModelBreakdownRow {
+  model?: string
+  helpful?: number
+  not_helpful?: number
+  total?: number
+  helpful_rate?: number | null
+  pending_review?: number
+  is_mock?: boolean
+}
+
+type StatsWithModels = FeedbackStats & { model_breakdown?: ModelBreakdownRow[] }
 
 const days = ref(30)
 const PAGE_SIZES = [10, 50, 100]
 const recentPage = ref(1)
 const recentPageSize = ref(10)
 const loading = ref(false)
-const stats = ref<FeedbackStats | null>(null)
+const stats = ref<StatsWithModels | null>(null)
 
 /** 时间列与后台其它页面统一为 YYYY-MM-DD HH:mm:ss（不带时区后缀） */
 function formatTime(ts: string | null) {
@@ -175,10 +234,25 @@ const helpfulRateText = computed(() => {
   return `${(rate * 100).toFixed(1)}%`
 })
 
+/** 按回答模型：旧接口 / mock 没有 model_breakdown 时按空数组处理，不影响原有渲染 */
+const modelRows = computed<ModelBreakdownRow[]>(() => stats.value?.model_breakdown ?? [])
+
+/** 好评率：total 为 0 显示 —；只有后端给了有效 rate 才用，否则按有帮助/无帮助兜底计算 */
+function modelRateText(row: ModelBreakdownRow): string {
+  const helpful = typeof row.helpful === 'number' && Number.isFinite(row.helpful) ? row.helpful : 0
+  const notHelpful = typeof row.not_helpful === 'number' && Number.isFinite(row.not_helpful) ? row.not_helpful : 0
+  const total = typeof row.total === 'number' && Number.isFinite(row.total) ? row.total : helpful + notHelpful
+  if (total <= 0) return '—'
+  if (typeof row.helpful_rate === 'number' && Number.isFinite(row.helpful_rate)) {
+    return `${(row.helpful_rate * 100).toFixed(1)}%`
+  }
+  return `${(helpful / total * 100).toFixed(1)}%`
+}
+
 async function fetchStats() {
   loading.value = true
   try {
-    stats.value = await getFeedbackStats(days.value, recentPage.value, recentPageSize.value)
+    stats.value = await getFeedbackStats(days.value, recentPage.value, recentPageSize.value) as StatsWithModels
   } catch (e: any) {
     stats.value = null
     console.error('[Stats] fetchStats failed:', e?.response?.data?.detail || e?.message || e)
@@ -318,6 +392,13 @@ fetchStats()
 
 <style scoped>
 .page-head { display: flex; align-items: center; justify-content: space-between; }
+.page-desc {
+  margin: 6px 0 12px;
+  max-width: 920px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--chat-source-muted);
+}
 
 /* 与「运行监控」的 monitor-toolbar 完全一致：标题下方、12px 间距、primary 按钮 */
 .monitor-toolbar { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
@@ -335,9 +416,62 @@ fetchStats()
   background: var(--chat-popup-bg); border: 1px solid var(--chat-popup-border);
   border-radius: 10px; padding: 16px 18px; margin-bottom: 18px;
 }
-.chart-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+.chart-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; margin-bottom: 14px; }
 .chart-title { font-size: 15px; font-weight: 600; color: var(--chat-layout-text); }
 .chart-hint { font-size: 13px; color: var(--chat-source-muted); }
+.chart-title-group { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-width: 0; }
+.chart-sub {
+  display: inline-block;
+  padding: 1px 8px;
+  border: 1px solid var(--chat-popup-border);
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--chat-source-muted);
+  white-space: nowrap;
+}
+
+/* 按回答模型表：原生 table + 外层横向滚动，窄屏不挤压不截断 */
+.model-empty { text-align: center; padding: 20px 0; color: var(--chat-source-muted); font-size: 13px; }
+.model-scroll { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.model-table { width: 100%; border-collapse: collapse; font-size: 13px; color: var(--chat-popup-text); }
+.model-table th,
+.model-table td {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--chat-popup-border);
+  text-align: right;
+  white-space: nowrap;
+}
+.model-table th {
+  font-weight: 500;
+  color: var(--chat-source-muted);
+  background: var(--chat-source-bg);
+}
+.model-table th:first-child,
+.model-table td:first-child { text-align: left; }
+.model-table tbody tr:last-child td { border-bottom: none; }
+.model-cell {
+  min-width: 140px;
+  max-width: 320px;
+  font-weight: 600;
+  white-space: normal !important;
+  overflow-wrap: anywhere;
+}
+.demo-tag {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid rgba(245, 158, 11, 0.5);
+  background: rgba(245, 158, 11, 0.16);
+  color: #b45309;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  vertical-align: 1px;
+}
+[data-theme='dark'] .demo-tag { color: #fbbf24; }
+.model-foot { margin: 10px 0 0; font-size: 12px; line-height: 1.5; color: var(--chat-source-muted); }
 
 .type-bars { display: flex; flex-direction: column; gap: 10px; }
 .type-bar-row { display: flex; align-items: center; gap: 12px; }

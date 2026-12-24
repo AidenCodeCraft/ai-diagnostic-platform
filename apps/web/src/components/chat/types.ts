@@ -33,6 +33,14 @@ export interface ImageAttachment {
   path?: string
   text?: string
   error?: string
+  /** 用户校对后的识别文本；发送时优先于原始 OCR，不覆盖后端原始识别结果 */
+  correctedText?: string
+  /** 用户是否已显式保存校对 */
+  proofreadSaved?: boolean
+  /** 备注对应的设备或现场信息 */
+  note?: string
+  /** 前端启发式：识别失败/空文本/文本很短时要求发送前确认，不捏造置信分数值 */
+  lowConfidence?: boolean
 }
 
 export interface MsgAttachment {

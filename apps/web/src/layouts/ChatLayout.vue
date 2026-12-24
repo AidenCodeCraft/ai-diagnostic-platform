@@ -60,12 +60,43 @@
     <!-- 下载客户端弹窗 -->
     <DownloadDialog :visible="showDownload" @close="showDownload = false" />
 
+    <!-- 用户侧工作区入口：始终可见，不依赖侧栏是否折叠 -->
+    <div v-if="isChatRoute" class="ux-toolbar" role="toolbar" aria-label="诊断工作区工具">
+      <button type="button" class="ux-tool-btn" @click="favoritesVisible = true">我的收藏</button>
+      <button type="button" class="ux-tool-btn" data-testid="my-feedback-open" @click="myFeedbackVisible = true">我的反馈</button>
+      <!-- 单一任务入口：诊断任务与上传队列统一收进“诊断中心”抽屉（队列页签复用 UploadQueuePanel） -->
+      <button type="button" class="ux-tool-btn ux-tool-btn--task" data-testid="task-center-open" @click="taskCenterVisible = true">
+        诊断中心
+        <span v-if="queueActiveCount > 0" class="ux-badge" data-testid="task-center-queue-badge" :title="`${queueActiveCount} 个上传队列项进行中`">队列 {{ queueActiveCount }}</span>
+        <span v-if="taskActiveCount > 0" class="ux-badge ux-badge--active" data-testid="task-center-active-badge" :title="`${taskActiveCount} 个诊断任务进行中`">进行中 {{ taskActiveCount }}</span>
+        <span v-if="taskUnreadCount > 0" class="ux-badge ux-badge--unread" data-testid="task-center-unread-badge" :title="`${taskUnreadCount} 个未读诊断任务`">未读 {{ taskUnreadCount }}</span>
+      </button>
+      <button type="button" class="ux-tool-btn" data-testid="handoff-open-btn" @click="openHandoffDialog()">跨设备交接</button>
+      <button type="button" class="ux-tool-btn" @click="openExportDialog('session')">导出交付…</button>
+      <button type="button" class="ux-tool-btn" @click="router.push('/mobile-field')">移动现场入口</button>
+    </div>
+
     <!-- ============================================================ -->
     <!-- 对话主区域                                                    -->
     <!-- ============================================================ -->
     <main class="chat-main">
       <template v-if="$route.path === '/chat' || $route.path === '/'">
         <div class="chat-content" :class="{ 'chat-empty': displayMessages.length === 0 }">
+          <div v-if="mobileEvidence" class="mobile-evidence-bar" data-testid="mobile-evidence-bar">
+            <div class="mobile-evidence-copy">
+              <strong>已接收移动现场材料</strong>
+              <span v-if="mobileEvidenceImageIds.length">截图 {{ mobileEvidenceImageIds.length }} 张</span>
+              <span v-if="mobileEvidenceLogs.length">日志 {{ mobileEvidenceLogs.length }} 份</span>
+              <small v-if="mobileEvidenceNotice">{{ mobileEvidenceNotice }}</small>
+            </div>
+            <button type="button" class="mobile-evidence-dismiss" @click="dismissMobileEvidence">移除材料</button>
+          </div>
+          <div v-if="currentChatId && currentSuggestedTitle" class="title-suggestion-bar" data-testid="title-suggestion">
+            <span>建议标题：<strong>{{ currentSuggestedTitle }}</strong></span>
+            <button type="button" @click="acceptSuggestedTitle">采纳</button>
+            <button type="button" @click="editSuggestedTitle">继续编辑</button>
+            <button type="button" @click="dismissSuggestedTitle">忽略</button>
+          </div>
           <!-- 分支面板 -->
           <BranchPanel v-if="branchCount > 1" :branches="branchList" :current-branch-id="currentBranchId"
             @switch="onBranchSwitch" @delete="onBranchDelete" />
@@ -73,13 +104,25 @@
                容器 scrollTop 归零导致页面先跳到顶部再瞬间拉回底部 -->
           <ChatMessageList ref="msgListRef" :key="'cl-' + currentChatId" :messages="displayMessages"
             :loading="loadingPhase !== 'idle'" :isEmpty="displayMessages.length === 0" :chatId="currentChatId"
+            :sessionModel="currentChatModel"
             @previewFile="previewFile" @openKnowledge="openKnowledge" @regenerate="handleRegenerate"
             @editSend="handleEditSend" @retryAnalysis="handleRetryAnalysis" @reupload="handleReupload"
             @switchVersion="handleSwitchVersion" @annotate="handleAnnotate"
-            @selectClarification="onSelectClarification" />
+            @selectClarification="onSelectClarification"
+            @openEvidence="openEvidenceDrawer" @fillInput="fillInputFromAction" @sendAction="sendActionAsNewMessage"
+            @openExport="openExportDialog" @favoriteChanged="handleFavoriteChanged" />
           <div class="input-wrapper">
+            <DiagnosisHeaderBar v-model="diagnosisHeader" />
+            <ScreenshotProofreadPanel :images="attachedImages" @remove="removeImage" @move="moveImage"
+              @reRecognize="reRecognizeImage" />
             <ChatInputArea ref="inputAreaRef" v-model="inputText" :files="attachedFiles" :images="attachedImages"
-              :selectedModel="selectedModel" :isUploading="isUploading" :isStreaming="loadingPhase === 'streaming'"
+              :selectedModel="activeModel" :isUploading="isUploading" :isStreaming="loadingPhase === 'streaming'"
+              :maxUploadMb="uploadPolicy.max_upload_mb"
+              :maxImageMb="uploadPolicy.max_image_size_mb"
+              :maxImages="uploadPolicy.max_chat_images"
+              :acceptedChatExtensions="uploadPolicy.accepted_chat_extensions"
+              :acceptedScreenshotTypes="uploadPolicy.accepted_screenshot_types"
+              :uploadPolicyFallback="uploadPolicyFallback"
               @send="sendMessage" @stop="stopChatStream(currentChatId)" @fileInput="onFileInput"
               @imageInput="onImageInput" @removeImage="removeImage" @removeFile="removeFile"
               @modelChange="onModelChange" />
@@ -97,23 +140,53 @@
     <el-dialog v-model="previewVisible" :title="previewName" width="700px" top="5vh">
       <pre class="file-preview-content">{{ previewContent }}</pre>
     </el-dialog>
+    <el-dialog v-model="sendImageConfirm.visible" title="截图识别尚未完成或需要校对" width="440px" append-to-body>
+      <p>有 {{ sendImageConfirm.count }} 张截图尚未识别成功、识别文本过短或尚未确认校对。未完成的截图不会随消息发送，低置信结果建议先手动校对。</p>
+      <template #footer>
+        <el-button @click="sendImageConfirm.visible = false">继续等待</el-button>
+        <el-button @click="focusProofreadFromConfirm">手动校对</el-button>
+        <el-button type="primary" @click="confirmSendAnyway">仍然发送</el-button>
+      </template>
+    </el-dialog>
+    <FavoritesDrawer v-model="favoritesVisible" @cite="citeFavorite" />
+    <MyFeedbackDrawer v-model="myFeedbackVisible" />
+    <!-- retry / reselect 由 useUploadQueue 已注册的处理器优先处理（不经事件重复触发）；remove 需要同步附件列表 -->
+    <TaskCenterDrawer v-model="taskCenterVisible" :current-chat-id="currentChatId" @select-chat="selectChatFromTask" @state-change="handleTaskCenterState" @remove="removeQueuedItem" />
+    <MobileHandoffReceiveDialog v-model="handoffVisible" :initial-handoff-id="handoffInitialId" :initial-code="handoffInitialCode" @received="onHandoffReceived" />
+    <EvidenceDrawer v-model="evidenceVisible" :session-id="currentChatId" :message-id="evidenceMessageId"
+      @open-knowledge="openKnowledge" @research="researchFromEvidence" />
+    <ExportDialog v-model="exportVisible" :messages="displayMessages" :session-id="currentChatId"
+      :title="currentChat()?.title || ''" :model="currentChatModel" :initial-scope="exportScope"
+      :initial-selected-ids="exportSelectedIds" :session-header="diagnosisHeader" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, reactive, nextTick } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted, reactive, nextTick } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import client from '@/api/client'
 import { chatApi, type ChatSource } from '@/api/chat'
+import { workspaceApi } from '@/api/workspace'
 import { appendVersion, snapshotVersion, applyVersion } from '@/utils/messageVersions'
 import { adminApi } from '@/api/admin'
+import {
+  getUploadPolicy,
+  fallbackUploadPolicy,
+  type UploadPolicy,
+} from '@/api/uploadPolicy'
 import { useUserStore } from '@/stores/user'
-import { exportChat as exportChatUtil } from '@/utils/export'
 import { pollAnalysis } from '@/utils/analysisPoll'
 import { watchIngestProgress } from '@/utils/ingestProgress'
-import type { ExportMessage } from '@/utils/export'
 import { getActiveChatId, setActiveChatId, removeActiveChatId } from '@/utils/sessionState'
+import {
+  loadDiagnosisHeader,
+  saveDiagnosisHeader,
+  diagnosisHeaderUserKey,
+  type DiagnosisHeader,
+  type HeaderStorageLike,
+} from '@/utils/diagnosisHeader'
+import { messageExportId } from '@/utils/targetExport'
 
 import ChatSidebar from '@/components/chat/ChatSidebar.vue'
 import ChatMessageList from '@/components/chat/ChatMessageList.vue'
@@ -124,8 +197,29 @@ import HelpDialog from '@/components/common/HelpDialog.vue'
 import GoldenSampleDialog from '@/components/common/GoldenSampleDialog.vue'
 import DownloadDialog from '@/components/common/DownloadDialog.vue'
 import BranchPanel from '@/components/common/BranchPanel.vue'
+import ScreenshotProofreadPanel from '@/components/chat/ux/ScreenshotProofreadPanel.vue'
+import FavoritesDrawer from '@/components/chat/ux/FavoritesDrawer.vue'
+import EvidenceDrawer from '@/components/chat/ux/EvidenceDrawer.vue'
+import ExportDialog from '@/components/chat/ux/ExportDialog.vue'
+import DiagnosisHeaderBar from '@/components/chat/ux/DiagnosisHeaderBar.vue'
+import MyFeedbackDrawer from '@/components/chat/ux/MyFeedbackDrawer.vue'
+import TaskCenterDrawer from '@/components/chat/ux/TaskCenterDrawer.vue'
+import MobileHandoffReceiveDialog from '@/components/chat/ux/MobileHandoffReceiveDialog.vue'
 import type { ChatRecord, FileAttachment, ImageAttachment, MsgAttachment } from '@/components/chat/types'
 import { useChatBranch } from '@/composables/useChatBranch'
+import { boundModelFor, decideModelChange } from '@/composables/useSessionModel'
+import { filterChatsByMeta, suggestSessionTitle, buildSessionMeta, type SessionMeta } from '@/utils/sessionDiscovery'
+import {
+  buildMobileEvidenceDraft, clearStoredMobileEvidence, readStoredMobileEvidence,
+  type MobilePendingEvidence,
+} from '@/utils/mobileEvidence'
+import type { MobileHandoffReceivedPayload } from '@/utils/mobileHandoff'
+import {
+  syncUploadQueue, detachUploadQueue, finishUploadQueueBatch, getQueuedRaw, dismissQueueItem,
+  incrementQueueRetry, registerUploadRetryHandler, waitWhileUploadPaused, markQueueFailure,
+  bindUploadQueueNetworkEvents, unbindUploadQueueNetworkEvents, uploadQueueState,
+  registerUploadReselectHandler, type UploadReselectRequest,
+} from '@/composables/useUploadQueue'
 
 // ── State ──────────────────────────────────────────────────────
 
@@ -234,6 +328,149 @@ const messageIds = new Set<string>()
 
 const attachedFiles = ref<FileAttachment[]>([])
 const attachedImages = ref<ImageAttachment[]>([])
+// ── 上传限额（服务端公开配置；失败时退回保守默认并提示） ──────
+const uploadPolicy = reactive<UploadPolicy>(fallbackUploadPolicy())
+const uploadPolicyFallback = ref(false)
+let uploadPolicyRequestToken = 0
+
+async function loadUploadPolicy() {
+  const token = ++uploadPolicyRequestToken
+  try {
+    const policy = await getUploadPolicy()
+    if (token !== uploadPolicyRequestToken) return
+    Object.assign(uploadPolicy, policy)
+    uploadPolicyFallback.value = false
+  } catch (e) {
+    if (token !== uploadPolicyRequestToken) return
+    // 拉取失败：退回保守默认，UI 明示“非服务端当前值”，并保留重试（下次事件/刷新）
+    Object.assign(uploadPolicy, fallbackUploadPolicy())
+    uploadPolicyFallback.value = true
+    console.warn('[upload-policy] load failed, using conservative defaults:', e)
+  }
+}
+function handleUploadPolicyUpdated() { void loadUploadPolicy() }
+
+/** 诊断任务中心（抽屉关闭时仍在轮询）emit 的全局计数：进行中与持久未读。 */
+function handleTaskCenterState(payload: { activeCount: number; unreadCount: number }): void {
+  taskActiveCount.value = Math.max(0, Math.trunc(Number(payload?.activeCount) || 0))
+  taskUnreadCount.value = Math.max(0, Math.trunc(Number(payload?.unreadCount) || 0))
+}
+
+function firstQueryString(value: unknown): string {
+  if (Array.isArray(value)) return firstQueryString(value[0])
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+/** 打开跨设备交接接收弹窗；不传参数（工具栏入口）时清空上一次深链预填的交接码。 */
+function openHandoffDialog(handoffId = '', code = ''): void {
+  handoffInitialId.value = String(handoffId || '').slice(0, 64)
+  handoffInitialCode.value = String(code || '').slice(0, 64)
+  handoffVisible.value = true
+}
+
+async function resolveMobileEvidenceAnalysis(analysisId: number): Promise<any | null> {
+  try {
+    return await waitForAnalysis(analysisId, undefined, 180_000)
+  } catch (e: any) {
+    mobileEvidenceNotice.value = `现场日志诊断上下文未就绪：${e?.message || '加载失败'}。仍可带着截图与识别文本提问`
+    return null
+  }
+}
+
+/**
+ * 把移动证据（同浏览器接力或跨设备交接领取）落入“新对话草稿”：
+ * 只复用已上传 ID 与最终文本（校对后的 OCR 优先），不重复上传、不伪造识别结果。
+ */
+function applyMobileEvidence(parsed: MobilePendingEvidence, opts: { replaceDraft?: boolean } = {}): void {
+  mobileEvidence.value = parsed
+  mobileEvidenceNotice.value = ''
+  mobileEvidenceDraft.value = buildMobileEvidenceDraft(parsed)
+  if (opts.replaceDraft || !inputText.value.trim()) inputText.value = mobileEvidenceDraft.value
+  // 交接后从全新对话开始，避免把现场材料带进上一段无关会话。
+  currentChatId.value = 0
+  removeActiveChatId()
+  resetBranches()
+  const analysisLog = [...parsed.items].reverse().find(item => item.kind === 'log' && item.analysisId)
+  mobileAnalysisRequest = analysisLog?.analysisId
+    ? resolveMobileEvidenceAnalysis(analysisLog.analysisId)
+    : Promise.resolve(null)
+}
+
+/** 读取移动现场入口交接的数据；只复用已上传 ID，不重复上传或伪造识别结果。 */
+function loadMobileEvidenceFromStorage(): boolean {
+  const parsed = readStoredMobileEvidence()
+  if (!parsed) {
+    clearStoredMobileEvidence()
+    return false
+  }
+  applyMobileEvidence(parsed)
+  return true
+}
+
+/** 桌面端“领取并接收”成功：以交接材料与 OCR 摘要开新对话草稿。 */
+function onHandoffReceived(payload: MobileHandoffReceivedPayload): void {
+  if (!payload?.evidence) return
+  applyMobileEvidence(payload.evidence, { replaceDraft: true })
+  // 领取内容只存在当前页面内存草稿中；不写入同浏览器接力键，避免刷新后重复带入旧会话
+  clearStoredMobileEvidence()
+  ElMessage.success('已领取跨设备交接，材料已填入新对话草稿；确认问题后发送即可开始分析。')
+}
+
+function dismissMobileEvidence() {
+  clearStoredMobileEvidence()
+  mobileEvidence.value = null
+  mobileEvidenceNotice.value = ''
+  mobileAnalysisRequest = null
+  if (inputText.value === mobileEvidenceDraft.value) inputText.value = ''
+  mobileEvidenceDraft.value = ''
+}
+
+function consumeMobileEvidence() {
+  clearStoredMobileEvidence()
+  mobileEvidence.value = null
+  mobileEvidenceNotice.value = ''
+  mobileAnalysisRequest = null
+  mobileEvidenceDraft.value = ''
+}
+
+function currentChat(): ChatRecord | undefined {
+  return recentChats.value.find(c => c.id === currentChatId.value)
+}
+const currentChatModel = computed(() => currentChat()?.model || '')
+/** 指定会话实际绑定的模型（用于后台继续处理已切走的会话）。 */
+function modelForChat(chatId: number): string {
+  return boundModelFor(recentChats.value.find(c => c.id === chatId) as any, selectedModel.value)
+}
+/** TU-M1：当前会话绑定的模型优先于“新会话默认选择”。 */
+const activeModel = computed(() => boundModelFor(currentChat() as any, selectedModel.value))
+const favoritesVisible = ref(false)
+const taskCenterVisible = ref(false)
+// 诊断任务全局状态：由 TaskCenterDrawer 关闭时仍轮询并 emit state-change 提供（含持久未读）
+const taskActiveCount = ref(0)
+const taskUnreadCount = ref(0)
+const handoffVisible = ref(false)
+const handoffInitialId = ref('')
+const handoffInitialCode = ref('')
+const evidenceVisible = ref(false)
+const evidenceMessageId = ref<number | string | null>(null)
+const exportVisible = ref(false)
+const exportScope = ref<'session' | 'last' | 'selected'>('session')
+const exportSelectedIds = ref<string[]>([])
+const suggestedTitles = reactive(new Map<number, string>())
+const dismissedSuggestions = reactive(new Set<number>())
+const mobileEvidence = ref<MobilePendingEvidence | null>(null)
+const mobileEvidenceDraft = ref('')
+const mobileEvidenceNotice = ref('')
+let mobileAnalysisRequest: Promise<any | null> | null = null
+const mobileEvidenceImageIds = computed(() => mobileEvidence.value?.imageIds || [])
+const mobileEvidenceLogs = computed(() => (mobileEvidence.value?.items || []).filter(item => item.kind === 'log'))
+const currentSuggestedTitle = computed(() => {
+  const id = currentChatId.value
+  if (!id || dismissedSuggestions.has(id)) return ''
+  return suggestedTitles.get(id) || ''
+})
+const queueActiveCount = computed(() => uploadQueueState.items.filter(i => ['pending', 'uploading', 'verifying', 'queued_parse', 'analyzing'].includes(i.status)).length)
+const sendImageConfirm = reactive({ visible: false, count: 0 })
 const showUserMenu = ref(false)
 const showSettings = ref(false)
 const showHelp = ref(false)
@@ -259,10 +496,43 @@ function onBranchDelete(branchId: string) {
 
 const recentChats = ref<ChatRecord[]>([])
 const searchChatQuery = ref('')
+const SESSION_META_KEY = 'dsh_session_meta_v1'
+const sessionMetaByChat = reactive<Record<string, SessionMeta>>((() => {
+  try { return JSON.parse(localStorage.getItem(SESSION_META_KEY) || '{}') || {} } catch { return {} }
+})())
+function persistSessionMeta() {
+  try { localStorage.setItem(SESSION_META_KEY, JSON.stringify(sessionMetaByChat)) } catch { /* quota */ }
+}
+function rememberSessionMeta(chatId: number, question?: string, answer?: string, attachments: string[] = []) {
+  if (!chatId) return
+  const next = buildSessionMeta(question, answer, attachments)
+  const prev = sessionMetaByChat[String(chatId)]
+  sessionMetaByChat[String(chatId)] = {
+    device: next.device || prev?.device,
+    fault: next.fault || prev?.fault,
+    question: next.question || prev?.question,
+    summary: next.summary || prev?.summary,
+    attachments: next.attachments?.length ? next.attachments : prev?.attachments,
+  }
+  persistSessionMeta()
+}
+/** 首答后刷新检索元数据，并给出可采纳的启发式标题建议（不自动改名）。 */
+function refreshSessionDiscovery(chatId: number) {
+  const msgs = messagesByChat.get(chatId) || []
+  const userMsgs = msgs.filter((m: any) => m.role === 'user')
+  const answers = msgs.filter((m: any) => m.role === 'assistant' && m.content && !m.thinking?.active
+    && m.status !== 'failed' && !String(m.content).startsWith('❌'))
+  const user = [...userMsgs].reverse().find((m: any) => String(m.content || '').trim())
+  const answer = [...answers].pop()
+  if (!user) return
+  const attachments = (user.files || []).map((f: any) => f.name).filter(Boolean)
+  rememberSessionMeta(chatId, user.content, answer?.content, attachments)
+  if (answers.length === 1 && userMsgs.length <= 1 && !dismissedSuggestions.has(chatId)) {
+    suggestedTitles.set(chatId, suggestSessionTitle(user.content, answer?.content, attachments))
+  }
+}
 const filteredChats = computed(() => {
-  if (!searchChatQuery.value.trim()) return recentChats.value
-  const q = searchChatQuery.value.toLowerCase()
-  return recentChats.value.filter(c => (c.title || '').toLowerCase().includes(q))
+  return filterChatsByMeta(recentChats.value, sessionMetaByChat, searchChatQuery.value)
 })
 const chatMenu = reactive({ visible: false, x: 0, y: 0, chatId: 0 })
 const sidebarRef = ref<InstanceType<typeof ChatSidebar>>()
@@ -277,6 +547,28 @@ const userName = computed(() => userStore.userName)
 const userInitial = computed(() => userName.value.charAt(0).toUpperCase())
 const isAdmin = computed(() => userStore.isAdmin)
 
+// ── 我的反馈抽屉（只读，仅本人；数据由后端 /feedbacks/mine 按认证身份过滤）──
+const myFeedbackVisible = ref(false)
+
+// ── 诊断抬头：仅本机 localStorage，按账号(user id + username) × 会话隔离 ──
+// 未登录（取不到 user key）时读写均不落盘；切换账号/会话后自动读到对应抬头或空值，绝不跨用户串用。
+function diagnosisStorage(): HeaderStorageLike | null {
+  try { return typeof window !== 'undefined' ? window.localStorage : null } catch { return null }
+}
+const diagnosisUserKey = computed(() => diagnosisHeaderUserKey(userStore.user ?? null))
+const diagnosisHeaderRevision = ref(0)
+const diagnosisHeader = computed<DiagnosisHeader>({
+  get: () => {
+    void diagnosisHeaderRevision.value
+    return loadDiagnosisHeader(diagnosisStorage(), diagnosisUserKey.value, currentChatId.value)
+  },
+  set: (value: DiagnosisHeader) => {
+    saveDiagnosisHeader(diagnosisStorage(), diagnosisUserKey.value, currentChatId.value, value)
+    // 以存储中的结果为准回显（未登录/存储不可写时保持空，不假装已保存）
+    diagnosisHeaderRevision.value++
+  },
+})
+
 // ── UI Actions ────────────────────────────────────────────────
 
 function onSearchChats(query: string) { searchChatQuery.value = query }
@@ -285,7 +577,137 @@ function navigateTo(path: string) { router.push(path) }
 function openKnowledge(source: { id?: number }) {
   router.push(source.id ? `/knowledge?document=${source.id}` : '/knowledge')
 }
-function onModelChange(model: string) { selectedModel.value = model; localStorage.setItem('selectedModel', model) }
+async function onModelChange(model: string) {
+  const chat = currentChat()
+  const hasMessages = !!currentChatId.value && displayMessages.value.length > 0
+  const decision = decideModelChange(hasMessages, activeModel.value, model)
+  if (decision.sessionOnly && chat) {
+    if (!decision.shouldPersist) return
+    const previousModel = chat.model
+    chat.model = model
+    if (decision.notice) {
+      // ElMessage.info 在个别测试/旧版 Element Plus mock 中不存在，降级为 warning 提示。
+      const info = (ElMessage as any).info
+      if (typeof info === 'function') info(decision.notice)
+      else ElMessage.warning(decision.notice)
+    }
+    try {
+      await chatApi.updateSession(chat.id, { model })
+    } catch (e: any) {
+      chat.model = previousModel
+      ElMessage.error('更新当前会话模型失败：' + formatApiError(e))
+    }
+    return
+  }
+  selectedModel.value = model
+  localStorage.setItem('selectedModel', model)
+  if (chat && currentChatId.value) {
+    chat.model = model
+    // 测试 mock 可能返回 undefined（而非 Promise），统一包一层再 catch。
+    Promise.resolve(chatApi.updateSession(chat.id, { model }) as any).catch(() => { /* 新会话尚未发送，失败不阻断 */ })
+  }
+}
+
+function fillInputFromAction(text: string) {
+  inputText.value = text
+  nextTick(() => {
+    const ta = document.querySelector('.msg-textarea') as HTMLTextAreaElement | null
+    ta?.focus()
+  })
+}
+function openEvidenceDrawer(msg: any) {
+  if (!currentChatId.value || msg?._dbId == null) {
+    ElMessage.info('该回答尚未保存到会话，暂时无法打开引用证据')
+    return
+  }
+  evidenceMessageId.value = msg._dbId
+  evidenceVisible.value = true
+}
+function sendActionAsNewMessage(text: string) {
+  fillInputFromAction(text)
+  // 仅面向 AI 的快捷草稿（例如排查清单/继续追问）会发出 send：用户明确点击“发送给 AI”后，作为下一条用户消息发送。
+  // 客户可读回复是外发草稿，不经过此路径。
+  nextTick(() => { void sendMessage() })
+}
+function openExportDialog(scopeOrMsg?: 'session' | 'last' | 'selected' | any) {
+  if (scopeOrMsg && typeof scopeOrMsg === 'object') {
+    // 回答上的“导出”：只导出这一条回答，但带上它对应的提问（与“最近回答”的配对规则一致），
+    // 这样交付物里的问题/回答才自洽；无法定位提问时只导出回答本身，不猜、不补造。
+    const list = displayMessages.value
+    exportScope.value = 'selected'
+    const targetKey = messageExportId(scopeOrMsg)
+    // 优先按对象身份定位（列表传入的就是 displayMessages 中的消息）；找不到时再按导出 ID 匹配
+    let idx = list.findIndex((m: any) => m === scopeOrMsg)
+    if (idx < 0) idx = list.findIndex((m: any) => messageExportId(m) === targetKey)
+    const entry: any = idx >= 0 ? list[idx] : scopeOrMsg
+    const id = messageExportId(entry)
+    const ids: string[] = id ? [id] : []
+    if (idx >= 0 && (entry?.role ?? scopeOrMsg?.role) === 'assistant') {
+      for (let i = idx - 1; i >= 0; i--) {
+        if (list[i]?.role === 'user') {
+          const qid = messageExportId(list[i])
+          if (qid && qid !== id) ids.unshift(qid)
+          break
+        }
+      }
+    }
+    exportSelectedIds.value = ids
+  } else {
+    exportScope.value = scopeOrMsg || 'session'
+    exportSelectedIds.value = []
+  }
+  exportVisible.value = true
+}
+function handleFavoriteChanged() { /* 收藏抽屉打开时会重新拉取，状态按消息本地集合同步 */ }
+function citeFavorite(text: string) {
+  inputText.value = `${text}${inputText.value ? '\n' + inputText.value : ''}`
+  favoritesVisible.value = false
+  fillInputFromAction(inputText.value)
+}
+function selectChatFromTask(id: number) {
+  taskCenterVisible.value = false
+  if (!id) return
+  selectChat(id)
+}
+function researchFromEvidence(text: string) {
+  inputText.value = `请根据以下引用线索重新检索并核实：${text || '引用已失效，请重新检索相关证据'}`
+  evidenceVisible.value = false
+  fillInputFromAction(inputText.value)
+}
+async function acceptSuggestedTitle() {
+  const id = currentChatId.value
+  const title = currentSuggestedTitle.value
+  if (!id || !title) return
+  await applySessionTitle(id, title)
+  suggestedTitles.delete(id)
+}
+async function editSuggestedTitle() {
+  const id = currentChatId.value
+  const suggestion = currentSuggestedTitle.value
+  if (!id) return
+  try {
+    const { value } = await ElMessageBox.prompt('编辑会话标题', '继续编辑标题', {
+      inputValue: suggestion, confirmButtonText: '保存', cancelButtonText: '取消',
+      inputValidator: (v: string) => (v && v.trim().length > 0 ? true : '标题不能为空'),
+    })
+    if (value) { await applySessionTitle(id, value.trim()); suggestedTitles.delete(id) }
+  } catch { /* cancelled */ }
+}
+function dismissSuggestedTitle() {
+  if (currentChatId.value) dismissedSuggestions.add(currentChatId.value)
+}
+async function applySessionTitle(chatId: number, title: string) {
+  const old = recentChats.value.find(c => c.id === chatId)
+  const oldTitle = old?.title
+  if (old) old.title = title
+  try {
+    await chatApi.updateSession(chatId, { title })
+    sortChats()
+  } catch (e: any) {
+    if (old && oldTitle) old.title = oldTitle
+    ElMessage.error('保存标题失败：' + formatApiError(e))
+  }
+}
 
 async function handleUserAction(action: 'download' | 'settings' | 'help' | 'logout') {
   switch (action) {
@@ -410,7 +832,7 @@ async function selectChat(id: number, options: { navigate?: boolean; silent?: bo
     setActiveChatId(id)
     if (navigate) router.push('/chat')
     await nextTick()
-    setTimeout(() => msgListRef.value?.scrollToBottom(), 150)
+    setTimeout(() => msgListRef.value?.scrollToBottom?.(), 150)
     return
   }
 
@@ -422,6 +844,7 @@ async function selectChat(id: number, options: { navigate?: boolean; silent?: bo
     if (import.meta.env.DEV) console.log(`[selectChat] id=${id} loaded ${msgs.length} messages`, msgs)
 
     currentChatId.value = id
+    const loadedSession = recentChats.value.find((c: any) => c.id === id)
     setChatMessages(id, msgs.map((m: any) => {
       // 编辑重发的版本历史：展示 active_version 对应的版本内容
       const hasVersions = !!(m.versions && m.versions.length)
@@ -434,6 +857,11 @@ async function selectChat(id: number, options: { navigate?: boolean; silent?: bo
         createdAt: m.created_at ? new Date(m.created_at).getTime() : Date.now(),
         files: extractFiles(m),
         sources: activeVersion?.sources ?? m.sources ?? [],
+        // 每条回答的实际模型：优先当前版本自带的 model，其次消息行顶层 model
+        model: activeVersion?.model ?? m.model ?? undefined,
+        // 历史消息/版本未记录模型时，导出固定回退到“加载时会话绑定的模型”。
+        // 不能等到切换当前会话模型后再回退，否则历史回答会被误标成新模型。
+        _legacyModelFallback: m.role === 'assistant' && !(activeVersion?.model ?? m.model) ? loadedSession?.model : undefined,
         // 历史提问附带的截图 id：由 UserImageStrip 按 id 取原图回显
         imageIds: Array.isArray(m.image_ids) && m.image_ids.length ? m.image_ids : undefined,
         _persisted: true,
@@ -447,7 +875,7 @@ async function selectChat(id: number, options: { navigate?: boolean; silent?: bo
         requestId: m.request_id ?? undefined,
       }
 
-      // 恢复持久化的思维链数据（短内容默认展开，长内容折叠）
+      // 恢复持久化的思考过程数据；展开/收起默认态由 ChatMessageList 统一决定（完成后默认收起，可点开复查）
       const thinkingData = activeVersion?.thinking ?? m.thinking
       if (m.role === 'assistant' && thinkingData) {
         msg.thinking = {
@@ -455,14 +883,19 @@ async function selectChat(id: number, options: { navigate?: boolean; silent?: bo
           elapsed: thinkingData.elapsed || 0,
           active: false
         }
-        // 短思维链（<500字符）默认展开，长思维链折叠
-        msg._thinkOpen = !!(msg.thinking.text) && (msg.thinking.text || '').length < 500
       }
 
       return msg
     }))
     msgs.forEach((m: any) => messageIds.add(m.id.toString()))
     setActiveChatId(id)
+    // 用已加载的消息摘要填充侧栏检索缓存，不为搜索再发 N+1 请求。
+    const loadedMsgs = messagesByChat.get(id) || []
+    const lastQuestion = [...loadedMsgs].reverse().find((m: any) => m.role === 'user')
+    const lastAnswer = [...loadedMsgs].reverse().find((m: any) => m.role === 'assistant' && m.content)
+    if (lastQuestion) {
+      rememberSessionMeta(id, lastQuestion.content, lastAnswer?.content, (lastQuestion.files || []).map((f: any) => f.name))
+    }
 
     // 刷新/切换回来时恢复上次未完成的分析（pending），避免“问题在、回答没了”
     void resumeSessionAnalysis(id)
@@ -534,6 +967,8 @@ async function onRenameChat(id: number, title: string) {
   if (chat) chat.title = title
   try {
     await chatApi.updateSession(id, { title })
+    sortChats()
+    if (suggestedTitles.get(id) === title) suggestedTitles.delete(id)
   } catch (e: any) {
     if (chat && prevTitle !== undefined) chat.title = prevTitle
     ElMessage.error('重命名失败: ' + (e?.response?.data?.detail || e?.message))
@@ -558,46 +993,20 @@ async function pinChat() {
   }
 }
 
+/**
+ * 会话菜单“导出”：与顶部“导出交付…”/回答“导出…”统一进入 ExportDialog。
+ * 不再维护第二套旧版即时下载格式（选择范围、交付包、PDF、剥离思考/工具日志均由 ExportDialog 负责）。
+ */
 async function exportChat() {
   const chatId = chatMenu.chatId
-  const chat = recentChats.value.find(c => c.id === chatId)
-  if (!chat) return
-
-  try {
-    // 如果是当前对话，使用内存中的消息；否则从服务端加载
-    let msgs = chatId === currentChatId.value
-      ? messages.value
-      : (await chatApi.getMessages(chatId)).data
-
-    if (!Array.isArray(msgs)) msgs = []
-    if (msgs.length === 0) {
-      ElMessage.warning('该对话暂无消息')
-      closeChatMenu()
-      return
-    }
-
-    // 转换为导出格式
-    const exportMessages: ExportMessage[] = msgs.map((m: any) => ({
-      role: m.role,
-      content: m.content || '',
-      createdAt: m.createdAt || (m.created_at ? new Date(m.created_at).getTime() : Date.now()),
-      sources: m.sources,
-      thinking: m.thinking,
-    }))
-
-    await exportChatUtil(exportMessages, {
-      title: chat.title || '对话记录',
-      model: chat.model || selectedModel.value,
-      includeMetadata: true,
-      includeSources: true,
-      includeThinking: false, // 默认不导出思维过程
-    })
-
-    ElMessage.success('对话已导出')
-  } catch (err: any) {
-    ElMessage.error('导出失败: ' + (err.message || '未知错误'))
-  }
   closeChatMenu()
+  if (!chatId || !recentChats.value.some(c => c.id === chatId)) return
+  // 非当前会话：先真正切换（加载该会话消息/抬头），成功后才打开导出，避免导出到别的会话内容
+  if (chatId !== currentChatId.value) {
+    await selectChat(chatId)
+  }
+  if (currentChatId.value !== chatId) return
+  openExportDialog('session')
 }
 
 async function deleteChat() {
@@ -622,17 +1031,81 @@ async function deleteChat() {
 
 // ── File Handling ─────────────────────────────────────────────
 
-const MAX_FILE_SIZE = 200 * 1024 * 1024  // 200MB
+// 上传限制全部来自服务端 policy（见 uploadPolicy / upload-policy-updated）
+function normalizeExtensions(list: string[] | undefined): string[] {
+  const seen = new Set<string>()
+  for (const raw of list || []) {
+    let ext = String(raw || '').trim().toLowerCase()
+    if (!ext) continue
+    if (!ext.startsWith('.')) ext = '.' + ext
+    seen.add(ext)
+  }
+  return [...seen]
+}
+
+function fileExtensionOf(name: string): string {
+  const base = String(name || '').trim()
+  const dot = base.lastIndexOf('.')
+  return dot > 0 ? base.slice(dot).toLowerCase() : ''
+}
+
+function allowedChatExtensions(): string[] {
+  return normalizeExtensions(uploadPolicy.accepted_chat_extensions)
+}
+
+function allowedScreenshotTypes(): string[] {
+  return (uploadPolicy.accepted_screenshot_types || []).map(t => String(t || '').toLowerCase())
+}
+
+/** 校验聊天附件（扩展名大小写不敏感 + 大小上限）；通过返回 null */
+function filePolicyError(file: File): string | null {
+  const exts = allowedChatExtensions()
+  const ext = fileExtensionOf(file.name)
+  if (!ext || !exts.includes(ext)) {
+    return `不支持的文件类型 "${file.name}"，仅支持 ${exts.join('、') || '（配置暂不可用）'}`
+  }
+  const maxBytes = Number(uploadPolicy.max_upload_bytes) || 0
+  if (maxBytes > 0 && file.size > maxBytes) {
+    return `文件 "${file.name}" 超过 ${uploadPolicy.max_upload_mb}MB 限制，无法添加`
+  }
+  return null
+}
+
+/** 校验截图（MIME 白名单 + 单张大小上限）；通过返回 null */
+function screenshotPolicyError(file: File): string | null {
+  const types = allowedScreenshotTypes()
+  const type = String(file.type || '').toLowerCase()
+  if (!type || !types.includes(type)) {
+    return `不支持的截图类型 "${file.type || file.name || '未知'}"，仅支持 ${types.join('、') || '（配置暂不可用）'}`
+  }
+  const maxBytes = Number(uploadPolicy.max_image_bytes) || 0
+  if (maxBytes > 0 && file.size > maxBytes) {
+    return `截图 "${file.name || '截图'}" 超过 ${uploadPolicy.max_image_size_mb}MB 限制，已跳过`
+  }
+  return null
+}
 
 /** 截图上传 + 识别：识别文本落到后端 chat_images，发送时按 id 绑定会话 */
 async function onImageInput(files: File[]) {
-  const MAX_IMAGES = 5
-  const room = MAX_IMAGES - attachedImages.value.length
-  if (room <= 0) {
-    ElMessage.warning(`一次最多附带 ${MAX_IMAGES} 张截图`)
+  const maxImages = Math.max(1, Number(uploadPolicy.max_chat_images) || 5)
+  const roomAtStart = maxImages - attachedImages.value.length
+  if (roomAtStart <= 0) {
+    ElMessage.warning(`最多 ${maxImages} 张截图，请先移除已有截图再添加`)
     return
   }
-  for (const file of files.slice(0, room)) {
+  let acceptedCount = 0
+  let overflow = false
+  for (const file of files) {
+    if (acceptedCount >= roomAtStart) {
+      overflow = true
+      break
+    }
+    const invalid = screenshotPolicyError(file)
+    if (invalid) {
+      ElMessage.warning(invalid)
+      continue
+    }
+    acceptedCount++
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
     attachedImages.value.push({
       id,
@@ -659,6 +1132,9 @@ async function onImageInput(files: File[]) {
       }
     }
   }
+  if (overflow) {
+    ElMessage.warning(`最多 ${maxImages} 张截图，本次仅保留前 ${roomAtStart} 张，请移除后再添加`)
+  }
 }
 
 function removeImage(id: string) {
@@ -668,13 +1144,66 @@ function removeImage(id: string) {
   attachedImages.value.splice(idx, 1)
 }
 
+function moveImage(id: string, delta: -1 | 1) {
+  const idx = attachedImages.value.findIndex(i => i.id === id)
+  const next = idx + delta
+  if (idx < 0 || next < 0 || next >= attachedImages.value.length) return
+  const list = [...attachedImages.value]
+  const [item] = list.splice(idx, 1)
+  list.splice(next, 0, item)
+  attachedImages.value = list
+}
+
+/** 真正重新上传图像并调用 OCR；不伪造后端“重新识别”端点。 */
+async function reRecognizeImage(id: string) {
+  const item = attachedImages.value.find(i => i.id === id)
+  if (!item || item.status === 'uploading') return
+  item.status = 'uploading'
+  item.error = undefined
+  item.lowConfidence = undefined
+  try {
+    const { data } = await chatApi.uploadChatImage(item.file, currentChatId.value || undefined)
+    const target = attachedImages.value.find(i => i.id === id)
+    if (!target) return
+    target.imageId = data.id
+    target.path = data.recognize_path || undefined
+    target.text = data.text || ''
+    target.correctedText = ''
+    target.proofreadSaved = false
+    target.status = data.status === 'succeeded' ? 'done' : 'error'
+    if (data.status !== 'succeeded') target.error = data.error_message || '识别失败'
+  } catch (e: any) {
+    const target = attachedImages.value.find(i => i.id === id)
+    if (target) { target.status = 'error'; target.error = formatApiError(e) }
+  }
+}
+
+function unresolvedForSend(img: ImageAttachment): boolean {
+  const recognized = String(img.correctedText ?? img.text ?? '').trim()
+  const low = img.lowConfidence || img.status !== 'done' || recognized.length < 8
+  if (img.status !== 'done' || !img.imageId) return true
+  return !!low && !img.proofreadSaved
+}
+function focusProofreadFromConfirm() {
+  sendImageConfirm.visible = false
+  nextTick(() => {
+    document.querySelector('.proofread-panel')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+    ;(document.querySelector('.proofread-panel textarea') as HTMLTextAreaElement | null)?.focus()
+  })
+}
+function confirmSendAnyway() {
+  sendImageConfirm.visible = false
+  sendMessage({ skipImageConfirm: true })
+}
+
 function onFileInput(e: Event) {
   const t = e.target as HTMLInputElement
   if (t.files) {
     for (let i = 0; i < t.files.length; i++) {
       const f = t.files[i]
-      if (f.size > MAX_FILE_SIZE) {
-        ElMessage.warning(`文件 "${f.name}" 超过 200MB 限制，已跳过`)
+      const invalid = filePolicyError(f)
+      if (invalid) {
+        ElMessage.warning(invalid)
         continue
       }
       attachedFiles.value.push({
@@ -687,11 +1216,166 @@ function onFileInput(e: Event) {
     }
   }
   t.value = ''
+  syncUploadQueue(attachedFiles.value, attachedImages.value, {
+    chatId: currentChatId.value || undefined, queryText: inputText.value, prune: true,
+  })
 }
 
 function removeFile(id: string) {
   attachedFiles.value = attachedFiles.value.filter(f => f.id !== id)
+  syncUploadQueue(attachedFiles.value, attachedImages.value, {
+    chatId: currentChatId.value || undefined, queryText: inputText.value, prune: true,
+  })
 }
+
+async function retryQueuedUpload(queueId: string) {
+  const rec = getQueuedRaw(queueId)
+  if (!rec) return
+  if (rec.kind === 'image') {
+    const img = rec.raw as ImageAttachment
+    if (img && !img.file) return
+    incrementQueueRetry(queueId)
+    await reRecognizeImage(img.id)
+    return
+  }
+  const fa = rec.raw as FileAttachment
+  if (!fa || !rec.chatId) {
+    ElMessage.warning('原会话信息已丢失，请重新选择文件后发送')
+    return
+  }
+  if (fa.status === 'uploading' || fa.status === 'parsing') return
+  incrementQueueRetry(queueId)
+  fa.status = 'pending'
+  fa.error = undefined
+  fa.progress = 0
+  try {
+    await waitWhileUploadPaused()
+    if (rec.chatId === currentChatId.value) setLoadingPhase(rec.chatId, 'uploading')
+    await processFiles([fa], rec.queryText || fa.name, rec.chatId)
+    finishUploadQueueBatch([fa])
+  } catch (e: any) {
+    markQueueFailure(queueId, formatApiError(e))
+  } finally {
+    if (rec.chatId === currentChatId.value) setLoadingPhase(rec.chatId, 'idle')
+  }
+}
+
+function removeQueuedItem(queueId: string) {
+  const rec = getQueuedRaw(queueId)
+  if (rec) {
+    if (rec.kind === 'image') {
+      attachedImages.value = attachedImages.value.filter(i => i.id !== (rec.raw as ImageAttachment).id)
+    } else if (!(rec as any).activeRun) {
+      attachedFiles.value = attachedFiles.value.filter(f => f.id !== (rec.raw as FileAttachment).id)
+    }
+  }
+  dismissQueueItem(queueId)
+}
+
+/**
+ * 通过一次性的隐藏 file input 让用户重新选择刷新后丢失句柄的原文件；取消（cancel 事件）返回 null。
+ * 不覆盖输入区现有文件选择逻辑；只在用户点击上传队列里的“重新选择文件”时临时创建并移除。
+ */
+function pickReselectFile(accept?: string): Promise<File | null> {
+  return new Promise((resolve) => {
+    if (typeof document === 'undefined') { resolve(null); return }
+    const input = document.createElement('input')
+    input.type = 'file'
+    if (accept) input.accept = accept
+    input.style.position = 'fixed'
+    input.style.left = '-9999px'
+    input.setAttribute('aria-hidden', 'true')
+    input.tabIndex = -1
+    let settled = false
+    const cleanup = () => {
+      input.removeEventListener('change', onChange)
+      input.removeEventListener('cancel', onCancel)
+      input.remove()
+    }
+    const finish = (file: File | null) => {
+      if (settled) return
+      settled = true
+      cleanup()
+      resolve(file)
+    }
+    const onChange = () => finish(input.files && input.files[0] ? input.files[0] : null)
+    const onCancel = () => finish(null)
+    input.addEventListener('change', onChange)
+    input.addEventListener('cancel', onCancel)
+    document.body.appendChild(input)
+    input.click()
+  })
+}
+
+/**
+ * 上传队列“重新选择文件”：刷新/失败后队列条目缺少 File 句柄时，按原文件名与大小让用户重选原文件，
+ * 校验通过后用新句柄替换旧失败条目并走既有真实上传/重试链路。
+ * 已完整上传的日志仍由既有自动找回逻辑处理（本函数只处理无句柄的失败条目）。
+ */
+async function handleUploadReselect(request: UploadReselectRequest): Promise<void> {
+  const item = uploadQueueState.items.find((i) => i.id === request.id)
+  if (!item || item.status === 'completed') return
+  if (getQueuedRaw(request.id)) {
+    // 句柄已在内存中恢复（例如重复点击）：直接走原重试
+    void retryQueuedUpload(request.id)
+    return
+  }
+  const picked = await pickReselectFile(request.kind === 'image' ? 'image/*' : undefined)
+  if (!picked) return
+  const sizeMismatch = Number(item.size) > 0 && Number(picked.size) !== Number(item.size)
+  if (picked.name !== item.name || sizeMismatch) {
+    ElMessage.warning(`所选文件「${picked.name}」与原队列条目「${item.name}」（${formatSizeStr(item.size)}）不一致，请重新选择同一个文件。`)
+    return
+  }
+  if (request.kind === 'image') {
+    const invalid = screenshotPolicyError(picked)
+    if (invalid) { ElMessage.warning(invalid); return }
+    const maxImages = Math.max(1, Number(uploadPolicy.max_chat_images) || 5)
+    if (attachedImages.value.length >= maxImages) {
+      ElMessage.warning(`最多 ${maxImages} 张截图，请先移除已有截图再重新选择`)
+      return
+    }
+    // 旧条目只有元数据、没有句柄：移除后用新句柄真实上传并 OCR，新截图会进入输入区带校对面板
+    dismissQueueItem(request.id)
+    attachedImages.value = attachedImages.value.filter((img) => img.name !== item.name)
+    await onImageInput([picked])
+    return
+  }
+  const invalid = filePolicyError(picked)
+  if (invalid) { ElMessage.warning(invalid); return }
+  const chatId = item.chatId || currentChatId.value || 0
+  if (!chatId) {
+    ElMessage.warning('原会话信息已丢失，暂时无法从队列续传；请在输入区重新选择该文件并发送。')
+    return
+  }
+  dismissQueueItem(request.id)
+  attachedFiles.value = attachedFiles.value.filter((f) => f.name !== item.name)
+  const fa: FileAttachment = {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    file: picked,
+    name: picked.name,
+    progress: 0,
+    status: 'pending',
+  }
+  attachedFiles.value.push(fa)
+  syncUploadQueue(attachedFiles.value, attachedImages.value, {
+    chatId, queryText: inputText.value, prune: true,
+  })
+  await retryQueuedUpload(`file:${fa.id}`)
+}
+
+watch([attachedFiles, attachedImages], ([files, images]) => {
+  for (const img of images) {
+    if (img.proofreadSaved && img.correctedText != null) {
+      const corrected = img.correctedText.trim()
+      if (img.text !== corrected) img.text = corrected
+      if (corrected.length >= 8) img.lowConfidence = false
+    }
+  }
+  syncUploadQueue(files, images, {
+    chatId: currentChatId.value || undefined, queryText: inputText.value, prune: true,
+  })
+}, { deep: true })
 
 const previewVisible = ref(false)
 const previewContent = ref('')
@@ -716,7 +1400,44 @@ async function previewFile(f: MsgAttachment) {
 
 // ── Chat / Send Message ──────────────────────────────────────
 
-async function sendMessage() {
+/** TU-N4：为真实发送/上传创建诊断任务；失败不阻断主流程，任务中心手动操作会显式报错。 */
+async function createDiagnosticTask(chatId: number, title: string, kind: string): Promise<number | null> {
+  try {
+    const { data } = await workspaceApi.createTask({
+      title: title.slice(0, 80), kind, session_id: chatId, status: 'running', progress: 5, stage: '准备中',
+    })
+    return data?.id ?? null
+  } catch (e: any) {
+    console.warn('[workspace] create task failed:', e?.message || e)
+    return null
+  }
+}
+async function patchDiagnosticTask(taskId: number | null, payload: Record<string, any>) {
+  if (!taskId) return false
+  try { await workspaceApi.updateTask(taskId, payload as any); return true } catch (e: any) {
+    console.warn('[workspace] update task failed:', e?.message || e)
+    return false
+  }
+}
+async function finalizeDiagnosticTask(taskId: number | null, chatId: number) {
+  if (!taskId) return
+  const list = messagesByChat.get(chatId) || []
+  const last = [...list].reverse().find((m: any) => m.role === 'assistant')
+  const failed = last?.status === 'failed' || (!last?.content || String(last.content).startsWith('❌'))
+  if (failed) {
+    await patchDiagnosticTask(taskId, {
+      status: 'failed', stage: '失败', progress: 100, is_read: false,
+      error_message: last?.errorMessage || String(last?.content || '诊断未完成').slice(0, 300),
+    })
+  } else {
+    await patchDiagnosticTask(taskId, {
+      status: 'completed', stage: '已完成', progress: 100, is_read: false,
+      result_summary: String(last?.content || '').replace(/\s+/g, ' ').slice(0, 300),
+    })
+  }
+}
+
+async function sendMessage(options: { skipImageConfirm?: boolean } = {}) {
   const text = inputText.value.trim()
   const files = [...attachedFiles.value]
   if (!text) return
@@ -734,34 +1455,98 @@ async function sendMessage() {
     )
     return
   }
+  // 上传/识别中禁止发送（按钮已禁用，这里再做一次兜底）
+  if (attachedFiles.value.some(f => f.status === 'uploading')) {
+    ElMessage.warning('文件上传中，请等待上传完成后再发送')
+    return
+  }
+  if (attachedImages.value.some(i => i.status === 'uploading')) {
+    ElMessage.warning('截图识别中，请等待识别完成后再发送')
+    return
+  }
+  const unresolvedImages = attachedImages.value.filter(unresolvedForSend)
+  if (unresolvedImages.length > 0 && !options.skipImageConfirm) {
+    sendImageConfirm.count = unresolvedImages.length
+    sendImageConfirm.visible = true
+    return
+  }
+  // 发送前按最新的服务端策略再校验一次（防止选完文件后策略被更新）
+  const maxImagesNow = Math.max(1, Number(uploadPolicy.max_chat_images) || 5)
+  const mobileForSend = mobileEvidence.value
+  const mobileImageIdsForSend = mobileForSend?.imageIds || []
+  if (attachedImages.value.length + mobileImageIdsForSend.length > maxImagesNow) {
+    ElMessage.error(`最多 ${maxImagesNow} 张截图，请移除多余截图${mobileImageIdsForSend.length ? '或移动现场材料' : ''}后再发送`)
+    return
+  }
+  for (const fa of attachedFiles.value) {
+    const invalid = filePolicyError(fa.file)
+    if (invalid) {
+      ElMessage.error(invalid)
+      return
+    }
+  }
+  for (const img of attachedImages.value) {
+    const invalid = screenshotPolicyError(img.file)
+    if (invalid) {
+      ElMessage.error(invalid)
+      return
+    }
+  }
+  const runModel = activeModel.value
+  const mobileAnalysisPromiseForSend = mobileForSend ? mobileAnalysisRequest : null
+  const mobileHasAnalysis = !!mobileForSend?.items.some(item => item.kind === 'log' && item.analysisId)
   setSending(chatId, true)
 
   const isNewChat = !chatId
-  const imageIds = attachedImages.value
+  const imageIds = [...attachedImages.value
     .filter(i => i.status === 'done' && i.imageId)
-    .map(i => i.imageId as number)
+    .map(i => i.imageId as number), ...mobileImageIdsForSend]
+  const proofreadTexts = attachedImages.value
+    .map((i, idx) => ({ idx: idx + 1, text: String(i.correctedText ?? i.text ?? '').trim() }))
+    .filter(i => i.text)
+    .map(i => `图${i.idx}：${i.text}`)
+  const queuedImages = [...attachedImages.value]
+  detachUploadQueue(files, queuedImages, chatId || 0, text)
   inputText.value = ''
   attachedFiles.value = []
-  attachedImages.value.forEach(i => URL.revokeObjectURL(i.previewUrl))
+  queuedImages.forEach(i => URL.revokeObjectURL(i.previewUrl))
   attachedImages.value = []
+  let taskId: number | null = null
+  let taskFinalized = false
 
   try {
     if (isNewChat) {
       try {
-        const { data: s } = await chatApi.createSession(text.slice(0, 30) || '新对话', selectedModel.value)
+        const { data: s } = await chatApi.createSession(text.slice(0, 30) || '新对话', runModel)
         setSending(chatId, false)
         chatId = s.id
         setSending(chatId, true)
         ensureChatMessages(s.id)
         currentChatId.value = s.id
         setActiveChatId(s.id)
-        recentChats.value.unshift({ id: s.id, title: s.title || text.slice(0, 30), model: s.model || undefined, pinned: false, updatedAt: s.updated_at || s.created_at })
+        recentChats.value.unshift({ id: s.id, title: s.title || text.slice(0, 30), model: s.model || runModel, pinned: false, updatedAt: s.updated_at || s.created_at })
+        // 新会话创建后把活跃上传队列关联到真实会话，供失败任务重试
+        detachUploadQueue(files, queuedImages, chatId, text)
       } catch (e: any) {
         console.error('[sendMessage] create session failed:', e?.response?.data?.detail || e?.message || e)
         ElMessage.warning('创建会话失败，请重试')
+        if (mobileForSend && !inputText.value.trim()) inputText.value = mobileEvidenceDraft.value
+        if (files.length) finishUploadQueueBatch(files)
         return
       }
     }
+
+    if (mobileForSend) consumeMobileEvidence()
+    if (mobileForSend && mobileAnalysisPromiseForSend) {
+      const mobileAnalysis = await mobileAnalysisPromiseForSend
+      if (mobileAnalysis?.log_id) {
+        lastAnalysisByChat.set(chatId, mobileAnalysis)
+      } else if (mobileHasAnalysis) {
+        ElMessage.info('现场日志的诊断上下文暂未就绪，已先携带截图与识别信息提问')
+      }
+    }
+
+    taskId = await createDiagnosticTask(chatId, files.length ? `日志分析：${text.slice(0, 40)}` : `问答：${text.slice(0, 40)}`, files.length ? 'upload' : 'chat')
 
     const attachments: MsgAttachment[] = files.map(f => ({
       name: f.name,
@@ -772,7 +1557,8 @@ async function sendMessage() {
     const fileTag = files.length
       ? `[上传文件: ${files.map(f => `${f.name} (${formatSizeStr(f.file.size)})`).join(', ')}]`
       : ''
-    const userMsg = fileTag ? `${text}\n${fileTag}` : text
+    const proofreadBlock = proofreadTexts.length ? `\n[截图校对文本：${proofreadTexts.join('；')}]` : ''
+    const userMsg = fileTag ? `${text}${proofreadBlock}\n${fileTag}` : `${text}${proofreadBlock}`
     const userMsgObj = addMessage('user', userMsg, attachments, chatId, imageIds)
 
     // 用户消息先持久化，确保刷新后 selectChat 能恢复完整历史（含截图）
@@ -791,17 +1577,35 @@ async function sendMessage() {
 
     if (files.length > 0) {
       setLoadingPhase(chatId, 'uploading')
+      await patchDiagnosticTask(taskId, { status: 'running', progress: 20, stage: '上传并解析日志' })
       await processFiles(files, userMsg, chatId)
+      refreshSessionDiscovery(chatId)
+      taskFinalized = true
+      await finalizeDiagnosticTask(taskId, chatId)
     } else if (pendingClarificationByChat.get(chatId)) {
       setLoadingPhase(chatId, 'analyzing')
+      await patchDiagnosticTask(taskId, { status: 'running', progress: 40, stage: '结合补充信息重新分析' })
       await reanalyzeWithClarification(userMsg, chatId)
+      refreshSessionDiscovery(chatId)
+      taskFinalized = true
+      await finalizeDiagnosticTask(taskId, chatId)
     } else if (userMsg) {
       setLoadingPhase(chatId, 'streaming')
+      await patchDiagnosticTask(taskId, { status: 'running', progress: 45, stage: '生成回答' })
       await streamChat(userMsg, chatId, undefined, imageIds)
+      refreshSessionDiscovery(chatId)
+      taskFinalized = true
+      await finalizeDiagnosticTask(taskId, chatId)
     }
   } catch (e: any) {
     addMessage('assistant', `❌ 失败：${formatApiError(e)}`, undefined, chatId)
+    await patchDiagnosticTask(taskId, { status: 'failed', stage: '失败', progress: 100, is_read: false, error_message: formatApiError(e) })
+    taskFinalized = true
   } finally {
+    if (!taskFinalized && taskId) {
+      await patchDiagnosticTask(taskId, { status: 'failed', stage: '未完成', progress: 100, is_read: false, error_message: '任务未完成，请查看会话' })
+    }
+    if (files.length) finishUploadQueueBatch(files)
     setLoadingPhase(chatId, 'idle')
     setSending(chatId, false)
   }
@@ -811,6 +1615,7 @@ async function sendMessage() {
 async function reanalyzeWithClarification(text: string, chatId: number) {
   const pending = pendingClarificationByChat.get(chatId)
   if (!pending) return
+  const runModel = modelForChat(chatId)
   const started = Date.now()
   const id = started.toString()
   messageIds.add(id)
@@ -820,17 +1625,19 @@ async function reanalyzeWithClarification(text: string, chatId: number) {
     role: 'assistant',
     content: '',
     createdAt: started,
+    model: runModel,
     thinking: { elapsed: 0, active: true, text: '正在结合补充信息重新分析…' },
     sources: [] as ChatSource[],
   })
   const msg = msgs[msgs.length - 1]
   try {
-    const res = await chatApi.runAnalysis(pending.logId, selectedModel.value, text)
+    const res = await chatApi.runAnalysis(pending.logId, runModel, text)
     const detail = (await chatApi.getAnalysisResult(res.data.id)).data
     lastAnalysisByChat.set(chatId, detail)
     const response = detail.diagnosis_markdown || detail.summary || '分析完成'
     msg.content = response
     msg.sources = detail.sources || detail.knowledge_sources || detail.references || []
+    msg.model = detail.model || msg.model || runModel
     msg.thinking.active = false
     msg.thinking.elapsed = Math.max(1, Math.round((Date.now() - started) / 1000))
     if (detail.needs_clarification && (detail.questions || []).length) {
@@ -842,12 +1649,12 @@ async function reanalyzeWithClarification(text: string, chatId: number) {
     await chatApi.saveMessage(chatId, 'assistant', response, msg.sources, {
       text: msg.thinking.text,
       elapsed: msg.thinking.elapsed,
-    }).then(({ data: saved }) => { if (saved?.id != null) msg._dbId = saved.id }).catch(() => { })
+    }, undefined, undefined, undefined, { model: msg.model }).then(({ data: saved }) => { if (saved?.id != null) msg._dbId = saved.id }).catch(() => { })
   } catch (e: any) {
     msg.content = `❌ 分析失败：${formatApiError(e)}`
     msg.thinking.active = false
   } finally {
-    if (currentChatId.value === chatId) msgListRef.value?.scrollToBottom()
+    if (currentChatId.value === chatId) msgListRef.value?.scrollToBottom?.()
   }
 }
 
@@ -864,10 +1671,12 @@ function waitForAnalysis(
 /** 预处理进度轮询的停止函数，按 logId 存放（分析结束即停） */
 const ingestStops = new Map<number, () => void>()
 
-/** 大文件走分片上传的阈值与分片大小（与后端 CHUNK_SIZE 一致）
- * 12MB 级别的日志单请求直传在网关/后台标签页下容易卡住，阈值降到 8MB 走分片。 */
-const CHUNK_THRESHOLD = 8 * 1024 * 1024
-const CHUNK_SIZE = 8 * 1024 * 1024
+/** 大文件走分片上传的阈值与分片大小：以服务端上传策略为准（默认 8MiB） */
+function uploadChunkThresholdBytes(): number {
+  return Number(uploadPolicy.max_chunk_size_bytes)
+    || Number(uploadPolicy.max_chunk_size_mb) * 1024 * 1024
+    || 8 * 1024 * 1024
+}
 /** 单请求上传的超时与“无进度”上限 */
 const UPLOAD_TIMEOUT_MS = 120000
 const UPLOAD_STALL_MS = 60000
@@ -884,7 +1693,7 @@ function newRequestId(): string {
  *  requestId 是幂等键：服务端同一 request_id 只会产生一条日志。 */
 async function uploadLogFile(fa: FileAttachment, text: string, requestId: string, chatId: number): Promise<number> {
   const file = fa.file
-  if (file.size > CHUNK_THRESHOLD) {
+  if (file.size > uploadChunkThresholdBytes()) {
     const fingerprint = `${fa.name}:${file.size}:${file.lastModified}`
     const init = await chatApi.initChunkedUpload({
       filename: fa.name,
@@ -897,7 +1706,7 @@ async function uploadLogFile(fa: FileAttachment, text: string, requestId: string
     savePendingUpload(chatId, {
       requestId, fileName: fa.name, size: file.size, fingerprint, uploadId,
     })
-    const chunkSize = Number(init.data.chunk_size) || CHUNK_SIZE
+    const chunkSize = Number(init.data.chunk_size) || uploadChunkThresholdBytes()
     const total = Number(init.data.total_chunks) || Math.ceil(file.size / chunkSize)
     const received = new Set<number>((init.data.received || []).map((n: any) => Number(n)))
     for (let index = 0; index < total; index++) {
@@ -1038,6 +1847,8 @@ async function applyAnalysisResult(
 ): Promise<void> {
   const sources = detail.sources || detail.knowledge_sources || detail.references || []
   const response = analysisResponseText(detail, faName)
+  // 真实模型：优先分析结果里的 model，其次该消息已有值，最后用发起时选择的模型
+  msg.model = detail.model || msg.model || activeModel.value
   msg.content = response
   msg.sources = sources
   msg.status = 'ok'
@@ -1057,6 +1868,7 @@ async function applyAnalysisResult(
     await chatApi.updateMessage(chatId, msg._dbId, {
       content: response,
       sources,
+      model: msg.model,
       thinking: thinkingData,
       status: 'ok',
       error_message: '',
@@ -1066,6 +1878,7 @@ async function applyAnalysisResult(
       status: 'ok',
       analysis_id: msg.analysisId ?? null,
       log_id: msg.logId ?? null,
+      model: msg.model,
     }).then(({ data: saved }) => { if (saved?.id != null) msg._dbId = saved.id }).catch(() => { })
   }
 }
@@ -1167,7 +1980,7 @@ async function resumeSessionAnalysis(chatId: number) {
     if (!analysis && pending.logId) {
       const prevUser = [...list].reverse().find((m: any) => m.role === 'user')
       const query = String(prevUser?.content || '').replace(/\n?\[上传文件:.*?\]/g, '').trim()
-      const queued = await chatApi.runAnalysisAsync(pending.logId, selectedModel.value, query, {
+      const queued = await chatApi.runAnalysisAsync(pending.logId, modelForChat(chatId), query, {
         requestId: newRequestId(),
         sessionId: chatId,
       })
@@ -1207,7 +2020,7 @@ async function resumeSessionAnalysis(chatId: number) {
   } finally {
     resumingSessions.delete(chatId)
     setLoadingPhase(chatId, 'idle')
-    if (currentChatId.value === chatId) msgListRef.value?.scrollToBottom()
+    if (currentChatId.value === chatId) msgListRef.value?.scrollToBottom?.()
   }
 }
 
@@ -1239,7 +2052,7 @@ async function handleRetryAnalysis(msg: any) {
   }
   setLoadingPhase(chatId, 'analyzing')
   try {
-    const queued = await chatApi.runAnalysisAsync(logId, selectedModel.value, query, {
+    const queued = await chatApi.runAnalysisAsync(logId, modelForChat(chatId), query, {
       requestId: newRequestId(),
       sessionId: chatId,
     })
@@ -1262,6 +2075,7 @@ async function handleRetryAnalysis(msg: any) {
 
 async function processFiles(files: FileAttachment[], text: string, chatId: number) {
   setLoadingPhase(chatId, 'uploading')
+  const runModel = modelForChat(chatId)
   const queryText = text.replace(/\n?\[上传文件:.*?\]/g, '').trim()
   const prepared: any[] = []
 
@@ -1278,6 +2092,7 @@ async function processFiles(files: FileAttachment[], text: string, chatId: numbe
       role: 'assistant',
       content: '',
       createdAt: startedAt,
+      model: runModel,
       status: 'pending',
       requestId,
       thinking: { elapsed: 0, active: true, text: '正在读取日志文件并提取关键事件…' },
@@ -1382,13 +2197,13 @@ async function processFiles(files: FileAttachment[], text: string, chatId: numbe
         processingMsg.thinking.elapsed = Math.max(
           1, Math.round((Date.now() - analysisStartedAt) / 1000),
         )
-        if (currentChatId.value === chatId) msgListRef.value?.scrollToBottom()
+        if (currentChatId.value === chatId) msgListRef.value?.scrollToBottom?.()
       }
 
       try {
         updateThinking('正在解析日志并提取关键错误片段…')
         const requestId = newRequestId()
-        const queued = await chatApi.runAnalysisAsync(logId, selectedModel.value, itemQuery, {
+        const queued = await chatApi.runAnalysisAsync(logId, runModel, itemQuery, {
           requestId,
           sessionId: chatId,
         })
@@ -1425,7 +2240,7 @@ async function processFiles(files: FileAttachment[], text: string, chatId: numbe
         ingestStops.delete(logId)
       }
 
-      if (currentChatId.value === chatId) msgListRef.value?.scrollToBottom()
+      if (currentChatId.value === chatId) msgListRef.value?.scrollToBottom?.()
     }),
   )
 }
@@ -1435,19 +2250,22 @@ async function streamChat(text: string, chatId: number, reuseMsg?: any, imageIds
   messageIds.add(aId)
   const msgs = ensureChatMessages(chatId)
   let replyMsg: any
+  const requestedModel = activeModel.value
   if (reuseMsg) {
     // 编辑重发：复用旧回答消息对象继续接收新回答（旧版本已归档进 versions）
     replyMsg = reuseMsg
+    replyMsg.model = requestedModel
   } else {
     msgs.push({
       id: aId, role: 'assistant', content: '', createdAt: thinkStart,
+      model: requestedModel,
       thinking: { elapsed: 0, text: '', active: false }, sources: [] as ChatSource[],
     })
     // 必须经响应式代理取消息对象：直接持有原始对象，后续 token 追加不会触发渲染
     replyMsg = msgs[msgs.length - 1]
   }
   const scrollToBottomIfActive = () => {
-    if (currentChatId.value === chatId) msgListRef.value?.scrollToBottom()
+    if (currentChatId.value === chatId) msgListRef.value?.scrollToBottom?.()
   }
 
   let firstToken = true
@@ -1460,7 +2278,7 @@ async function streamChat(text: string, chatId: number, reuseMsg?: any, imageIds
   await chatApi.sendMessageStream(
     chatId,
     text,
-    selectedModel.value,
+    requestedModel,
     (token: string) => {
       receivedToken = true
       if (firstToken) {
@@ -1472,7 +2290,9 @@ async function streamChat(text: string, chatId: number, reuseMsg?: any, imageIds
       replyMsg.content += token
       scrollToBottomIfActive()
     },
-    async (_model: string) => {
+    async (doneModel: string) => {
+      // 实际模型以流式回调 done.model 为准；缺失时回退发起时选择的模型
+      replyMsg.model = doneModel || requestedModel
       const chat = recentChats.value.find(c => c.id === chatId)
       if (chat && chat.title === '新对话') chat.title = text.slice(0, 30)
       replyMsg.thinking.elapsed = Math.max(1, Math.round((Date.now() - thinkStart) / 1000))
@@ -1497,10 +2317,7 @@ async function streamChat(text: string, chatId: number, reuseMsg?: any, imageIds
       replyMsg.thinking.text += reasoning
       replyMsg.thinking.elapsed = Math.max(1, Math.round((Date.now() - thinkStart) / 1000))
       replyMsg.thinking.active = true
-      // 思维链短时默认展开，超过 500 字符自动折叠（太啰嗦）
-      if (replyMsg._thinkOpen === undefined) {
-        replyMsg._thinkOpen = replyMsg.thinking.text.length < 500
-      }
+      // 进行中默认展开由 ChatMessageList 负责；不在这里写 _thinkOpen，避免覆盖用户手动选择
     },
     (sources: ChatSource[]) => { replyMsg.sources = sources },
     (questions: any[]) => { replyMsg.clarification = questions },
@@ -1533,10 +2350,13 @@ async function persistReplyMessage(chatId: number, replyMsg: any, versioned: boo
   } : undefined
   if (versioned && replyMsg._dbId != null) {
     const idx = snapshotVersion(replyMsg, replyMsg.activeVersion)
+    // snapshotVersion 只快照 content/sources/thinking，这里补上该版本的实际模型
+    if (replyMsg.model && replyMsg.versions?.[idx]) replyMsg.versions[idx].model = replyMsg.model
     try {
       await chatApi.updateMessage(chatId, replyMsg._dbId, {
         content: replyMsg.content,
         sources: replyMsg.sources,
+        model: replyMsg.model ?? null,
         thinking: thinkingData,
         versions: replyMsg.versions,
         active_version: idx,
@@ -1551,6 +2371,7 @@ async function persistReplyMessage(chatId: number, replyMsg: any, versioned: boo
     const { data: saved } = await chatApi.saveMessage(
       chatId, 'assistant', replyMsg.content, replyMsg.sources, thinkingData,
       replyMsg.versions, replyMsg.activeVersion,
+      undefined, { model: replyMsg.model ?? null },
     )
     if (saved?.id != null) replyMsg._dbId = saved.id
   } catch (e) {
@@ -1594,7 +2415,7 @@ function addMessage(role: string, content: string, files?: MsgAttachment[], chat
   if (import.meta.env.DEV) console.log(`[addMessage] Added ${role} message to chat ${chatId}`, newMsg)
 
   setTimeout(() => {
-    if (currentChatId.value === chatId) msgListRef.value?.scrollToBottom()
+    if (currentChatId.value === chatId) msgListRef.value?.scrollToBottom?.()
   }, 50)
   // 返回响应式代理对象（后续持久化后把行 ID 记到 _dbId）
   return ensureChatMessages(chatId)[ensureChatMessages(chatId).length - 1]
@@ -1638,11 +2459,18 @@ async function handleRegenerate(assistantMsg: any) {
   // 旧回答归档成上一版本，然后在**同一条消息**上重新生成。
   // 早期实现是把这条消息从本地列表截掉再新插一条：服务端旧行还在，
   // 切走会话再回来重新拉取时旧回答就“复活”，还会与新回答并存。
-  const oldIdx = snapshotVersion(assistantMsg, assistantMsg.activeVersion ?? 0)
+  const oldVersionIdx = assistantMsg.activeVersion ?? 0
+  // 旧版本归档前记住它自己的实际模型（旧版本记录缺 model 时回退消息级模型）
+  const oldModel = assistantMsg.versions?.[oldVersionIdx]?.model ?? assistantMsg.model
+  const oldIdx = snapshotVersion(assistantMsg, oldVersionIdx)
+  if (oldModel && assistantMsg.versions?.[oldIdx]) assistantMsg.versions[oldIdx].model = oldModel
   const newIdx = oldIdx + 1
   assistantMsg.versions = [...(assistantMsg.versions || [])]
-  assistantMsg.versions[newIdx] = { content: '' }
+  const nextModel = activeModel.value
+  const versionNow = Date.now()
+  assistantMsg.versions[newIdx] = { content: '', model: nextModel, createdAt: versionNow, updatedAt: versionNow }
   assistantMsg.activeVersion = newIdx
+  assistantMsg.model = nextModel
   assistantMsg.content = ''
   assistantMsg.sources = []
   assistantMsg.thinking = { elapsed: 0, text: '', active: true }
@@ -1656,6 +2484,7 @@ async function handleRegenerate(assistantMsg: any) {
       content: '',
       versions: assistantMsg.versions,
       active_version: newIdx,
+      model: assistantMsg.model ?? null,
     }).catch((e: any) => console.warn('[handleRegenerate] reset message failed:', e))
   }
   try {
@@ -1664,10 +2493,12 @@ async function handleRegenerate(assistantMsg: any) {
     // 一个 token 都没回来（失败/被立即取消）：回退旧版本，别留空回答在库里
     if (!String(assistantMsg.content || '').trim()) {
       applyVersion(assistantMsg, oldIdx)
+      assistantMsg.model = assistantMsg.versions?.[oldIdx]?.model ?? assistantMsg.model
       if (assistantMsg._dbId != null) {
         await chatApi.updateMessage(chatId, assistantMsg._dbId, {
           content: assistantMsg.content,
           sources: assistantMsg.sources,
+          model: assistantMsg.model ?? null,
           versions: assistantMsg.versions,
           active_version: oldIdx,
         }).catch((e: any) => console.warn('[handleRegenerate] restore failed:', e))
@@ -1722,12 +2553,16 @@ async function handleEditSend(userMsg: any, newText: string) {
     setLoadingPhase(chatId, 'streaming')
     if (ans) {
       // 归档旧回答（快照到其当前版本下标，与提问版本下标对齐）
-      const oldIdx = snapshotVersion(ans, ans.activeVersion ?? Math.max(0, newIdx - 1))
+      const oldVersionIdx = ans.activeVersion ?? Math.max(0, newIdx - 1)
+      // 归档旧版本前记住该版本自己的实际模型（旧版本记录缺 model 时回退消息级模型）
+      const oldModel = ans.versions?.[oldVersionIdx]?.model ?? ans.model
+      const oldIdx = snapshotVersion(ans, oldVersionIdx)
+      if (oldModel && ans.versions?.[oldIdx]) ans.versions[oldIdx].model = oldModel
       ans.activeVersion = newIdx
-      if (ans.versions && ans.versions.length <= newIdx) {
-        ans.versions = [...ans.versions]
-        ans.versions[newIdx] = { content: '' }
-      }
+      ans.versions = [...(ans.versions || [])]
+      const answerNow = Date.now()
+      ans.versions[newIdx] = { content: '', model: activeModel.value, createdAt: answerNow, updatedAt: answerNow }
+      ans.model = activeModel.value
       ans.content = ''
       ans.sources = []
       ans.thinking = { elapsed: 0, text: '', active: true }
@@ -1755,14 +2590,31 @@ function handleSwitchVersion(msg: any, idx: number) {
   const ans: any = i !== -1 && i + 1 < msgs.length && msgs[i + 1].role === 'assistant' ? msgs[i + 1] : null
   if (ans && ans.versions?.[idx]) applyVersion(ans, idx)
 
+  // 当前模型跟随「当前激活版本」：每个版本保留各自的实际模型；
+  // 旧版本没有记录 model 时置空，让展示层回退 sessionModel/未知，而不是沿用另一版本的模型。
+  const syncModelFromVersion = (m: any) => {
+    if (!Array.isArray(m?.versions) || !m.versions.length) return
+    const active = m.versions[m.activeVersion ?? idx]
+    m.model = active?.model ?? undefined
+  }
+  syncModelFromVersion(msg)
+  if (ans && ans.versions?.[idx]) syncModelFromVersion(ans)
+
   // 持久化当前浏览的版本（fire-and-forget）
   if (msg._dbId != null) {
-    chatApi.updateMessage(chatId, msg._dbId, { content: msg.content, active_version: idx })
+    chatApi.updateMessage(chatId, msg._dbId, {
+      content: msg.content,
+      active_version: idx,
+      versions: msg.versions,
+      ...(typeof msg.model === 'string' ? { model: msg.model } : {}),
+    })
       .catch(e => console.warn('[handleSwitchVersion] persist failed:', e))
   }
   if (ans && ans._dbId != null && ans.versions?.[idx]) {
     chatApi.updateMessage(chatId, ans._dbId, {
       content: ans.content, sources: ans.sources, thinking: ans.thinking, active_version: idx,
+      versions: ans.versions,
+      ...(typeof ans.model === 'string' ? { model: ans.model } : {}),
     }).catch(e => console.warn('[handleSwitchVersion] persist answer failed:', e))
   }
 }
@@ -1784,11 +2636,32 @@ function formatApiError(e: any): string {
 
 onMounted(async () => {
   selectedModel.value = localStorage.getItem('selectedModel') || 'deepseek-v4-flash'
+  bindUploadQueueNetworkEvents()
+  registerUploadRetryHandler((id) => { void retryQueuedUpload(id) })
+  registerUploadReselectHandler((request) => handleUploadReselect(request))
+  // 跨设备交接深链：/chat?handoff=<id>&code=<一次性码> → 打开接收弹窗并预填，一次性码不留在地址栏
+  const handoffQueryId = firstQueryString(route.query.handoff)
+  const handoffQueryCode = firstQueryString(route.query.code)
+  if (handoffQueryId || handoffQueryCode) {
+    openHandoffDialog(handoffQueryId, handoffQueryCode)
+    try {
+      const restQuery: Record<string, any> = { ...route.query }
+      delete restQuery.handoff
+      delete restQuery.code
+      const nav = router.replace({ path: route.path, query: restQuery })
+      if (nav && typeof (nav as any).catch === 'function') (nav as any).catch(() => { /* 已填入弹窗，忽略导航失败 */ })
+    } catch { /* 保留弹窗内已填入的交接码 */ }
+  }
   loadChatConcurrencyConfig()  // 多对话并行提问配置（后台管理系统参数）
+  // 上传限额以服务端公开配置为准；失败时保守兜底并允许再次拉取
+  loadUploadPolicy()
+  window.addEventListener('upload-policy-updated', handleUploadPolicyUpdated)
 
   const savedChatId = getActiveChatId()
   // 先加载列表再恢复：避免用已删除/不属于当前用户的 id 发起注定 404 的请求
   const loaded = await loadSessions()
+  // 移动现场入口交接优先：直接开新会话并把材料带入输入框，不恢复旧会话。
+  if (loadMobileEvidenceFromStorage()) return
   if (!savedChatId || !loaded) return
   if (recentChats.value.some(c => c.id === savedChatId)) {
     // 只恢复消息，不跳转路由：刷新时停留在当前页面（知识库等）
@@ -1797,6 +2670,12 @@ onMounted(async () => {
     // 列表里已没有该会话：静默清理恢复状态
     removeActiveChatId()
   }
+})
+onUnmounted(() => {
+  window.removeEventListener('upload-policy-updated', handleUploadPolicyUpdated)
+  registerUploadRetryHandler(null)
+  registerUploadReselectHandler(null)
+  unbindUploadQueueNetworkEvents()
 })
 </script>
 
@@ -1943,5 +2822,96 @@ onMounted(async () => {
   line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-all;
+}
+
+.ux-toolbar {
+  position: fixed;
+  top: 10px;
+  right: 16px;
+  z-index: 45;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  max-width: min(560px, calc(100vw - 32px));
+  pointer-events: none;
+}
+.ux-tool-btn {
+  pointer-events: auto;
+  border: 1px solid var(--chat-border, #dbe3ef);
+  background: var(--chat-bg, #fff);
+  color: var(--chat-text, #1f2937);
+  border-radius: 999px;
+  padding: 5px 11px;
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, .06);
+}
+.ux-tool-btn:hover { border-color: #2563eb; color: #2563eb; }
+.ux-badge {
+  display: inline-block;
+  margin-left: 4px;
+  min-width: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #2563eb;
+  color: #fff;
+  font-size: 10px;
+  text-align: center;
+}
+.title-suggestion-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  align-self: center;
+  margin: 8px auto 0;
+  padding: 6px 12px;
+  max-width: min(760px, 92%);
+  border: 1px solid #bfdbfe;
+  background: #eff6ff;
+  border-radius: 10px;
+  color: #1e3a8a;
+  font-size: 13px;
+}
+.title-suggestion-bar button {
+  border: 1px solid #93c5fd;
+  background: #fff;
+  color: #1d4ed8;
+  border-radius: 6px;
+  padding: 2px 8px;
+  cursor: pointer;
+  font-size: 12px;
+}
+@media (max-width: 760px) {
+  .ux-toolbar { top: 6px; right: 8px; gap: 4px; max-width: calc(100vw - 70px); }
+  .ux-tool-btn { padding: 4px 8px; font-size: 11px; }
+  .input-wrapper { flex-direction: column; align-items: center; }
+}
+.mobile-evidence-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 8px auto 0;
+  padding: 8px 12px;
+  max-width: 980px;
+  border: 1px solid #bfdbfe;
+  border-radius: 10px;
+  background: #eff6ff;
+  color: #1e3a8a;
+  font-size: 13px;
+}
+.mobile-evidence-copy { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mobile-evidence-copy small { color: #92400e; }
+.mobile-evidence-dismiss {
+  border: 1px solid #93c5fd;
+  border-radius: 6px;
+  padding: 3px 9px;
+  background: #fff;
+  color: #1d4ed8;
+  cursor: pointer;
+  white-space: nowrap;
 }
 </style>

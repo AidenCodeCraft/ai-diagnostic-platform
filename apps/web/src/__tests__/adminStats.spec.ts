@@ -275,3 +275,104 @@ describe('最近反馈分页', () => {
     expect(api.getFeedbackStats).toHaveBeenLastCalledWith(30, 1, 50)
   })
 })
+
+describe('回答质量统计口径与按回答模型拆分', () => {
+  it('标题、说明与好评率文案明确评价口径，副标为负反馈聚类', async () => {
+    const wrapper = mountStats()
+    await flushPromises()
+
+    expect(wrapper.find('.page-title').text()).toBe('回答质量统计')
+    const desc = wrapper.find('.page-desc').text()
+    expect(desc).toContain('统计用户在回答下的主动评价')
+    expect(desc).toContain('不是回答成功率')
+    expect(desc).toContain('不等于黄金集通过率')
+
+    const cards = wrapper.findAll('.stat-card')
+    expect(cards.length).toBe(4)
+    const rateCard = cards.find(card => card.find('.stat-label').text() === '好评率（有帮助占比）')
+    expect(rateCard, '有帮助率卡片应改为「好评率（有帮助占比）」').toBeTruthy()
+    expect(rateCard!.find('.stat-sub').text()).toBe('有帮助 ÷（有帮助 + 无帮助），仅有效回答反馈')
+    expect(rateCard!.find('.stat-value').text()).toBe('66.7%')
+    // 不再使用模糊的「有帮助率」卡片文案
+    expect(cards.some(card => card.find('.stat-label').text() === '有帮助率')).toBe(false)
+
+    const text = wrapper.text()
+    expect(text).toContain('无帮助类型分布')
+    expect(text).toContain('负反馈聚类')
+    expect(text).toContain('回答反馈趋势（有帮助 / 无帮助）')
+  })
+
+  it('旧响应没有 model_breakdown 时显示空态，仍只请求一次且原有图表/分页不变', async () => {
+    expect('model_breakdown' in stats).toBe(false)
+    const wrapper = mountStats()
+    await flushPromises()
+
+    const card = wrapper.find('.model-card')
+    expect(card.exists()).toBe(true)
+    expect(card.text()).toContain('按回答模型')
+    expect(card.find('.model-empty').text()).toBe('暂无模型评价数据')
+    expect(card.find('table').exists()).toBe(false)
+
+    expect(api.getFeedbackStats).toHaveBeenCalledTimes(1)
+    expect(api.getFeedbackStats).toHaveBeenCalledWith(30, 1, 10)
+    expect(wrapper.findAll('.stat-card').length).toBe(4)
+    expect(wrapper.findAll('.type-bar-row').length).toBe(2)
+    expect(wrapper.findAll('.trend .trend-col').length).toBe(3)
+    expect(wrapper.find('.conv-pager').text()).toContain('共 23 条')
+  })
+
+  it('有 model_breakdown 时渲染按回答模型表：模型、有帮助、无帮助、好评率、待处理', async () => {
+    api.getFeedbackStats.mockResolvedValue({
+      ...stats,
+      model_breakdown: [
+        { model: 'deepseek-chat', helpful: 6, not_helpful: 2, total: 8, helpful_rate: 0.75, pending_review: 1 },
+        { model: 'qwen-plus', helpful: 0, not_helpful: 0, total: 0, helpful_rate: null, pending_review: 0 },
+        { model: 'mock-llm', helpful: 0, not_helpful: 1, total: 1, helpful_rate: 0, pending_review: 2, is_mock: true },
+      ],
+    })
+    const wrapper = mountStats()
+    await flushPromises()
+
+    const card = wrapper.find('.model-card')
+    expect(card.findAll('thead th').map(th => th.text())).toEqual(['模型', '有帮助', '无帮助', '好评率', '待处理'])
+    const rows = card.findAll('tbody tr')
+    expect(rows.length).toBe(3)
+    const cells = (i: number) => rows[i].findAll('td').map(td => td.text())
+
+    expect(cells(0)).toEqual(['deepseek-chat', '6', '2', '75.0%', '1'])
+    // total 为 0 → 好评率显示 —
+    expect(cells(1)).toEqual(['qwen-plus', '0', '0', '—', '0'])
+    // 0% 是真实值照常显示；is_mock 显示「演示」标记
+    expect(cells(2)).toEqual(['演示mock-llm', '0', '1', '0.0%', '2'])
+    expect(rows[2].find('.demo-tag').text()).toBe('演示')
+    expect(card.text()).toContain('不代表回答成功率')
+    expect(card.find('.model-empty').exists()).toBe(false)
+
+    // 只使用同一个 getFeedbackStats 响应，不额外请求
+    expect(api.getFeedbackStats).toHaveBeenCalledTimes(1)
+    // 原有图表/汇总/分页仍在
+    expect(wrapper.findAll('.stat-card').length).toBe(4)
+    expect(wrapper.findAll('.trend .trend-col').length).toBe(3)
+    expect(wrapper.find('.conv-pager').exists()).toBe(true)
+  })
+
+  it('缺省 helpful_rate 时按有帮助/无帮助兜底且不显示 NaN；空数组显示空态', async () => {
+    api.getFeedbackStats.mockResolvedValue({
+      ...stats,
+      model_breakdown: [
+        { model: '', helpful: 1, not_helpful: 1, helpful_rate: undefined },
+      ],
+    })
+    const wrapper = mountStats()
+    await flushPromises()
+    const rows = wrapper.find('.model-card').findAll('tbody tr')
+    expect(rows.length).toBe(1)
+    expect(rows[0].findAll('td').map(td => td.text())).toEqual(['未知模型', '1', '1', '50.0%', '—'])
+    expect(wrapper.text()).not.toContain('NaN')
+
+    api.getFeedbackStats.mockResolvedValue({ ...stats, model_breakdown: [] })
+    const emptyWrapper = mountStats()
+    await flushPromises()
+    expect(emptyWrapper.find('.model-card .model-empty').text()).toBe('暂无模型评价数据')
+  })
+})

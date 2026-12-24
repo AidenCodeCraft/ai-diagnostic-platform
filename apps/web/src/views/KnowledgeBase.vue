@@ -27,7 +27,7 @@
       <div class="kb-header">
         <div></div>
         <div class="kb-header-right">
-          <el-input v-model="searchQuery" placeholder="搜索文件..." class="kb-search" clearable
+          <el-input v-model="searchQuery" placeholder="搜索标题或分类..." class="kb-search" clearable
             @keyup.enter="doSearch" :prefix-icon="Search" />
           <el-dropdown v-if="canManage" @command="handleCreateCommand" trigger="click">
             <el-button type="primary">新建</el-button>
@@ -44,57 +44,222 @@
         </div>
       </div>
 
+      <!-- 运营摘要（来自 /admin/knowledge/ops 的 summary；缺失时按当前列表兜底） -->
+      <div class="kb-ops-summary" data-testid="kb-ops-summary">
+        <div class="ops-summary-item" data-metric="total" title="全部知识文档数（含已归档）">
+          <span class="ops-label">总文档</span>
+          <span class="ops-value">{{ summaryView.total }}</span>
+        </div>
+        <div class="ops-summary-item" data-metric="cited" title="至少被检索候选或回答引用过一次的文档数">
+          <span class="ops-label">已引用</span>
+          <span class="ops-value">{{ summaryView.cited }}</span>
+        </div>
+        <div class="ops-summary-item" data-metric="uncited" title="从未被检索候选或回答引用的文档数">
+          <span class="ops-label">未命中</span>
+          <span class="ops-value">{{ summaryView.uncited }}</span>
+        </div>
+        <div class="ops-summary-item" data-metric="with_negative" title="至少关联一条用户负反馈的文档数">
+          <span class="ops-label">有负反馈</span>
+          <span class="ops-value ops-value-danger">{{ summaryView.with_negative }}</span>
+        </div>
+        <div class="ops-summary-item" data-metric="unverified" title="从未人工标记验证的文档数（不是按更新时间推断）">
+          <span class="ops-label">未验证</span>
+          <span class="ops-value">{{ summaryView.unverified }}</span>
+        </div>
+        <div v-if="summaryView.cited_7d != null" class="ops-summary-item" data-metric="cited_7d"
+          title="近 7 天至少被引用过一次的文档数">
+          <span class="ops-label">近7日引用</span>
+          <span class="ops-value">{{ summaryView.cited_7d }}</span>
+        </div>
+      </div>
+      <div class="ops-summary-scope" data-testid="kb-summary-scope">
+        口径（{{ opsSummary ? '全库口径，不受当前搜索/筛选影响' : '当前列表口径，仅统计本页明细，总文档为筛选结果总数' }}）：已引用 = 至少被检索候选或回答引用一次；未命中 = 从未被引用；
+        有负反馈 = 至少关联一条用户负反馈；未验证 = 从未人工标记验证（不以更新时间代替）；总文档含文件夹与已归档。
+      </div>
+
+      <!-- 零命中提问：可一键打开现有新建表单，并按问题预填草稿 -->
+      <div v-if="zeroHitQuestions.length" class="kb-zero-hit" data-testid="kb-zero-hit">
+        <div class="zero-hit-header">
+          <span class="zero-hit-title">零命中提问</span>
+          <span class="zero-hit-desc">近 30 天用户提问未命中知识，可据此补充文档</span>
+        </div>
+        <div class="zero-hit-list">
+          <div v-for="(z, i) in zeroHitQuestions" :key="`${z.question}-${i}`" class="zero-hit-item">
+            <div class="zero-hit-main">
+              <div class="zero-hit-question">{{ z.question }}</div>
+              <div class="zero-hit-meta">
+                被问 {{ z.frequency }} 次
+                <span v-if="z.last_asked_at"> · 最近 {{ formatTime(z.last_asked_at) }}</span>
+                <span v-if="z.recent_trace_id"> · Trace {{ z.recent_trace_id }}</span>
+              </div>
+            </div>
+            <el-button v-if="canManage" size="small" type="primary" plain @click="createDraftFromZeroHit(z)">
+              新建草稿
+            </el-button>
+          </div>
+        </div>
+      </div>
+
       <div class="kb-toolbar">
-        <div class="toolbar-left"></div>
+        <div class="toolbar-left">
+          <el-select v-model="statusFilter" placeholder="全部状态" clearable size="default" style="width:130px"
+            data-testid="kb-status-filter" @change="handleFilterChange">
+            <el-option label="有效" value="active" />
+            <el-option label="已归档" value="archived" />
+            <el-option label="草稿" value="draft" />
+          </el-select>
+          <el-select v-model="categoryFilter" placeholder="全部分类" clearable filterable size="default"
+            style="width:150px" data-testid="kb-category-filter" @change="handleFilterChange">
+            <el-option v-for="c in categoryChoices" :key="c" :label="c" :value="c" />
+          </el-select>
+          <el-select v-model="sortOrder" size="default" style="width:150px" data-testid="kb-sort"
+            @change="handleSortChange">
+            <el-option label="最近更新" value="updated_desc" />
+            <el-option label="最早更新" value="updated_asc" />
+            <el-option label="引用最多" value="cited_desc" />
+            <el-option label="引用最少" value="cited_asc" />
+            <el-option label="负反馈最多" value="negative_desc" />
+            <el-option label="负反馈最少" value="negative_asc" />
+          </el-select>
+        </div>
         <div class="toolbar-right">
           <el-button-group class="view-toggle">
             <el-button :type="viewMode === 'list' ? 'primary' : ''" @click="viewMode = 'list'">☰ 列表</el-button>
             <el-button :type="viewMode === 'grid' ? 'primary' : ''" @click="viewMode = 'grid'">⊞ 网格</el-button>
           </el-button-group>
-          <el-button @click="toggleSort">修改时间 {{ sortOrder === 'updated_asc' ? '↑' : '↓' }}</el-button>
+          <el-button @click="reload">刷新</el-button>
+        </div>
+      </div>
+
+      <!-- 运营批量操作条（归档可恢复，不等同于删除） -->
+      <div v-if="canManage" class="kb-batch-bar" data-testid="kb-batch-bar">
+        <span class="batch-count">已选 <b>{{ selectedRows.length }}</b> 项</span>
+        <div class="batch-actions">
+          <el-button size="small" :disabled="!selectedRows.length || batchBusy" @click="runBatch('pin')">置顶</el-button>
+          <el-button size="small" :disabled="!selectedRows.length || batchBusy" @click="runBatch('unpin')">取消置顶</el-button>
+          <el-button size="small" :disabled="!selectedRows.length || batchBusy" @click="runBatch('verify')">标记已验证</el-button>
+          <el-button size="small" type="danger" plain :disabled="!selectedRows.length || batchBusy"
+            @click="runBatch('archive')">归档</el-button>
+          <el-button size="small" :disabled="!selectedRows.length || batchBusy" @click="runBatch('activate')">启用</el-button>
+          <el-button size="small" :disabled="!selectedRows.length || batchBusy" @click="runBatch('set_category')">
+            修改分类
+          </el-button>
+        </div>
+      </div>
+
+      <!-- M2 索引待办：仅管理员可见；只展示后端真实返回的 pending / failed 项（放在空状态 v-if/v-else-if 链之外，避免打断列表渲染） -->
+      <div v-if="viewState === 'list' && canManage && indexIssues.length" class="index-issues-banner" data-testid="kb-index-issues">
+        <div class="index-issues-title">
+          知识索引待办：待索引 {{ indexCounts?.pending ?? indexIssues.filter(i => i.index_state === 'pending').length }} 篇，
+          索引失败 {{ indexCounts?.failed ?? indexIssues.filter(i => i.index_state === 'failed').length }} 篇。
+          <span class="index-issues-note">内容已入库不等于可检索：索引失败 / 待索引的内容当前无法被检索。</span>
+        </div>
+        <div v-for="issue in indexIssues" :key="issue.doc_id" class="index-issue-row">
+          <el-tag :type="issue.index_state === 'failed' ? 'danger' : 'warning'" size="small">
+            {{ issue.index_state === 'failed' ? '索引失败' : '待索引' }}
+          </el-tag>
+          <span class="index-issue-title">#{{ issue.doc_id }} {{ issue.title }}</span>
+          <span v-if="issue.index_state === 'failed'" class="index-issue-reason">原因：{{ issue.index_error || '未返回失败原因' }}
+            —— 待办：请排查原因后重试索引，成功前不要视为已生效。</span>
+          <span v-else class="index-issue-reason">索引尚未完成，完成后才能被检索。</span>
+          <el-button v-if="issue.index_state === 'failed'" size="small" type="primary"
+            :loading="indexRetryingId === issue.doc_id" data-testid="kb-retry-index" @click="retryDocIndex(issue.doc_id)">
+            重试索引
+          </el-button>
         </div>
       </div>
 
       <!-- 空状态 -->
       <div v-if="!loading && items.length === 0" class="kb-empty">
         <div class="empty-icon">📂</div>
-        <div class="empty-title">{{ currentFolder ? '此文件夹为空' : '知识库为空' }}</div>
+        <div class="empty-title">{{ hasActiveFilter ? '没有符合条件的内容' : (currentFolder ? '此文件夹为空' : '知识库为空') }}</div>
         <div class="empty-desc">{{ canManage ? (currentFolder ? '点击"新建"添加内容' : '点击"新建"开始创建文档或上传文件') : '这里还没有可查看的内容' }}</div>
       </div>
 
       <!-- 列表 -->
       <div v-else-if="viewMode === 'list'" class="kb-table-wrap" v-loading="loading">
-        <el-table :data="items" stripe @selection-change="handleSelection">
-          <el-table-column v-if="canManage" type="selection" width="40" />
+        <el-table ref="tableRef" :data="items" stripe row-key="id" data-testid="kb-table"
+          @selection-change="handleSelection">
+          <el-table-column v-if="canManage" type="selection" width="40" reserve-selection
+            :selectable="isRowSelectable" />
           <el-table-column prop="title" label="名称" min-width="220">
             <template #default="{ row }">
               <div class="cell-name">
                 <span class="file-icon">{{ row.doc_type === 'note' ? '📝' : row.doc_type === 'folder' ? '📂' : '📄'
                   }}</span>
+                <span v-if="row.is_pinned" class="pin-flag" title="已置顶">📌</span>
                 <span class="file-title" @click="openItem(row)" style="cursor:pointer;color:var(--kb-link)">{{ row.title
                   }}</span>
               </div>
             </template>
           </el-table-column>
-          <el-table-column label="文档类型" width="120"><template #default="{ row }">{{ typeLabel(row.doc_type)
-              }}</template></el-table-column>
-          <el-table-column label="质量" width="120">
+          <el-table-column label="分类" width="120" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.category || '未分类' }}</template>
+          </el-table-column>
+          <el-table-column label="类型" width="105">
+            <template #default="{ row }">{{ typeLabel(row.doc_type) }}</template>
+          </el-table-column>
+          <el-table-column label="状态" width="90">
             <template #default="{ row }">
-              <template v-if="row.doc_type === 'folder'">—</template>
-              <template v-else>
-                <el-tag v-if="row.quality_score != null"
-                  :type="row.quality_score >= 60 ? 'success' : (row.quality_score >= 40 ? 'warning' : 'info')"
-                  size="small">{{ Math.round(row.quality_score) }}</el-tag>
-                <el-tag v-if="row.status && row.status !== 'active'" type="info" size="small"
-                  style="margin-left:4px">草稿</el-tag>
-                <span v-if="row.quality_score == null && (!row.status || row.status === 'active')">—</span>
-              </template>
+              <el-tag v-if="row.status === 'archived'" type="info" size="small">已归档</el-tag>
+              <el-tag v-else-if="row.status === 'draft'" type="warning" size="small">草稿</el-tag>
+              <el-tag v-else type="success" size="small">有效</el-tag>
             </template>
           </el-table-column>
-          <el-table-column prop="updated_at" label="修改时间" width="180"><template #default="{ row }">{{
-            formatTime(row.updated_at || row.created_at) }}</template></el-table-column>
-          <el-table-column label="大小" width="100"><template #default="{ row }">{{ formatSize(row)
-              }}</template></el-table-column>
+          <el-table-column label="索引状态" width="130">
+            <template #default="{ row }">
+              <template v-if="row.doc_type !== 'folder'">
+                <el-tag v-if="row.index_state === 'indexed'" type="success" size="small">已生效</el-tag>
+                <el-tag v-else-if="row.index_state === 'pending'" type="warning" size="small">待索引</el-tag>
+                <el-tooltip v-else-if="row.index_state === 'failed'" :content="'索引失败：' + (row.index_error || '未返回失败原因')" placement="top">
+                  <el-tag type="danger" size="small">索引失败</el-tag>
+                </el-tooltip>
+                <span v-else class="muted">—</span>
+              </template>
+              <span v-else>—</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="引用/命中" width="155">
+            <template #default="{ row }">
+              <template v-if="row.doc_type !== 'folder'">
+                <span class="cited-count" :title="CITATION_TOOLTIP">{{ Number(row.cited_count || 0) }}</span>
+                <div v-if="row.last_cited_at" class="cell-sub">最近 {{ formatTime(row.last_cited_at) }}</div>
+                <div v-else class="cell-sub muted">从未引用</div>
+                <div v-if="row.citations_7d != null" class="cell-sub muted">近7日 {{ row.citations_7d }}</div>
+              </template>
+              <span v-else>—</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="负反馈" width="90">
+            <template #default="{ row }">
+              <template v-if="row.doc_type !== 'folder'">
+                <el-tag v-if="Number(row.negative_count || 0) > 0" type="danger" size="small">
+                  {{ Number(row.negative_count) }}
+                </el-tag>
+                <span v-else>—</span>
+              </template>
+              <span v-else>—</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="最后验证" width="155">
+            <template #default="{ row }">
+              <template v-if="row.doc_type === 'folder'">—</template>
+              <span v-else-if="row.last_verified_at">{{ formatTime(row.last_verified_at) }}</span>
+              <el-tag v-else type="info" size="small">未验证</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="健康状态" width="110">
+            <template #default="{ row }">
+              <el-tooltip v-if="row.doc_type !== 'folder' && row.health_status" :content="healthTooltip(row)"
+                placement="top">
+                <el-tag :type="healthTagType(row.health_status)" size="small">{{ healthLabel(row) }}</el-tag>
+              </el-tooltip>
+              <span v-else>—</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="updated_at" label="更新时间" width="170">
+            <template #default="{ row }">{{ formatTime(row.updated_at || row.created_at) }}</template>
+          </el-table-column>
           <!-- 更多菜单 -->
           <el-table-column v-if="canManage" label="" width="60" fixed="right">
             <template #default="{ row }">
@@ -110,7 +275,11 @@
                   <el-dropdown-menu>
                     <el-dropdown-item v-if="row.doc_type !== 'folder'" command="edit">✏️ 编辑</el-dropdown-item>
                     <el-dropdown-item command="rename">✏️ 重命名</el-dropdown-item>
-                    <el-dropdown-item command="pin">📌 置顶</el-dropdown-item>
+                    <el-dropdown-item command="pin">📌 {{ row.is_pinned ? '取消置顶' : '置顶' }}</el-dropdown-item>
+                    <el-dropdown-item v-if="row.doc_type !== 'folder'" command="verify">✅ 标记已验证</el-dropdown-item>
+                    <el-dropdown-item v-if="row.doc_type !== 'folder'" :command="row.status === 'archived' ? 'activate' : 'archive'">
+                      {{ row.status === 'archived' ? '♻️ 启用' : '📦 归档' }}
+                    </el-dropdown-item>
                     <el-dropdown-item v-if="row.doc_type !== 'folder'" command="copy">📄 复制</el-dropdown-item>
                     <el-dropdown-item command="delete" divided style="color:var(--chat-popup-danger-hover-text)">🗑️ 删除</el-dropdown-item>
                   </el-dropdown-menu>
@@ -132,6 +301,13 @@
           <div v-if="item.doc_type !== 'folder' && item.quality_score != null" class="card-quality">
             {{ Math.round(item.quality_score) }} 分<template v-if="item.status && item.status !== 'active'"> ·
               草稿</template>
+          </div>
+          <div v-if="item.doc_type !== 'folder' && item.health_status" class="card-ops">
+            <el-tag :type="healthTagType(item.health_status)" size="small">{{ healthLabel(item) }}</el-tag>
+            <span class="card-ops-cited">引用 {{ Number(item.cited_count || 0) }}</span>
+            <el-tag v-if="Number(item.negative_count || 0) > 0" type="danger" size="small">
+              负反馈 {{ Number(item.negative_count) }}
+            </el-tag>
           </div>
         </div>
         <el-pagination v-if="total > pageSize" style="margin-top:16px;justify-content:center;width:100%" background
@@ -162,6 +338,16 @@
           </el-tooltip>
           <el-button @click="closePreview">关闭预览</el-button>
           <el-button v-if="canManage" type="primary" @click="enterEdit">编辑</el-button>
+          <span v-if="currentDocIndex && currentDocIndex.index_state" class="preview-index" data-testid="preview-index-status">
+            <el-tag v-if="currentDocIndex.index_state === 'indexed'" type="success" size="small">索引：已生效（可检索）</el-tag>
+            <el-tag v-else-if="currentDocIndex.index_state === 'pending'" type="warning" size="small">索引：待索引</el-tag>
+            <template v-else-if="currentDocIndex.index_state === 'failed'">
+              <el-tag type="danger" size="small">索引失败：{{ currentDocIndex.index_error || '未返回失败原因' }}</el-tag>
+              <el-button v-if="canManage" size="small" type="primary" :loading="indexRetryingId === editingId"
+                data-testid="preview-retry-index" @click="retryCurrentDocIndex">重试索引</el-button>
+            </template>
+            <el-tag v-else type="info" size="small">索引：{{ currentDocIndex.index_state }}</el-tag>
+          </span>
         </div>
       </div>
       <div class="preview-layout">
@@ -387,6 +573,16 @@
 import { ref, onMounted, onBeforeUnmount, computed, nextTick, watch, defineComponent, h } from 'vue'
 import { Search, UploadFilled } from '@element-plus/icons-vue'
 import { knowledgeApi, type KnowledgeTemplateInfo } from '@/api/knowledge'
+import * as knowledgeIndexApi from '@/api/knowledge'
+import type { KnowledgeIndexIssue, KnowledgeIndexStatus } from '@/api/knowledge'
+import {
+  knowledgeOpsApi,
+  type KnowledgeOpsBatchAction,
+  type KnowledgeOpsListParams,
+  type KnowledgeOpsSort,
+  type KnowledgeOpsSummary,
+  type ZeroHitQuestion,
+} from '@/api/knowledgeOps'
 import { formatKnowledgeDateTime } from '@/utils/format'
 import { useUserStore } from '@/stores/user'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -451,8 +647,17 @@ const pageSize = 20
 const total = ref(0)
 const searchQuery = ref('')
 const viewMode = ref<'list' | 'grid'>('list')
-const sortOrder = ref('updated_desc')
+const sortOrder = ref<KnowledgeOpsSort>('updated_desc')
 const selectedRows = ref<any[]>([])
+const tableRef = ref<any>(null)
+const statusFilter = ref('')
+const categoryFilter = ref('')
+const categoryOptions = ref<string[]>([])
+const opsSummary = ref<KnowledgeOpsSummary | null>(null)
+const zeroHitQuestions = ref<ZeroHitQuestion[]>([])
+const batchBusy = ref(false)
+
+const CITATION_TOOLTIP = '被检索候选或回答引用，同文档每会话/消息至多计一次'
 
 const showUpload = ref(false)
 const showFolder = ref(false)
@@ -931,6 +1136,77 @@ function formatSize(row: any) { if (row.doc_type === 'folder') return '—'; if 
 function typeLabel(docType: string) { const map: Record<string, string> = { note: '笔记', folder: '文件夹', manual: '手册', faq: 'FAQ', case: '现场问题示例', code_logic: '代码逻辑', knowledge: '基础知识', bug_report: 'Bug', datasheet: '数据手册' }; return map[docType] || docType || '—' }
 
 // ============================================================
+// 知识库运营：摘要、健康状态、分类筛选
+// ============================================================
+function healthTagType(status?: string): 'danger' | 'info' | 'warning' | 'success' {
+  switch (status) {
+    case 'risk': return 'danger'
+    case 'unused': return 'info'
+    case 'stale': return 'warning'
+    case 'healthy': return 'success'
+    default: return 'info'
+  }
+}
+
+function healthLabel(row: any): string {
+  if (!row || row.doc_type === 'folder') return '—'
+  if (row.health_label) return row.health_label
+  const map: Record<string, string> = { risk: '有负反馈', unused: '未命中', stale: '待验证', healthy: '正常' }
+  return map[row.health_status] || '—'
+}
+
+function healthTooltip(row: any): string {
+  const map: Record<string, string> = {
+    risk: '存在用户负反馈，建议优先复核或下架',
+    unused: '尚未被检索候选或回答引用',
+    stale: '长期未验证，建议复核内容是否过期',
+    healthy: '已引用且无负反馈/待验证风险',
+  }
+  return map[row?.health_status] || row?.health_label || ''
+}
+
+/** 运营摘要：优先使用后端 summary；接口未返回时按当前列表统计口径兜底。 */
+const summaryView = computed(() => {
+  const s = opsSummary.value
+  if (s) {
+    return {
+      total: Number(s.total ?? 0),
+      cited: Number(s.cited ?? 0),
+      uncited: Number(s.uncited ?? 0),
+      with_negative: Number(s.with_negative ?? 0),
+      unverified: Number(s.unverified ?? 0),
+      cited_7d: s.cited_7d ?? null,
+    }
+  }
+  const rows = items.value.filter(r => r && r.doc_type !== 'folder')
+  const cited = rows.filter(r => Number(r.cited_count || 0) > 0).length
+  return {
+    total: Number(total.value || items.value.length),
+    cited,
+    uncited: rows.length - cited,
+    with_negative: rows.filter(r => Number(r.negative_count || 0) > 0).length,
+    unverified: rows.filter(r => !r.last_verified_at).length,
+    cited_7d: null,
+  }
+})
+
+const hasActiveFilter = computed(() =>
+  Boolean(searchQuery.value.trim() || statusFilter.value || categoryFilter.value),
+)
+
+const categoryChoices = computed(() => {
+  const set = new Set<string>()
+  for (const c of categoryOptions.value) {
+    if (c) set.add(c)
+  }
+  if (categoryFilter.value) set.add(categoryFilter.value)
+  for (const row of items.value) {
+    if (row?.category) set.add(String(row.category))
+  }
+  return Array.from(set).sort((a, b) => a.localeCompare(b, 'zh-CN'))
+})
+
+// ============================================================
 // Markdown TOC — 改为响应式数组（非 v-html）
 // ============================================================
 const tocItems = computed(() => {
@@ -1031,6 +1307,13 @@ async function loadTree() {
   } catch { /* ignore */ }
 }
 
+async function loadCategories() {
+  try {
+    const { data } = await knowledgeApi.categories()
+    categoryOptions.value = Array.isArray(data) ? data.map(String) : []
+  } catch { /* 分类下拉降级为当前列表/已选分类推导 */ }
+}
+
 function selectTreeNode(node: any) {
   if (node.doc_type === 'folder') {
     // 文件夹 → 跳回列表视图并进入该文件夹
@@ -1038,6 +1321,8 @@ function selectTreeNode(node: any) {
     // 需要从树中重建 folderPath
     rebuildPathToNode(node.id)
     currentFolder.value = node
+    page.value = 1
+    clearSelection()
     fetch()
   } else {
     // 文档 → 切换预览
@@ -1048,15 +1333,98 @@ function selectTreeNode(node: any) {
     }
     editingId.value = node.id
     viewState.value = 'preview'
+    currentDocIndex.value = null
     loadDocumentContent(node.id)
     nextTick(afterPreviewRender)
   }
+}
+
+// ── M2 索引状态：待索引 / 已生效 / 索引失败：原因（只展示后端真实返回值） ──
+const indexIssues = ref<KnowledgeIndexIssue[]>([])
+const indexCounts = ref<{ pending: number; failed: number; indexed: number } | null>(null)
+const indexRetryingId = ref<number | null>(null)
+const currentDocIndex = ref<KnowledgeIndexStatus | null>(null)
+
+function applyIndexPatch(docId: number, patch: KnowledgeIndexStatus) {
+  const listed = items.value.find((row: any) => Number(row.id) === docId)
+  if (listed) Object.assign(listed, patch)
+  if (editingId.value === docId && currentDocIndex.value) Object.assign(currentDocIndex.value, patch)
+  const issue = indexIssues.value.find(it => it.doc_id === docId)
+  if (issue) Object.assign(issue, patch)
+}
+
+async function loadDocIndexState(id: number) {
+  try {
+    const doc = await knowledgeIndexApi.getKnowledgeIndex(id)
+    if (editingId.value !== id) return
+    const patch: KnowledgeIndexStatus = {
+      index_state: doc?.index_state ?? null,
+      index_error: doc?.index_error ?? null,
+      index_attempts: doc?.index_attempts,
+      index_updated_at: doc?.index_updated_at ?? null,
+    }
+    currentDocIndex.value = patch
+    applyIndexPatch(id, patch)
+  } catch {
+    /* 索引状态读取失败不阻断预览；不伪造状态 */
+  }
+}
+
+async function loadIndexIssues() {
+  if (!canManage.value) return
+  try {
+    const res = await knowledgeIndexApi.listKnowledgeIndexIssues({ page: 1, page_size: 20 })
+    indexIssues.value = Array.isArray(res?.items) ? res.items : []
+    indexCounts.value = res?.counts || null
+  } catch {
+    // 未就绪 / 无权限 / 网络失败：不展示待办条，不伪造索引状态
+    indexIssues.value = []
+    indexCounts.value = null
+  }
+}
+
+async function retryDocIndex(docId: number) {
+  if (indexRetryingId.value !== null) return
+  indexRetryingId.value = docId
+  try {
+    const res = await knowledgeIndexApi.retryKnowledgeIndex(docId)
+    const patch: KnowledgeIndexStatus = {
+      index_state: res?.index_state ?? null,
+      index_error: res?.index_error ?? null,
+      index_attempts: res?.index_attempts,
+      index_updated_at: res?.index_updated_at ?? null,
+    }
+    applyIndexPatch(docId, patch)
+    if (res?.ok && res.index_state === 'indexed') ElMessage.success('索引重试成功，文档已生效并可被检索')
+    else if (res?.index_state === 'failed') ElMessage.error(`索引重试失败：${res.index_error || '未返回失败原因'}`)
+    else if (res && res.ok === false) ElMessage.warning('索引重试未成功，请稍后再试')
+    await loadIndexIssues()
+    if (viewState.value === 'list') void fetch()
+    else if (editingId.value === docId) void loadDocIndexState(docId)
+  } catch (e: any) {
+    ElMessage.error('重试索引失败：' + (e?.response?.data?.detail || e?.message || '请稍后再试'))
+  } finally {
+    indexRetryingId.value = null
+  }
+}
+
+function retryCurrentDocIndex() {
+  if (editingId.value !== null) void retryDocIndex(editingId.value)
 }
 
 async function loadDocumentContent(id: number) {
   try {
     const { data } = await knowledgeApi.get(id)
     form.value.content = data.content || ''
+    if (editingId.value === id) {
+      // GET /knowledge/{id} 与索引详情同源：返回 index_state/index_error 等字段（历史文档为 null）
+      currentDocIndex.value = {
+        index_state: data?.index_state ?? null,
+        index_error: data?.index_error ?? null,
+        index_attempts: data?.index_attempts,
+        index_updated_at: data?.index_updated_at ?? null,
+      }
+    }
     nextTick(afterPreviewRender)
     loadPreviewMeta()
   } catch { /* ignore */ }
@@ -1123,6 +1491,8 @@ function validateRestoredPath() {
   if (kept.length === folderPath.value.length) return
   folderPath.value = kept
   currentFolder.value = kept.length ? kept[kept.length - 1] : null
+  page.value = 1
+  clearSelection()
   fetch()
 }
 
@@ -1144,46 +1514,126 @@ function checkPathDepth() {
   folderDepth.value = depth
   return true
 }
-async function fetch() {
-  loading.value = true
-  try {
-    const params: any = { page: page.value, page_size: pageSize, sort: sortOrder.value }
-    if (currentFolder.value) params.parent_id = currentFolder.value.id
-    const { data } = await knowledgeApi.list(params)
-    items.value = data.items; total.value = data.total
-  } catch { } finally { loading.value = false }
-}
-async function doSearch() {
-  if (!searchQuery.value.trim()) { await fetch(); return }
-  loading.value = true
-  try {
-    // 仅按文件名（标题）匹配搜索
-    const { data } = await knowledgeApi.search(searchQuery.value, {
-      page: page.value,
-      page_size: pageSize,
+let opsFallbackWarned = false
+
+/** ops 接口异常时的兼容降级：保持旧的基础浏览/搜索可用（不含运营指标）。 */
+async function fetchLegacyFallback(params: KnowledgeOpsListParams) {
+  if (params.q) {
+    // 保持原搜索语义：标题匹配、全局搜索、忽略当前目录。
+    const { data } = await knowledgeApi.search(params.q, {
+      page: params.page,
+      page_size: params.page_size,
       title_only: true,
     })
-    items.value = data.items
-    total.value = data.total
-  } catch { } finally { loading.value = false }
+    return { items: data.items || [], total: data.total || 0 }
+  }
+  const legacyParams: any = {
+    page: params.page,
+    page_size: params.page_size,
+    sort: params.sort === 'updated_asc' ? 'updated_asc' : 'updated_desc',
+  }
+  if (params.parent_id != null) legacyParams.parent_id = params.parent_id
+  if (params.category) legacyParams.category = params.category
+  if (params.status) legacyParams.status = params.status
+  const { data } = await knowledgeApi.list(legacyParams)
+  return { items: data.items || [], total: data.total || 0 }
 }
 
-// 输入即自动搜索（防抖 300ms）
+/**
+ * 唯一列表数据源：运营列表接口。
+ * - 根目录不传 parent_id（后端不再只返回根层）；进入文件夹才按 parent_id 限定目录。
+ * - 搜索 q 为全局搜索（标题/分类模糊），不叠加当前文件夹。
+ * - status/category 是独立筛选；sort 使用后端白名单。
+ */
+async function fetch() {
+  loading.value = true
+  const params: KnowledgeOpsListParams = {
+    page: page.value,
+    page_size: pageSize,
+    sort: sortOrder.value,
+  }
+  const q = searchQuery.value.trim()
+  if (q) params.q = q
+  if (categoryFilter.value) params.category = categoryFilter.value
+  if (statusFilter.value) params.status = statusFilter.value
+  if (currentFolder.value && !q) params.parent_id = currentFolder.value.id
+
+  try {
+    let data: any
+    let usedFallback = false
+    try {
+      data = await knowledgeOpsApi.list(params)
+    } catch (opsError: any) {
+      usedFallback = true
+      try {
+        data = await fetchLegacyFallback(params)
+      } catch {
+        ElMessage.error(opsError?.response?.data?.detail || '加载知识库失败')
+        return
+      }
+      if (!opsFallbackWarned) {
+        opsFallbackWarned = true
+        ElMessage.warning('运营数据暂不可用，已按基础列表展示')
+      }
+    }
+    const rows = Array.isArray(data?.items) ? data.items : []
+    // ops 列表不保证携带正文；保留已有正文字段，编辑/预览时按需 getKnowledgeDetail。
+    items.value = rows.map((row: any) => ({ ...row, content: row?.content ?? '' }))
+    total.value = Number(data?.total ?? rows.length)
+    if (!usedFallback) {
+      opsSummary.value = data?.summary || null
+      zeroHitQuestions.value = Array.isArray(data?.zero_hit_questions) ? data.zero_hit_questions : []
+    } else {
+      opsSummary.value = null
+      zeroHitQuestions.value = []
+    }
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.detail || e?.message || '加载知识库失败')
+  } finally {
+    loading.value = false
+  }
+}
+
+async function doSearch() {
+  if (searchTimer) { clearTimeout(searchTimer); searchTimer = null }
+  page.value = 1
+  clearSelection()
+  await fetch()
+}
+
+// 输入即自动搜索（防抖 300ms）；搜索词变化复位第一页并清空跨页选择。
 let searchTimer: ReturnType<typeof setTimeout> | null = null
 watch(searchQuery, () => {
   if (searchTimer) clearTimeout(searchTimer)
-  searchTimer = setTimeout(() => { page.value = 1; doSearch() }, 300)
+  searchTimer = setTimeout(() => {
+    searchTimer = null
+    page.value = 1
+    clearSelection()
+    fetch()
+  }, 300)
 })
 
-/** 列表刷新：有搜索词时按文件名搜索，否则列出当前目录 */
+/** 分页变化只刷新当前列表（跨页选择由 row-key + reserve-selection 保留）。 */
 async function reload() {
-  if (searchQuery.value.trim()) { await doSearch() } else { await fetch() }
+  await fetch()
+}
+
+function handleFilterChange() {
+  page.value = 1
+  clearSelection()
+  fetch()
+}
+
+function handleSortChange() {
+  page.value = 1
+  clearSelection()
+  fetch()
 }
 
 // ============================================================
 // 导航 — 类似文件系统
 // ============================================================
-function backToList() { viewState.value = 'list'; currentFolder.value = null; folderPath.value = []; editingId.value = null; fetch() }
+function backToList() { viewState.value = 'list'; currentFolder.value = null; folderPath.value = []; editingId.value = null; page.value = 1; clearSelection(); fetch() }
 function cancelEdit() {
   // 取消编辑/预览：回到列表视图，但保留当前 folderPath
   viewState.value = 'list'
@@ -1195,12 +1645,16 @@ function navigateToFolder(index: number) {
   folderPath.value = folderPath.value.slice(0, index + 1)
   currentFolder.value = folderPath.value[folderPath.value.length - 1] || null
   viewState.value = 'list'
+  page.value = 1
+  clearSelection()
   fetch()
 }
 function enterFolder(row: any) {
   folderPath.value.push(row)
   currentFolder.value = row
   viewState.value = 'list'
+  page.value = 1
+  clearSelection()
   fetch()
 }
 function openItem(row: any) {
@@ -1209,11 +1663,13 @@ function openItem(row: any) {
   else {
     editingId.value = row.id
     viewState.value = 'preview'
+    currentDocIndex.value = null
     // 优先使用列表中的 content；如果为空则从后端获取完整内容
     if (row.content) {
       form.value = { title: row.title, doc_type: row.doc_type || 'note', content: row.content }
       nextTick(afterPreviewRender)
       loadPreviewMeta()
+      void loadDocIndexState(row.id)
     } else {
       form.value = { title: row.title, doc_type: row.doc_type || 'note', content: '' }
       loadDocumentContent(row.id)
@@ -1230,7 +1686,27 @@ function enterEdit() {
 // 更多菜单操作
 // ============================================================
 async function handleRowAction(cmd: string, row: any) {
-  if (cmd === 'edit') { form.value = { title: row.title, doc_type: row.doc_type || 'note', content: row.content || '' }; editingId.value = row.id; polishSnapshot.value = null; viewState.value = 'edit'; nextTick(() => refreshPreview()) }
+  if (cmd === 'edit') {
+    // ops 列表不保证携带正文：缺正文时回源详情，避免把空内容保存回文档。
+    let content = row.content || ''
+    let title = row.title
+    if (!content) {
+      try {
+        const { data } = await knowledgeApi.get(row.id)
+        content = data.content || ''
+        title = data.title || title
+        row.content = content
+      } catch (e: any) {
+        ElMessage.error(e?.response?.data?.detail || '加载文档内容失败')
+        return
+      }
+    }
+    form.value = { title, doc_type: row.doc_type || 'note', content }
+    editingId.value = row.id
+    polishSnapshot.value = null
+    viewState.value = 'edit'
+    nextTick(() => refreshPreview())
+  }
   else if (cmd === 'rename') { renameId.value = row.id; renameName.value = row.title; showRename.value = true }
   else if (cmd === 'pin') {
     try {
@@ -1242,6 +1718,9 @@ async function handleRowAction(cmd: string, row: any) {
   }
   else if (cmd === 'copy') { await copyDocument(row) }
   else if (cmd === 'delete') { remove(row.id) }
+  else if (cmd === 'verify' || cmd === 'archive' || cmd === 'activate') {
+    await executeBatch(cmd, [row], false)
+  }
 }
 
 /** 复制文档：内容一致，标题按「原名 (n)」递增编号，生成到当前目录 */
@@ -1368,7 +1847,9 @@ let pasteHandler: ((e: ClipboardEvent) => void) | null = null
 onMounted(() => {
   restoreNavState()
   fetch()
+  void loadIndexIssues()
   loadTree().then(validateRestoredPath)
+  loadCategories()
   loadTemplates()
   document.addEventListener('mousedown', onGlobalMouseDown)
   document.addEventListener('keydown', onGlobalKeyDown)
@@ -1469,10 +1950,148 @@ async function remove(id: number) {
   try { await ElMessageBox.confirm('确定删除？文件夹内所有内容也将被删除。', '确认', { type: 'warning' }) } catch { return }
   try { await knowledgeApi.delete(id); ElMessage.success('已删除'); await fetch() } catch (e: any) { ElMessage.error(e.response?.data?.detail || '删除失败') }
 }
-function handleSelection(rows: any[]) { selectedRows.value = rows }
-function toggleSort() {
-  sortOrder.value = sortOrder.value === 'updated_desc' ? 'updated_asc' : 'updated_desc'
-  fetch()
+// ============================================================
+// 知识库运营批量操作
+// ============================================================
+const OPS_ACTION_LABELS: Record<KnowledgeOpsBatchAction, string> = {
+  pin: '置顶',
+  unpin: '取消置顶',
+  verify: '标记已验证',
+  archive: '归档',
+  activate: '启用',
+  set_category: '修改分类',
+}
+const OPS_ACTION_DONE: Record<KnowledgeOpsBatchAction, string> = {
+  pin: '已置顶',
+  unpin: '已取消置顶',
+  verify: '已标记已验证',
+  archive: '已归档',
+  activate: '已启用',
+  set_category: '已修改分类',
+}
+
+function isRowSelectable(row: any) {
+  // 文件夹是容器，不允许误归档/改分类/标记验证；批量操作只针对文档。
+  return Boolean(row) && row.doc_type !== 'folder'
+}
+
+function handleSelection(rows: any[]) {
+  selectedRows.value = Array.isArray(rows) ? rows.filter(r => r && r.doc_type !== 'folder') : []
+}
+
+function clearSelection() {
+  selectedRows.value = []
+  tableRef.value?.clearSelection?.()
+}
+
+async function executeBatch(action: KnowledgeOpsBatchAction, rows: any[], fromSelection: boolean) {
+  if (batchBusy.value) return
+  if (!rows.length) {
+    ElMessage.warning('请先选择要操作的文档')
+    return
+  }
+  if (rows.some(r => !r || r.doc_type === 'folder')) {
+    ElMessage.warning('文件夹不支持该运营操作，请取消选择文件夹')
+    return
+  }
+  const ids = rows.map(r => Number(r.id))
+  if (ids.some(id => !Number.isInteger(id) || id <= 0)) {
+    ElMessage.error('选中项包含无效文档 ID')
+    return
+  }
+  if (ids.length > 200) {
+    ElMessage.error('一次最多批量操作 200 篇文档，请减少选中项后重试')
+    return
+  }
+  const labels = OPS_ACTION_LABELS
+  let category: string | undefined
+  if (action === 'set_category') {
+    try {
+      const result: any = await ElMessageBox.prompt('请输入新的分类名称', '修改分类', {
+        confirmButtonText: '下一步',
+        cancelButtonText: '取消',
+        inputPlaceholder: '例如：网络/路由器',
+        inputValidator: (value: string) => {
+          const v = String(value ?? '').trim()
+          if (!v) return '请输入分类名称'
+          if (v.length > 64) return '分类名称不能超过 64 个字符'
+          return true
+        },
+      })
+      category = String(result?.value ?? '').trim()
+      if (!category) {
+        ElMessage.warning('分类名称不能为空')
+        return
+      }
+    } catch { return }
+  }
+  const count = ids.length
+  const prefix = fromSelection && count > 1 ? `批量${labels[action]}` : labels[action]
+  const confirmText = action === 'archive'
+    ? `确定归档选中的 ${count} 篇文档？归档后可随时重新启用，不会删除文档数据。`
+    : action === 'activate'
+      ? `确定启用选中的 ${count} 篇文档？启用后文档会重新进入可用状态。`
+      : action === 'verify'
+        ? `确定将选中的 ${count} 篇文档标记为已验证？这不会改变文档的启用状态。`
+        : action === 'set_category'
+          ? `确定将选中的 ${count} 篇文档分类修改为「${category}」？`
+          : `确定${labels[action]}选中的 ${count} 篇文档？`
+  try {
+    await ElMessageBox.confirm(confirmText, prefix, {
+      type: action === 'archive' ? 'warning' : 'info',
+      confirmButtonText: '确定',
+      cancelButtonText: '取消',
+    })
+  } catch { return }
+
+  batchBusy.value = true
+  try {
+    const body: any = { ids, action }
+    if (action === 'set_category') body.category = category
+    const res = await knowledgeOpsApi.batch(body)
+    if (res && res.ok === false) throw new Error('批量操作未成功')
+    const updated = Number(res?.updated ?? 0)
+    const skipped = Number(res?.skipped ?? 0)
+    if (skipped > 0) {
+      ElMessage.warning(`${OPS_ACTION_DONE[action]} ${updated} 项，跳过 ${skipped} 项`)
+    } else {
+      ElMessage.success(`${OPS_ACTION_DONE[action]} ${updated} 项`)
+    }
+    if (fromSelection) clearSelection()
+    await fetch()
+  } catch (e: any) {
+    // 失败时保留当前选择，便于用户重试；不把归档等运营动作误报为成功。
+    ElMessage.error(e?.response?.data?.detail || e?.message || '批量操作失败')
+  } finally {
+    batchBusy.value = false
+  }
+}
+
+function runBatch(action: KnowledgeOpsBatchAction) {
+  return executeBatch(action, selectedRows.value, true)
+}
+
+/** 从零命中提问打开现有新建表单，并把问题预填为标题与正文草稿。 */
+async function createDraftFromZeroHit(z: ZeroHitQuestion) {
+  if (!canManage.value) {
+    ElMessage.warning('仅管理员可新建文档')
+    return
+  }
+  const question = String(z?.question || '').trim()
+  if (!question) {
+    ElMessage.warning('提问内容为空，无法创建草稿')
+    return
+  }
+  if (!templates.value.length) await loadTemplates()
+  editingId.value = null
+  form.value = {
+    title: question.slice(0, 200),
+    doc_type: 'note',
+    content: `## 用户原问题\n\n${question}\n\n## 分析与处理\n\n（待补充）\n`,
+  }
+  polishSnapshot.value = null
+  viewState.value = 'edit'
+  nextTick(() => refreshPreview())
 }
 </script>
 
@@ -2446,4 +3065,218 @@ html[data-theme='dark'] .guide-body .vuepress-markdown-body :not(pre) > code {
   background-color: #3a3b40;
   color: var(--kb-code-block-text);
 }
+
+/* ==========================================================================
+   知识库运营增强：摘要条 / 零命中提问 / 筛选 / 批量操作 / 运营列
+   ========================================================================== */
+.kb-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.kb-ops-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.ops-summary-item {
+  flex: 1 1 108px;
+  min-width: 100px;
+  padding: 10px 14px;
+  border: 1px solid var(--kb-border);
+  border-radius: 10px;
+  background: var(--kb-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ops-label {
+  font-size: 12px;
+  color: var(--kb-text-2);
+}
+
+.ops-value {
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--kb-text);
+  line-height: 1.2;
+}
+
+.ops-value-danger {
+  color: var(--el-color-danger, #f56c6c);
+}
+
+.ops-summary-scope {
+  margin-bottom: 12px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--kb-text-2);
+}
+
+.kb-zero-hit {
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--kb-border);
+  border-radius: 10px;
+  background: var(--kb-surface);
+}
+
+.zero-hit-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.zero-hit-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--kb-text);
+}
+
+.zero-hit-desc {
+  font-size: 12px;
+  color: var(--kb-text-2);
+}
+
+.zero-hit-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 190px;
+  overflow-y: auto;
+}
+
+.zero-hit-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 0;
+  border-top: 1px dashed var(--kb-border);
+}
+
+.zero-hit-item:first-child {
+  border-top: none;
+}
+
+.zero-hit-main {
+  min-width: 0;
+}
+
+.zero-hit-question {
+  font-size: 13px;
+  color: var(--kb-text);
+  word-break: break-word;
+}
+
+.zero-hit-meta {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--kb-text-2);
+  word-break: break-all;
+}
+
+.kb-batch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  border: 1px solid var(--kb-border);
+  border-radius: 8px;
+  background: var(--kb-surface-2, var(--kb-surface));
+}
+
+.batch-count {
+  font-size: 13px;
+  color: var(--kb-text-2);
+  white-space: nowrap;
+}
+
+.batch-count b {
+  font-size: 14px;
+  color: var(--kb-link);
+}
+
+.batch-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.batch-actions .el-button + .el-button {
+  margin-left: 0;
+}
+
+.pin-flag {
+  flex-shrink: 0;
+  font-size: 12px;
+}
+
+.cited-count {
+  font-weight: 600;
+  color: var(--kb-text);
+}
+
+.cell-sub {
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--kb-text-2);
+  white-space: nowrap;
+}
+
+.cell-sub.muted {
+  opacity: 0.8;
+}
+
+.card-ops {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.card-ops-cited {
+  font-size: 11px;
+  color: var(--kb-text-2);
+}
+
+@media (max-width: 768px) {
+  .kb-toolbar {
+    height: auto;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .toolbar-left {
+    flex-wrap: wrap;
+  }
+
+  .kb-ops-summary {
+    gap: 8px;
+  }
+}
+.index-issues-banner {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--el-color-warning-light-5, #f3d19e);
+  border-radius: 6px;
+  background: var(--el-color-warning-light-9, #fdf6ec);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.index-issues-title { font-weight: 600; margin-bottom: 6px; }
+.index-issues-note { font-weight: 400; color: var(--kb-text-secondary, #909399); }
+.index-issue-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 4px 0; }
+.index-issue-title { font-weight: 500; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.index-issue-reason { color: var(--kb-text-secondary, #606266); word-break: break-word; }
+.preview-index { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 </style>

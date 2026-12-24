@@ -17,7 +17,7 @@
     <template v-else>
       <div v-for="msg in sorted" :key="msg.id" class="message-row" :class="msg.role">
         <div class="message-body">
-          <!-- AI 思维链（默认展开，显示完整推理过程） -->
+          <!-- AI 思考过程：进行中默认展开；回答结束后默认收起为一行摘要，点击可复查（手动选择按单条记住，不删除内容） -->
           <div v-if="msg.role === 'assistant' && msg.thinking && (msg.thinking.text || msg.thinking.active)"
             class="think-block">
             <div class="think-header">
@@ -26,15 +26,15 @@
                   <circle cx="12" cy="12" r="10" />
                   <path d="M12 6v6l4 2" />
                 </svg>
-                <span>{{ msg.thinking.active ? '正在思考...' : `已思考（用时 ${msg.thinking.elapsed || 1} 秒）` }}</span>
-                <span class="think-action">{{ msg._thinkOpen === false ? '展开' : '收起' }}</span>
-                <svg class="think-arrow" :class="{ open: msg._thinkOpen !== false }" width="12" height="12"
+                <span>{{ isThinkLive(msg) ? '正在思考...' : `已思考（用时 ${msg.thinking.elapsed || 1} 秒）` }}</span>
+                <span class="think-action">{{ isThinkOpen(msg) ? '收起' : '展开' }}</span>
+                <svg class="think-arrow" :class="{ open: isThinkOpen(msg) }" width="12" height="12"
                   viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <polyline points="6 9 12 15 18 9" />
                 </svg>
               </button>
             </div>
-            <div v-show="msg._thinkOpen !== false" class="think-body">{{ msg.thinking.text || '正在准备回答…' }}</div>
+            <div v-show="isThinkOpen(msg)" class="think-body">{{ msg.thinking.text || '正在准备回答…' }}</div>
           </div>
           <UserImageStrip
             v-if="msg.role === 'user' && msg.imageIds && msg.imageIds.length"
@@ -47,7 +47,24 @@
               <span class="msg-file-size">{{ formatSize(f.size) }}</span>
             </div>
           </div>
-          <div class="message-bubble" :class="{ 'is-editing': editingId === msg.id }">
+          <!-- PM-M1 实际模型 / 版本标注（每条回答独立，不用会话创建模型替代） -->
+          <div v-if="msg.role === 'assistant' && msg.content" class="msg-model-row">
+            <span class="msg-model-label" :class="{ mock: isMockModel(currentModel(msg)) }">
+              {{ currentModel(msg) }}
+              <span v-if="isMockModel(currentModel(msg))" class="msg-mock-badge">演示模式</span>
+            </span>
+            <span class="msg-model-version">v{{ versionIndex(msg) + 1 }}/{{ versionTotal(msg) }}</span>
+          </div>
+          <div v-if="msg.role === 'assistant' && msg.content && isMockModel(currentModel(msg))"
+            class="msg-mock-watermark" data-testid="mock-answer-watermark">
+            演示模式：Mock 回答仅用于体验，不作为真实诊断结论，也不计入正式质量/费用统计
+          </div>
+          <ConclusionCard v-if="canShowConclusion(msg)"
+            :session-id="props.chatId as number" :message-id="conclusionMessageId(msg)"
+            :body-collapsed="isBodyCollapsed(msg)"
+            @update:body-collapsed="setBodyCollapsed(msg, $event)" />
+          <div class="message-bubble" v-show="msg.role !== 'assistant' || !isBodyCollapsed(msg)"
+            :class="{ 'is-editing': editingId === msg.id }">
             <div v-if="editingId === msg.id" class="msg-edit">
               <textarea ref="editTextarea" v-model="editText" class="msg-edit-textarea" rows="1" placeholder="修改提问内容…"
                 @input="autoGrowEdit" @keydown.enter.exact.prevent="submitEdit(msg)"
@@ -60,7 +77,7 @@
             </div>
             <div v-else class="msg-content"
               v-html="renderContent(msg.content, msg, msg.files && msg.files.length > 0, msg.sources, msg.thinking?.active)"
-              @click="onMsgContentClick" @mouseover="onMsgContentMouseOver" @mouseout="onMsgContentMouseOut"></div>
+              @click="onMsgContentClick($event, msg)" @mouseover="onMsgContentMouseOver" @mouseout="onMsgContentMouseOut"></div>
             <div v-if="msg.clarification && msg.clarification.length" class="clarify-block">
               <div v-for="(q, qi) in msg.clarification" :key="qi" class="clarify-item">
                 <span class="clarify-label">{{ q.label }}</span>
@@ -71,7 +88,7 @@
               </div>
             </div>
             <div v-if="msg._renderedSources && !isNoMatchResponse(msg.content)" class="msg-sources"
-              v-html="msg._renderedSources" @click="onMsgContentClick" @mouseover="onMsgContentMouseOver"
+              v-html="msg._renderedSources" @click="onMsgContentClick($event, msg)" @mouseover="onMsgContentMouseOver"
               @mouseout="onMsgContentMouseOut"></div>
             <KnowledgeImageGallery
               v-if="msg.role === 'assistant' && msg.content && !loading && !msg.thinking?.active && !isNoMatchResponse(msg.content) && getImages(msg).length > 0"
@@ -102,7 +119,7 @@
                 </svg>
               </button>
             </el-tooltip>
-            <el-tooltip content="标注为回归样本" placement="bottom" popper-class="chat-action-tooltip" :show-after="0">
+            <el-tooltip v-if="canAnnotateAsSample" content="标注为回归样本" placement="bottom" popper-class="chat-action-tooltip" :show-after="0">
               <button class="action-btn" @click="emit('annotate', msg)">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
@@ -110,7 +127,8 @@
               </button>
             </el-tooltip>
             <el-tooltip content="有帮助" placement="bottom" popper-class="chat-action-tooltip" :show-after="0">
-              <button class="action-btn" :class="{ active: msg._liked }" @click="likeMessage(msg)">
+              <button class="action-btn like-btn" :class="{ active: isLiked(msg) }" :disabled="isFeedbackBusy(msg)"
+                data-testid="answer-action-like" :aria-pressed="isLiked(msg)" @click="likeMessage(msg)">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <path
                     d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3" />
@@ -118,13 +136,25 @@
               </button>
             </el-tooltip>
             <el-tooltip content="无帮助" placement="bottom" popper-class="chat-action-tooltip" :show-after="0">
-              <button class="action-btn" :class="{ active: msg._disliked }" @click="dislikeMessage(msg)">
+              <button class="action-btn dislike-btn" :class="{ active: isDisliked(msg) }" :disabled="isFeedbackBusy(msg)"
+                data-testid="answer-action-dislike" :aria-pressed="isDisliked(msg)" @click="dislikeMessage(msg)">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <path
                     d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3zm7-13h2.67A2.31 2.31 0 0 1 22 4v7a2.31 2.31 0 0 1-2.33 2H17" />
                 </svg>
               </button>
             </el-tooltip>
+            <button type="button" class="action-btn ux-label-btn" title="打开引用证据" @click="emit('openEvidence', msg)">引用证据</button>
+            <QuickActionsDialog :session-id="props.chatId" :message-id="msg._dbId ?? null"
+              :question="questionFor(msg)" :version-count="versionTotal(msg)"
+              @fill="emit('fillInput', $event)" @send="emit('sendAction', $event)" @compare="openVersionCompare(msg)" />
+            <button type="button" class="action-btn ux-label-btn favorite-btn" :class="{ active: isFavorited(msg) }"
+              :title="isFavorited(msg) ? '取消收藏' : '收藏回答'" :aria-pressed="isFavorited(msg)" @click="onFavoriteClick(msg)">
+              {{ isFavorited(msg) ? '★ 已收藏' : '☆ 收藏' }}
+            </button>
+            <button v-if="versionTotal(msg) > 1" type="button" class="action-btn ux-label-btn compare-version-btn"
+              title="对比版本" @click="openVersionCompare(msg)">对比版本</button>
+            <button type="button" class="action-btn ux-label-btn export-msg-btn" title="导出交付…" @click="emit('openExport', msg)">导出…</button>
           </div>
           <div v-else-if="msg.role === 'user' && msg.content && editingId !== msg.id" class="message-actions">
             <el-tooltip content="编辑" placement="bottom" popper-class="chat-action-tooltip" :show-after="0">
@@ -151,6 +181,18 @@
                 @click="switchVersion(msg, 1)">›</button>
             </div>
           </div>
+          <!-- PM-M3 回执状态（按版本归属；文案明确不承诺个人回复） -->
+          <div v-if="msg.role === 'assistant' && receiptFor(msg)" class="fb-receipt"
+            :class="receiptStatusClass(receiptFor(msg))" data-testid="feedback-receipt">
+            <div class="fb-receipt-line">
+              <span class="fb-receipt-recorded">已记录反馈 · 工单 {{ receiptIdentifier(receiptFor(msg)) }}（{{ receiptStatusLabel(receiptFor(msg)) }}）</span>
+              <span v-if="receiptGolden(receiptFor(msg))" class="fb-receipt-golden">已纳入改进样本</span>
+              <button v-if="isReceiptActive(receiptFor(msg)) && !isFeedbackBusy(msg)" type="button"
+                class="fb-receipt-withdraw" @click="withdrawReceipt(msg)">撤回</button>
+            </div>
+            <div class="fb-receipt-note">已记录反馈，用于改进回答质量；不会承诺个人回复</div>
+          </div>
+          <div v-if="msg.role === 'assistant' && msg._feedbackError" class="fb-action-error">{{ msg._feedbackError }}</div>
         </div>
       </div>
       <div v-if="loading" class="message-row assistant">
@@ -203,11 +245,11 @@
 
     <!-- 无帮助反馈弹框：类型选择 + 非必填说明 -->
     <Teleport to="body">
-      <div v-if="feedbackDialog.visible" class="fb-overlay" @click.self="closeFeedbackDialog">
+      <div v-if="feedbackDialog.visible" class="fb-overlay" @click.self="requestCloseFeedbackDialog">
         <div class="fb-dialog" role="dialog" aria-modal="true">
           <div class="fb-header">
-            <span class="fb-title">这回答哪里不好？</span>
-            <button class="fb-close" @click="closeFeedbackDialog" title="关闭">
+            <span class="fb-title">{{ feedbackDialog.mode === 'edit' ? '修改反馈' : '这个回答哪里可以更好？' }}</span>
+            <button class="fb-close" :disabled="feedbackDialog.submitting" @click="requestCloseFeedbackDialog" title="关闭">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <line x1="18" y1="6" x2="6" y2="18" />
                 <line x1="6" y1="6" x2="18" y2="18" />
@@ -219,44 +261,83 @@
             <div class="fb-types">
               <button v-for="t in feedbackDialog.types" :key="t.code" class="fb-type"
                 :class="{ active: feedbackDialog.typeCode === t.code }"
+                :disabled="feedbackDialog.submitting"
                 @click="feedbackDialog.typeCode = t.code">{{ t.label }}</button>
             </div>
-            <div class="fb-label">补充说明<span class="fb-optional">（非必填）</span></div>
+            <div class="fb-label">补充说明<span class="fb-optional">（可选补充设备型号、错误码或缺失的信息）</span></div>
+            <div class="fb-quick-reasons" role="group" aria-label="快捷原因（可多选）">
+              <button v-for="reason in FEEDBACK_QUICK_REASONS" :key="reason" type="button" class="fb-quick-reason"
+                :class="{ active: feedbackDialog.quickReasons.includes(reason) }"
+                :aria-pressed="feedbackDialog.quickReasons.includes(reason)" :disabled="feedbackDialog.submitting"
+                @click="toggleQuickReason(reason)">{{ reason }}</button>
+            </div>
             <textarea v-model="feedbackDialog.content" class="fb-textarea" rows="4" maxlength="2000"
-              placeholder="我们想知道你对此回答不满意的原因"></textarea>
+              :disabled="feedbackDialog.submitting"
+              placeholder="可补充：设备型号 / 错误码 / 缺少哪些信息…"></textarea>
             <div v-if="feedbackDialog.error" class="fb-error">{{ feedbackDialog.error }}</div>
           </div>
           <div class="fb-footer">
-            <button class="fb-btn" @click="closeFeedbackDialog">取消</button>
+            <button class="fb-btn" :disabled="feedbackDialog.submitting" @click="requestCloseFeedbackDialog">取消</button>
             <button class="fb-btn primary" :disabled="feedbackDialog.submitting" @click="submitDislikeFeedback">
-              {{ feedbackDialog.submitting ? '提交中…' : '提交' }}
+              {{ feedbackDialog.submitting ? '提交中…' : (feedbackDialog.mode === 'edit' ? '保存修改' : '提交') }}
             </button>
           </div>
         </div>
       </div>
     </Teleport>
+    <VersionCompareDialog v-model="versionCompareVisible" :msg="versionCompareMsg" :user-msg="versionCompareUserMsg"
+      @switch-version="handleCompareSwitch" />
+    <FavoriteDialog v-model="favoriteDialogVisible" :favorite="favoriteDialogFavorite" :session-id="props.chatId ?? null"
+      :message-id="favoriteDialogMsg?._dbId ?? null" :question="favoriteDialogMsg ? questionFor(favoriteDialogMsg) : ''"
+      :answer="favoriteDialogMsg?.content || ''" @saved="onFavoriteSaved" />
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onBeforeUnmount, onMounted, reactive } from 'vue'
+import { getActivePinia } from 'pinia'
+import { useUserStore } from '@/stores/user'
 import { renderMarkdown } from '@/utils/markdown'
 import { anchorCandidate } from '@/utils/markdownLine'
 import { splitSourcesFromContent, normalizeCitationMarkdown, processRefLinks } from '@/utils/citations'
 import { useFormat } from '@/composables/useFormat'
 import { chatApi, type ChatImage } from '@/api/chat'
-import { listFeedbackTypes, submitFeedback, type FeedbackType } from '@/api/feedback'
+import {
+  listFeedbackTypes, submitFeedback, listFeedbackReceipts,
+  updateFeedbackReceipt, withdrawFeedbackReceipt,
+  type FeedbackType, type FeedbackReceipt,
+} from '@/api/feedback'
 import { knowledgeApi } from '@/api/knowledge'
+import { workspaceApi, type WorkspaceFavorite } from '@/api/workspace'
+import { ElMessage } from 'element-plus'
+import {
+  isMockModel, versionIndex, versionTotal, receiptIdentifier, isReceiptActive,
+  receiptStatusLabel, receiptStatusClass, receiptGolden, normalizeSubmitReceipt, receiptVersionIndex,
+} from '@/utils/feedbackReceipt'
 import KnowledgeImageGallery from './KnowledgeImageGallery.vue'
 import UserImageStrip from './UserImageStrip.vue'
+import ConclusionCard from './ux/ConclusionCard.vue'
+import VersionCompareDialog from './ux/VersionCompareDialog.vue'
+import FavoriteDialog from './ux/FavoriteDialog.vue'
+import QuickActionsDialog from './ux/QuickActionsDialog.vue'
 
 const { formatFileSize, fileIcon } = useFormat()
+
+// 仅管理员/开发者/质量角色可把回答标注为回归样本；普通用户/工程师/未知角色一律不显示。
+// 测试环境可能未安装 Pinia：无活动实例时不显示（fail-closed）。
+const userStore = getActivePinia() ? useUserStore() : null
+const canAnnotateAsSample = computed<boolean>(() => {
+  const role = String((userStore?.user as any)?.role || '').trim().toLowerCase()
+  return role === 'admin' || role === 'developer' || role === 'quality'
+})
 
 const props = defineProps<{
   messages: any[]
   loading: boolean
   isEmpty?: boolean
   chatId?: number
+  /** 仅作为历史消息没有 model 时的回退展示，不代表每条回答实际模型 */
+  sessionModel?: string
 }>()
 
 const emit = defineEmits<{
@@ -274,7 +355,129 @@ const emit = defineEmits<{
   (e: 'retryAnalysis', msg: any): void
   /** 上传阶段就失败（没有 logId）：重新选择文件上传 */
   (e: 'reupload', msg: any): void
+  (e: 'openEvidence', msg: any): void
+  (e: 'fillInput', text: string): void
+  (e: 'sendAction', text: string): void
+  /** 导出…：打开统一的 ExportDialog（可一键导出当前回答 Markdown）；不再保留单独的下载图标事件 */
+  (e: 'openExport', msg: any): void
+  (e: 'favoriteChanged', favorite?: WorkspaceFavorite | null, msg?: any): void
 }>()
+
+// ── PM-M1 回答实际模型 ─────────────────────────────────────────
+function activeVersionOf(msg: any): any {
+  const versions = msg?.versions
+  if (Array.isArray(versions) && versions.length) {
+    return versions[versionIndex(msg)] || null
+  }
+  return null
+}
+
+/** 实际模型：当前激活版本 model → 消息 model → 会话模型回退 → 未知模型 */
+function currentModel(msg: any): string {
+  const ver = activeVersionOf(msg)
+  return String(ver?.model || msg?.model || props.sessionModel || '').trim() || '未知模型'
+}
+
+function actualModelOf(msg: any): string {
+  const m = currentModel(msg)
+  return m === '未知模型' ? '' : m
+}
+
+// ── TU-O1 结论卡：按消息折叠正文（不删除原文） ──
+const collapsedConclusionMsgs = reactive<Record<string, boolean>>({})
+function messageKey(msg: any): string { return String(msg?.id ?? msg?._dbId ?? '') }
+function canShowConclusion(msg: any): boolean {
+  return msg?.role === 'assistant' && !!props.chatId && !!msg?._dbId && !!msg.content && !msg.thinking?.active && msg.status !== 'failed'
+}
+function conclusionMessageId(msg: any): number | string { return msg._dbId }
+function isBodyCollapsed(msg: any): boolean { return !!collapsedConclusionMsgs[messageKey(msg)] }
+function setBodyCollapsed(msg: any, value: boolean) {
+  if (value) collapsedConclusionMsgs[messageKey(msg)] = true
+  else delete collapsedConclusionMsgs[messageKey(msg)]
+}
+
+// ── 当前回答对应的问题（供快捷动作 / 对比 / 收藏） ──
+function questionFor(msg: any): string {
+  const list = props.messages || []
+  const idx = list.findIndex((m: any) => m === msg || (msg?.id != null && m.id === msg.id))
+  for (let i = idx - 1; i >= 0; i--) {
+    if (list[i]?.role === 'user') return String(list[i].content || '')
+  }
+  return ''
+}
+
+// ── TU-O4 版本对比 ──
+const versionCompareVisible = ref(false)
+const versionCompareMsg = ref<any>(null)
+const versionCompareUserMsg = computed(() => versionCompareMsg.value ? questionFor(versionCompareMsg.value) : '')
+function openVersionCompare(msg: any) {
+  versionCompareMsg.value = msg
+  versionCompareVisible.value = true
+}
+function handleCompareSwitch(msg: any, index: number) {
+  emit('switchVersion', msg, index)
+}
+
+// ── TU-N1 收藏：按已加载收藏集合同步每条回答的收藏态 ──
+const favoriteByMsg = reactive<Record<string, WorkspaceFavorite>>({})
+const favoriteDialogVisible = ref(false)
+const favoriteDialogMsg = ref<any>(null)
+const favoriteDialogFavorite = ref<WorkspaceFavorite | null>(null)
+function favoriteKey(msg: any): string | null {
+  if (!props.chatId || msg?._dbId == null) return null
+  return `${props.chatId}:${msg._dbId}`
+}
+function isFavorited(msg: any): boolean {
+  const k = favoriteKey(msg)
+  return !!k && !!favoriteByMsg[k]
+}
+let favoritesSeq = 0
+async function loadFavoriteStates() {
+  const token = ++favoritesSeq
+  // 未登录/自动化测试环境不发起无意义的收藏同步请求；有会话令牌时再拉取
+  if (!props.chatId || !sessionStorage.getItem('token')) return
+  try {
+    const res: any = await workspaceApi.listFavorites({ limit: 200 })
+    if (token !== favoritesSeq) return
+    const items: WorkspaceFavorite[] = Array.isArray(res?.data?.items) ? res.data.items : []
+    for (const k of Object.keys(favoriteByMsg)) delete favoriteByMsg[k]
+    for (const fav of items) {
+      if (fav.session_id === props.chatId && fav.message_id != null) {
+        favoriteByMsg[`${props.chatId}:${fav.message_id}`] = fav
+      }
+    }
+  } catch {
+    // 收藏后端暂不可用时不影响聊天；用户主动收藏会显示明确失败原因
+  }
+}
+function onFavoriteClick(msg: any) {
+  const key = favoriteKey(msg)
+  const existing = key ? favoriteByMsg[key] : null
+  if (existing) {
+    workspaceApi.deleteFavorite(existing.id).then(() => {
+      if (key) delete favoriteByMsg[key]
+      emit('favoriteChanged', null, msg)
+      ElMessage.success('已取消收藏')
+    }).catch((e: any) => ElMessage.error('取消收藏失败：' + describeWorkspaceError(e)))
+    return
+  }
+  favoriteDialogMsg.value = msg
+  favoriteDialogFavorite.value = null
+  favoriteDialogVisible.value = true
+}
+function onFavoriteSaved(fav: WorkspaceFavorite) {
+  const msg = favoriteDialogMsg.value
+  const key = favoriteKey(msg)
+  const normalized = { ...fav, session_id: fav.session_id ?? props.chatId, message_id: fav.message_id ?? msg?._dbId }
+  if (key) favoriteByMsg[key] = normalized
+  emit('favoriteChanged', normalized, msg)
+  ElMessage.success('已加入我的收藏，仅自己可见，不会进入知识库或黄金集')
+}
+function describeWorkspaceError(e: any): string {
+  const d = e?.response?.data?.detail
+  return typeof d === 'string' ? d : (e?.message || '未知错误')
+}
+watch(() => [props.chatId, props.messages.length] as const, () => { void loadFavoriteStates() }, { immediate: true })
 
 // ── 引用文档 Tooltip ──────────────────────────────────────────
 const tooltip = reactive({
@@ -458,11 +661,11 @@ function findRefLink(el: HTMLElement): HTMLElement | null {
   return null
 }
 
-function onMsgContentClick(e: Event) {
+function onMsgContentClick(e: Event, msg?: any) {
   const target = e.target as HTMLElement
   const refLink = findRefLink(target)
   if (refLink) {
-    handleRefClickFor(refLink)
+    handleRefClickFor(refLink, msg)
     return
   }
   // 内联知识库图片：点击新标签打开原图
@@ -490,7 +693,7 @@ function onMsgContentMouseOut(e: Event) {
   }
 }
 
-function handleRefClickFor(el: HTMLElement) {
+function handleRefClickFor(el: HTMLElement, msg?: any) {
   const docIdStr = el.getAttribute('data-doc-id')
   const title = el.getAttribute('data-title') || ''
   const anchorId = el.getAttribute('data-anchor') || ''
@@ -502,6 +705,12 @@ function handleRefClickFor(el: HTMLElement) {
   if (isNaN(docId)) return
 
   tooltip.visible = false
+  // TU-N2：已入库回答优先打开侧边引用证据抽屉（不改变滚动位置）；抽屉中的“查看原文”
+  // 与未保存消息仍沿用原有文档预览/知识库跳转。ref-link 本身已由安全渲染净化。
+  if (msg && msg._dbId != null && props.chatId) {
+    emit('openEvidence', msg)
+    return
+  }
   openDocPanel(docId, title, anchorId, lineNo)
 }
 
@@ -686,9 +895,22 @@ watch(
   { deep: false },
 )
 
-// 展开/折叠思维链区块（默认展开，只有显式设为 false 才折叠）
+/** 思考过程是否进行中：只依据本条消息自身的 active 状态 */
+function isThinkLive(msg: any): boolean {
+  return !!msg?.thinking?.active
+}
+/**
+ * 思考过程是否展开：
+ * - 用户手动点过开/收（msg._thinkOpen 为 boolean）→ 按单条记住用户选择；
+ * - 未手动选择 → 进行中/等待期间默认展开，回答完成后默认收起为一行摘要。
+ */
+function isThinkOpen(msg: any): boolean {
+  if (typeof msg?._thinkOpen === 'boolean') return msg._thinkOpen
+  return isThinkLive(msg)
+}
+// 展开/折叠思考过程（只改本条消息的 _thinkOpen，永不删除文本）
 function toggleThink(msg: any) {
-  msg._thinkOpen = msg._thinkOpen === false ? true : false
+  msg._thinkOpen = !isThinkOpen(msg)
 }
 
 const copiedId = ref<string | number | null>(null)
@@ -756,24 +978,164 @@ function switchVersion(msg: any, delta: number) {
   emit('switchVersion', msg, idx)
 }
 
-function likeMessage(msg: any) {
-  const newLiked = !msg._liked
-  msg._liked = newLiked
-  if (newLiked) {
-    // 「有帮助」只记认可标记与质量统计，不触发任何知识库自进化/沉淀流程
-    msg._disliked = false
+// ── PM-M3 反馈闭环：以后端回执为准，不乐观伪造状态 ──────────────
+function feedbackErrorText(e: any, fallback: string): string {
+  const detail = e?.response?.data?.detail
+  if (Array.isArray(detail)) return detail.map((d: any) => d?.msg || JSON.stringify(d)).join('; ') || fallback
+  if (typeof detail === 'string' && detail) return detail
+  if (typeof e?.message === 'string' && e.message) return e.message
+  return fallback
+}
+
+function ensureReceiptMap(msg: any): Record<string, FeedbackReceipt> {
+  if (!msg._feedbackReceiptsByVersion || typeof msg._feedbackReceiptsByVersion !== 'object') {
+    msg._feedbackReceiptsByVersion = {}
   }
-  if (props.chatId) {
-    chatApi.updateFeedback(props.chatId, msg.id, newLiked ? 'like' : null)
-      .catch(e => console.warn('[likeMessage] persist failed:', e))
+  return msg._feedbackReceiptsByVersion
+}
+
+/** 当前激活版本的反馈回执（版本维度，不串版本） */
+function receiptFor(msg: any): FeedbackReceipt | null {
+  const map = msg?._feedbackReceiptsByVersion
+  if (!map) return null
+  return map[String(versionIndex(msg))] || null
+}
+
+function activeReceiptFor(msg: any): FeedbackReceipt | null {
+  const r = receiptFor(msg)
+  return r && isReceiptActive(r) ? r : null
+}
+
+function isLiked(msg: any): boolean {
+  const r = activeReceiptFor(msg)
+  return !!r && r.kind === 'helpful'
+}
+
+function isDisliked(msg: any): boolean {
+  const r = activeReceiptFor(msg)
+  return !!r && r.kind === 'not_helpful'
+}
+
+function isFeedbackBusy(msg: any): boolean {
+  return !!(msg?._feedbackSubmitting || msg?._feedbackWithdrawing)
+}
+
+/** 兼容模板/旧测试对 _liked/_disliked 的读取：始终由回执状态派生 */
+function syncLegacyFlags(msg: any) {
+  msg._liked = isLiked(msg)
+  msg._disliked = isDisliked(msg)
+}
+
+function feedbackPayloadBase(msg: any, idx: number) {
+  const payload: {
+    session_id: number | null
+    message_id: number | null
+    answer_version: number
+    model?: string
+  } = {
+    session_id: props.chatId ?? msg.session_id ?? null,
+    message_id: feedbackMessageId(msg),
+    answer_version: idx,
   }
-  // 质量统计：仅记录「有帮助」，取消时不再变更历史统计
-  if (newLiked) {
-    submitFeedback({
+  const model = actualModelOf(msg)
+  if (model) payload.model = model
+  return payload
+}
+
+function legacyPersist(msg: any, value: string | null) {
+  if (props.chatId && msg?._persisted) {
+    chatApi.updateFeedback(props.chatId, msg.id, value)
+      .catch(e => console.warn('[feedback] legacy persist failed:', e))
+  }
+}
+
+/**
+ * 撤回反馈：调用 DELETE /feedbacks/{identifier}，成功后才更新本地标记。
+ * 失败时保留原回执并显示错误，可重试。
+ */
+async function withdrawReceipt(msg: any, opts: { silentError?: boolean } = {}): Promise<boolean> {
+  if (!msg || msg._feedbackWithdrawing) return false
+  const receipt = activeReceiptFor(msg)
+  if (!receipt) return true
+  const identifier = receiptIdentifier(receipt)
+  if (!identifier) {
+    msg._feedbackError = '回执编号缺失，无法撤回，请刷新后重试'
+    if (!opts.silentError) ElMessage.error(msg._feedbackError)
+    return false
+  }
+  const key = String(versionIndex(msg))
+  msg._feedbackWithdrawing = true
+  msg._feedbackError = ''
+  try {
+    const res: any = await withdrawFeedbackReceipt(identifier)
+    const map = ensureReceiptMap(msg)
+    if (map[key] && receiptIdentifier(map[key]) === identifier) {
+      map[key] = {
+        ...map[key],
+        ...(res?.receipt && typeof res.receipt === 'object' ? res.receipt : {}),
+        status: 'withdrawn',
+        is_active: false,
+        withdrawn_at: res?.withdrawn_at ?? new Date().toISOString(),
+      }
+    }
+    syncLegacyFlags(msg)
+    if (props.chatId) {
+      const legacy = chatApi.updateFeedback(props.chatId, msg.id, null)
+      if (legacy && typeof legacy.catch === 'function') legacy.catch((e: any) => console.warn('[feedback] legacy withdraw failed:', e))
+    }
+    return true
+  } catch (e: any) {
+    msg._feedbackError = feedbackErrorText(e, '撤回失败，请稍后重试')
+    if (!opts.silentError) ElMessage.error(msg._feedbackError)
+    return false
+  } finally {
+    msg._feedbackWithdrawing = false
+  }
+}
+
+/** 有帮助：一键提交，不弹窗；再次点击已评价状态 = 撤回（走后端） */
+async function likeMessage(msg: any) {
+  if (isFeedbackBusy(msg)) return
+  const existing = activeReceiptFor(msg)
+  if (existing && existing.kind === 'helpful') {
+    await withdrawReceipt(msg)
+    return
+  }
+  msg._feedbackSubmitting = true
+  msg._feedbackError = ''
+  try {
+    // 同版本已有另一类 active 回执（无帮助）时先撤回它，失败则不提交新反馈
+    if (existing && receiptIdentifier(existing)) {
+      const ok = await withdrawReceipt(msg, { silentError: true })
+      if (!ok) {
+        msg._feedbackError = msg._feedbackError || '撤回原反馈失败，请稍后重试'
+        ElMessage.error(msg._feedbackError)
+        return
+      }
+    }
+    const idx = versionIndex(msg)
+    const payload: any = { kind: 'helpful', ...feedbackPayloadBase(msg, idx) }
+    const res = await submitFeedback(payload)
+    const receipt = normalizeSubmitReceipt(res, {
       kind: 'helpful',
-      session_id: props.chatId ?? msg.session_id ?? null,
-      message_id: feedbackMessageId(msg),
-    }).catch(e => console.warn('[likeMessage] stats persist failed:', e))
+      status: 'pending',
+      type_code: null,
+      content: null,
+      message_id: payload.message_id,
+      session_id: payload.session_id,
+      answer_version: idx,
+      model: payload.model ?? null,
+    })
+    // 只写入后端确认的回执；版本在请求期间若被切换，也写回提交时的版本下标
+    ensureReceiptMap(msg)[String(idx)] = receipt
+    syncLegacyFlags(msg)
+    legacyPersist(msg, 'like')
+  } catch (e: any) {
+    // 失败：不留下任何乐观标记，允许直接重试
+    msg._feedbackError = feedbackErrorText(e, '有帮助反馈提交失败，请重试')
+    ElMessage.error(msg._feedbackError)
+  } finally {
+    msg._feedbackSubmitting = false
   }
 }
 
@@ -798,84 +1160,278 @@ function feedbackMessageId(msg: any): number | null {
   return value
 }
 
+/** 无帮助：首次点击弹框；已有 active 回执时再次点击打开「修改」并预填 */
 function dislikeMessage(msg: any) {
-  // 「无帮助」收集原因：弹框选类型 + 可选说明，提交后写入用户反馈列表
-  if (msg._disliked) {
-    // 再次点击 = 取消该标记（但不撤回已提交的审核记录，需审核侧驳回）
-    msg._disliked = false
+  if (isFeedbackBusy(msg)) return
+  const existing = activeReceiptFor(msg)
+  if (existing && existing.kind === 'not_helpful') {
+    openFeedbackDialog(msg, existing)
     return
   }
-  openFeedbackDialog(msg)
+  openFeedbackDialog(msg, null)
 }
 
-/** 无帮助反馈弹框状态 */
+/** 无帮助反馈弹框状态（跨消息切换/关闭时重置） */
 const feedbackDialog = reactive({
   visible: false,
   target: null as any,
+  mode: 'create' as 'create' | 'edit',
+  receipt: null as FeedbackReceipt | null,
+  versionIndex: 0,
   typeCode: 'not_helpful',
   content: '',
+  quickReasons: [] as string[],
   types: [] as FeedbackType[],
+  typesRequested: false,
   submitting: false,
   error: '',
 })
 
+/** TU-M2 快捷原因：可多选；只作为反馈说明文本的一部分，不新增后端枚举。 */
+const FEEDBACK_QUICK_REASONS = ['没说原因', '原因不对', '缺少下一步', '引用了错误文档', '漏看我的日志']
+function toggleQuickReason(reason: string) {
+  if (feedbackDialog.submitting) return
+  const idx = feedbackDialog.quickReasons.indexOf(reason)
+  if (idx >= 0) feedbackDialog.quickReasons.splice(idx, 1)
+  else feedbackDialog.quickReasons.push(reason)
+}
+/** 编辑旧回执时把已含的快捷标签识别出来，避免保存时重复追加。 */
+function extractQuickReasons(content: string): { rest: string; picked: string[] } {
+  const picks = FEEDBACK_QUICK_REASONS.filter(label => content.includes(label))
+  let rest = content
+  for (const label of picks) rest = rest.replace(label, '')
+  rest = rest.replace(/^[；;、\s]+|[；;、\s]+$/g, '').replace(/[；;]\s*[；;]+/g, '；').trim()
+  return { rest, picked: picks }
+}
+function composeFeedbackContent(): string | null {
+  const manual = feedbackDialog.content.trim()
+  const picked = [...feedbackDialog.quickReasons]
+  // 若手动输入里已经原样包含某个标签，不重复添加。
+  const extra = picked.filter(label => !manual.includes(label))
+  const text = [...extra, manual].filter(Boolean).join('；').trim()
+  return text || null
+}
+
+const FALLBACK_FEEDBACK_TYPES: FeedbackType[] = [
+  { code: 'not_helpful', label: '没有帮助', order: 10, enabled: true },
+]
+
+/** 只启用 enabled 的类型，按 order 稳定排序 */
+function enabledFeedbackTypes(items: any): FeedbackType[] {
+  const list = Array.isArray(items) ? items : []
+  return list
+    .filter((t: any) => t && typeof t.code === 'string' && t.code && t.enabled !== false)
+    .map((t: any) => ({ ...t, enabled: true }))
+    .sort((a: any, b: any) => (Number(a.order) || 0) - (Number(b.order) || 0))
+}
+
 async function ensureFeedbackTypes() {
-  if (feedbackDialog.types.length) return
+  // 正在提交时不允许类型集合被异步刷新改变
+  if (feedbackDialog.submitting) return
+  if (feedbackDialog.types.length) {
+    if (!feedbackDialog.types.some(t => t.code === feedbackDialog.typeCode)) {
+      feedbackDialog.typeCode = feedbackDialog.types[0]?.code || 'not_helpful'
+    }
+    return
+  }
+  if (feedbackDialog.typesRequested && !feedbackDialog.types.length) return
+  feedbackDialog.typesRequested = true
   try {
-    const res = await listFeedbackTypes()
-    feedbackDialog.types = res.items || []
+    const res: any = await listFeedbackTypes()
+    let types = enabledFeedbackTypes(res?.items)
+    if (!types.length) types = enabledFeedbackTypes(FALLBACK_FEEDBACK_TYPES)
+    if (feedbackDialog.submitting) return
+    feedbackDialog.types = types
   } catch (e) {
     console.warn('[feedback] load types failed:', e)
-    // 兜底：后端不可用时也能提交最基本的「没有帮助」
-    feedbackDialog.types = [{ code: 'not_helpful', label: '没有帮助', order: 10, enabled: true }]
+    // 确定性的兜底（仍只启用 enabled）：至少可以提交「没有帮助」
+    if (!feedbackDialog.submitting) feedbackDialog.types = enabledFeedbackTypes(FALLBACK_FEEDBACK_TYPES)
   }
   if (!feedbackDialog.types.some(t => t.code === feedbackDialog.typeCode)) {
     feedbackDialog.typeCode = feedbackDialog.types[0]?.code || 'not_helpful'
   }
 }
 
-function openFeedbackDialog(msg: any) {
-  feedbackDialog.target = msg
+function resetFeedbackDialog() {
+  feedbackDialog.target = null
+  feedbackDialog.mode = 'create'
+  feedbackDialog.receipt = null
+  feedbackDialog.versionIndex = 0
+  feedbackDialog.typeCode = 'not_helpful'
   feedbackDialog.content = ''
+  feedbackDialog.quickReasons = []
   feedbackDialog.error = ''
   feedbackDialog.submitting = false
-  feedbackDialog.visible = true
-  ensureFeedbackTypes()
 }
 
-function closeFeedbackDialog() {
+function openFeedbackDialog(msg: any, editReceipt: FeedbackReceipt | null = null) {
+  if (feedbackDialog.submitting) return
+  // 切消息时重置弹框状态（避免上一条的说明/错误串到下一条）
+  resetFeedbackDialog()
+  feedbackDialog.visible = true
+  feedbackDialog.target = msg
+  feedbackDialog.mode = editReceipt ? 'edit' : 'create'
+  feedbackDialog.receipt = editReceipt ? { ...editReceipt } : null
+  feedbackDialog.versionIndex = versionIndex(msg)
+  if (editReceipt) {
+    feedbackDialog.typeCode = editReceipt.type_code || 'not_helpful'
+    const parsed = extractQuickReasons(editReceipt.content || '')
+    feedbackDialog.content = parsed.rest
+    feedbackDialog.quickReasons = parsed.picked
+  }
+  void ensureFeedbackTypes()
+}
+
+function closeFeedbackDialog(force = false) {
+  if (feedbackDialog.submitting && !force) return
   feedbackDialog.visible = false
-  feedbackDialog.target = null
-  feedbackDialog.submitting = false
+  resetFeedbackDialog()
+}
+
+function requestCloseFeedbackDialog() {
+  closeFeedbackDialog(false)
 }
 
 async function submitDislikeFeedback() {
   const msg = feedbackDialog.target
-  if (!msg) return
+  if (!msg || feedbackDialog.submitting) return
   feedbackDialog.submitting = true
+  msg._feedbackSubmitting = true
   feedbackDialog.error = ''
+  msg._feedbackError = ''
+  const idx = feedbackDialog.versionIndex
+  const mode = feedbackDialog.mode
+  const editing = feedbackDialog.receipt
+  const typeCode = feedbackDialog.typeCode
+  const content = composeFeedbackContent()
   try {
-    await submitFeedback({
-      kind: 'not_helpful',
-      session_id: props.chatId ?? msg.session_id ?? null,
-      message_id: feedbackMessageId(msg),
-      type_code: feedbackDialog.typeCode,
-      content: feedbackDialog.content.trim() || null,
-    })
-    msg._disliked = true
-    msg._liked = false
-    // 兼容旧的对话反馈字段（历史数据仍在 chat_messages.feedback 上）
-    if (props.chatId && msg._persisted) {
-      chatApi.updateFeedback(props.chatId, msg.id, 'dislike')
-        .catch(e => console.warn('[feedback] legacy persist failed:', e))
+    const base = feedbackPayloadBase(msg, idx)
+    if (mode === 'edit' && editing && receiptIdentifier(editing)) {
+      // 修改：PATCH 已提交回执，保留输入直至后端确认
+      const updated: any = await updateFeedbackReceipt(receiptIdentifier(editing), {
+        type_code: typeCode,
+        content,
+        answer_version: idx,
+      })
+      const merged = normalizeSubmitReceipt(updated, {
+        ...editing,
+        kind: 'not_helpful',
+        type_code: typeCode,
+        content,
+        answer_version: idx,
+      })
+      ensureReceiptMap(msg)[String(idx)] = merged
+      syncLegacyFlags(msg)
+      legacyPersist(msg, 'dislike')
+    } else {
+      // 新建：若同版本存在其它 active 回执（如 helpful），先撤回旧回执，失败则中止且不改任何本地标记
+      const existing = activeReceiptFor(msg)
+      if (existing && receiptIdentifier(existing)) {
+        if (!(await withdrawReceipt(msg, { silentError: true }))) {
+          const text = msg._feedbackError || '撤回原反馈失败，请稍后重试'
+          feedbackDialog.error = text
+          msg._feedbackError = text
+          feedbackDialog.submitting = false
+          msg._feedbackSubmitting = false
+          return
+        }
+      }
+      const res = await submitFeedback({
+        kind: 'not_helpful',
+        ...base,
+        type_code: typeCode,
+        content,
+      })
+      const receipt = normalizeSubmitReceipt(res, {
+        kind: 'not_helpful',
+        status: 'pending',
+        type_code: typeCode,
+        content,
+        message_id: base.message_id,
+        session_id: base.session_id,
+        answer_version: idx,
+        model: base.model ?? null,
+      })
+      ensureReceiptMap(msg)[String(idx)] = receipt
+      syncLegacyFlags(msg)
+      legacyPersist(msg, 'dislike')
     }
-    closeFeedbackDialog()
-  } catch (e: any) {
-    feedbackDialog.error = e?.response?.data?.detail || '提交失败，请稍后重试'
-  } finally {
     feedbackDialog.submitting = false
+    msg._feedbackSubmitting = false
+    closeFeedbackDialog(true)
+  } catch (e: any) {
+    // 失败：保留弹框、类型与输入，显示错误供重试；不改任何本地标记
+    const text = feedbackErrorText(e, mode === 'edit' ? '修改失败，请稍后重试' : '提交失败，请稍后重试')
+    feedbackDialog.error = text
+    msg._feedbackError = text
+    feedbackDialog.submitting = false
+    msg._feedbackSubmitting = false
   }
 }
+
+// ── 加载会话后恢复回执（按 message_id + answer_version） ────────
+let receiptLoadToken = 0
+
+function receiptIsNewer(next: any, prev: any): boolean {
+  if (isReceiptActive(next) && !isReceiptActive(prev)) return true
+  if (!isReceiptActive(next) && isReceiptActive(prev)) return false
+  const tn = Date.parse(next?.updated_at || next?.created_at || '') || Number(next?.id) || 0
+  const tp = Date.parse(prev?.updated_at || prev?.created_at || '') || Number(prev?.id) || 0
+  return tn >= tp
+}
+
+async function restoreReceipts() {
+  const chatId = props.chatId
+  if (!chatId) return
+  const token = ++receiptLoadToken
+  try {
+    // 旧测试 mock '@/api/feedback' 可能没有导出 listFeedbackReceipts：在 try 内引用，失败只 warn，不影响聊天
+    if (typeof listFeedbackReceipts !== 'function') return
+    const res: any = await listFeedbackReceipts({ session_id: chatId })
+    if (token !== receiptLoadToken) return
+    const items: any[] = Array.isArray(res?.items) ? res.items : (Array.isArray(res) ? res : [])
+    for (const receipt of items) {
+      if (!receipt || receipt.message_id === undefined || receipt.message_id === null) continue
+      if (receipt.session_id !== undefined && receipt.session_id !== null && Number(receipt.session_id) !== Number(chatId)) continue
+      if (receipt.kind !== undefined && receipt.kind !== null && receipt.kind !== 'helpful' && receipt.kind !== 'not_helpful') continue
+      const msg = props.messages.find((m: any) =>
+        m?.role === 'assistant' && feedbackMessageId(m) !== null && Number(feedbackMessageId(m)) === Number(receipt.message_id))
+      if (!msg) continue
+      const map = ensureReceiptMap(msg)
+      const key = String(receiptVersionIndex(msg, receipt))
+      const prev = map[key]
+      if (!prev || receiptIsNewer(receipt, prev)) map[key] = { ...receipt }
+      syncLegacyFlags(msg)
+    }
+  } catch (e) {
+    // 恢复失败不打扰聊天
+    console.warn('[feedback] load receipts failed:', e)
+  }
+}
+
+watch(
+  () => [props.chatId, props.messages] as const,
+  ([chatId]) => {
+    if (!chatId) return
+    // 同一条消息对象可能被替换：清理弹框指向已移除消息的状态
+    if (feedbackDialog.visible && feedbackDialog.target && !props.messages.includes(feedbackDialog.target) && !feedbackDialog.submitting) {
+      closeFeedbackDialog(true)
+    }
+    void restoreReceipts()
+  },
+  { immediate: true },
+)
+
+watch(
+  () => props.chatId,
+  () => {
+    // 切会话重置弹窗状态（加载中不可关闭时除外，提交守卫优先）
+    if (!feedbackDialog.submitting) {
+      feedbackDialog.visible = false
+      resetFeedbackDialog()
+    }
+  },
+)
 
 /** 澄清选项芯片：把选项内容回填给父组件（填入输入框） */
 function pickClarification(value: string) {
@@ -2266,4 +2822,161 @@ function scrollToBottom() {
   text-align: center;
   user-select: none;
 }
+
+/* ── PM-M1 回答实际模型 / 版本 ─────────────────────────────── */
+.msg-model-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 4px 2px;
+  font-size: 11px;
+  color: var(--chat-source-muted, #6b7280);
+}
+
+.msg-model-label {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.msg-model-label.mock {
+  color: #b45309;
+}
+
+.msg-mock-badge {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: #fef3c7;
+  border: 1px solid #f59e0b;
+  color: #92400e;
+  font-size: 10px;
+  line-height: 16px;
+}
+
+.msg-model-version {
+  flex: none;
+  opacity: 0.8;
+}
+
+.msg-mock-watermark {
+  margin: 0 0 6px;
+  padding: 5px 10px;
+  border: 1px dashed #f59e0b;
+  border-radius: 6px;
+  background: #fffbeb;
+  color: #92400e;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+[data-theme='dark'] .msg-mock-watermark {
+  background: rgba(245, 158, 11, 0.12);
+  color: #fcd34d;
+}
+
+/* ── PM-M3 反馈回执 ─────────────────────────────────────────── */
+.fb-receipt {
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--chat-source-border, #e5e7eb);
+  background: var(--chat-source-bg, #f9fafb);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--chat-copy-text, #374151);
+}
+
+.fb-receipt.approved {
+  border-color: #86efac;
+}
+
+.fb-receipt.withdrawn {
+  opacity: 0.72;
+}
+
+.fb-receipt-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.fb-receipt-recorded {
+  font-weight: 500;
+}
+
+.fb-receipt-golden {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #dcfce7;
+  color: #166534;
+  font-size: 11px;
+}
+
+.fb-receipt-withdraw {
+  margin-left: auto;
+  border: 0;
+  background: transparent;
+  color: var(--chat-source-link, #2563eb);
+  font-size: 12px;
+  cursor: pointer;
+  padding: 0 2px;
+}
+
+.fb-receipt-withdraw:hover {
+  text-decoration: underline;
+}
+
+.fb-receipt-note {
+  margin-top: 1px;
+  font-size: 11px;
+  color: var(--chat-source-muted, #6b7280);
+}
+
+.fb-action-error {
+  margin-top: 6px;
+  font-size: 12px;
+  color: #dc2626;
+}
+
+.action-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.fb-close:disabled,
+.fb-btn:disabled,
+.fb-type:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.message-actions { flex-wrap: wrap; align-items: center; row-gap: 4px; }
+.message-actions .ux-label-btn {
+  width: auto;
+  min-width: 0;
+  padding: 0 7px;
+  font-size: 12px;
+  white-space: nowrap;
+  line-height: 26px;
+}
+.message-actions .ux-label-btn.active,
+.message-actions .favorite-btn.active { color: #d97706; border-color: #f59e0b; }
+.message-actions .compare-version-btn { color: #2563eb; }
+.fb-quick-reasons { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 8px; }
+.fb-quick-reason {
+  border: 1px solid #d1d5db;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  padding: 3px 9px;
+  cursor: pointer;
+}
+.fb-quick-reason.active { background: #eff6ff; border-color: #2563eb; color: #1d4ed8; }
+.fb-quick-reason:disabled { opacity: .6; cursor: not-allowed; }
+.fb-optional { font-size: 12px; color: #6b7280; font-weight: 400; margin-left: 3px; }
 </style>

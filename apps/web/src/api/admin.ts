@@ -7,6 +7,11 @@ export interface ModelOption {
   label: string
   value: string
   isDefault: boolean
+  /** 以下为后端新元数据；旧响应兼容缺省 */
+  is_mock?: boolean
+  supports_vision?: boolean
+  production_ready?: boolean
+  context_window?: number | null
 }
 
 /** 供应商可选模型（后台管理 → LLM 配置下拉建议） */

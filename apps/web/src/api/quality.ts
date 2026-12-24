@@ -35,6 +35,9 @@ export interface GoldenSample {
   note: string | null
   created_at: string | null
   updated_at: string | null
+  /** 来源反馈（可选：后端返回时展示；未返回时由审核页转样本时带来的 query 上下文兼容） */
+  source_type?: string | null
+  source_feedback_id?: number | null
 }
 
 export interface SampleReviewItem {
@@ -86,6 +89,12 @@ export async function listGoldenSamples(params: {
   page_size?: number
 }): Promise<Paged<GoldenSample>> {
   const { data } = await client.get('/quality/golden-samples', { params })
+  return data
+}
+
+/** 按样本 ID 取单条详情（用于从反馈页跳转后定位样本，不依赖当前列表分页） */
+export async function getGoldenSample(id: number): Promise<GoldenSample> {
+  const { data } = await client.get(`/quality/golden-samples/${id}`)
   return data
 }
 
@@ -365,12 +374,36 @@ export async function getGoldenStats(): Promise<GoldenStats> {
  * 导出下载：走后端鉴权接口并接收 Blob。
  * 不能使用 window.open/open 纯 URL，因为 JWT 只在 axios 拦截器中附加。
  */
+export interface GoldenExportOptions {
+  /** 与当前列表相同的筛选；不传保持旧导出默认。 */
+  status?: string
+  category?: string
+  device_model?: string
+  source_type?: string
+  keyword?: string
+  mine?: boolean
+  pending_for_me?: boolean
+  /** 明确导出集合时使用；后端不接受超长 URL 的 ids。 */
+  sample_ids?: number[] | string
+  sample_size?: number
+  seed?: number
+  include_trace?: boolean
+  include_review_chain?: boolean
+}
+
 export async function exportGoldenSamples(
-  format: 'jsonl' | 'json' | 'md',
+  format: 'jsonl' | 'json' | 'csv' | 'md',
   includeAnswer = true,
+  options: GoldenExportOptions = {},
 ): Promise<Blob> {
+  const params: Record<string, unknown> = { format, include_answer: includeAnswer }
+  // 只有调用方给出范围参数才扩展；保持旧调用的请求形状与既有单测兼容。
+  for (const [key, value] of Object.entries(options)) {
+    if (value === undefined || value === null || value === '') continue
+    params[key] = Array.isArray(value) ? value.join(',') : value
+  }
   const { data } = await client.get('/quality/golden-samples/export', {
-    params: { format, include_answer: includeAnswer },
+    params,
     responseType: 'blob',
   })
   return data as Blob

@@ -4,6 +4,143 @@
       <h2 class="page-title">用户反馈</h2>
     </div>
 
+    <!-- 反馈聚类与处置时效（独立于下方审核列表，聚合失败不阻断审核） -->
+    <section class="feedback-ops" aria-label="反馈聚类与处置时效">
+      <div class="ops-head">
+        <div>
+          <h3 class="ops-title">反馈聚类与处置时效</h3>
+          <p class="ops-desc">
+            仅统计来源为回答反馈（source=answer）的「无帮助」反馈；知识入库状态与问题处理状态相互独立。
+            <template v-if="clusters && clusters.since">统计起点：{{ formatTime(clusters.since) }}。</template>
+          </p>
+        </div>
+        <div class="ops-controls">
+          <div class="range-switch" role="group" aria-label="统计时间范围">
+            <button v-for="d in CLUSTER_DAY_OPTIONS" :key="d" type="button" class="range-btn"
+              :class="{ active: clusterDays === d }" :aria-pressed="clusterDays === d" :data-days="d"
+              :disabled="clusterLoading" @click="setClusterDays(d)">近{{ d }}天</button>
+          </div>
+          <el-button size="small" :loading="clusterLoading" @click="loadClusters">刷新聚类</el-button>
+        </div>
+      </div>
+
+      <div v-if="clustersError && !clusters" class="ops-unavailable" role="alert">
+        <div class="ops-unavailable-text">
+          <strong>聚类数据暂不可用</strong>
+          <span>{{ clustersError }}。下方审核列表不受影响，可继续审核或稍后重试。</span>
+        </div>
+        <el-button size="small" type="primary" plain @click="loadClusters">重试</el-button>
+      </div>
+
+      <div v-else-if="!clusters" class="ops-loading">{{ clusterLoading ? '正在加载聚类数据…' : '暂无聚类数据' }}</div>
+
+      <template v-else>
+        <div v-if="clustersError" class="ops-stale-warning" role="status">{{ clustersError }}</div>
+        <div class="ops-summary">
+          <div class="summary-card" data-testid="summary-negative">
+            <div class="summary-label">窗口负反馈数</div>
+            <div class="summary-value">{{ summary?.negative ?? 0 }}</div>
+            <div class="summary-note">近 {{ clusters.window_days }} 天 source=answer 的无帮助反馈数，不是全部审核记录数。</div>
+          </div>
+          <div class="summary-card" :class="{ warn: (summary?.pendingClosure ?? 0) > 0 }"
+            data-testid="summary-pending-closure">
+            <div class="summary-label">待闭环（未关闭）</div>
+            <div class="summary-value">{{ summary?.pendingClosure ?? 0 }}</div>
+            <div class="summary-note">
+              待分配 / 处理中 / 验证中；其中待分配 open {{ summary?.openOnly ?? 0 }}<template
+                v-if="(summary?.ignored ?? 0) > 0">，暂不处理 {{ summary?.ignored }}（不计入待闭环）</template>。不是待审核数。
+            </div>
+          </div>
+          <div class="summary-card" data-testid="summary-golden">
+            <div class="summary-label">已关联黄金样本</div>
+            <div class="summary-value">{{ summary?.goldenLinked ?? 0 }}</div>
+            <div class="summary-note">窗口内已回填 golden_sample_id 的反馈数，不代表样本已通过回归。</div>
+          </div>
+          <div class="summary-card" :class="{ danger: (summary?.slaOverdue ?? 0) > 0 }" data-testid="summary-sla">
+            <div class="summary-label">SLA 超时数（处置 ≥3 天）</div>
+            <div class="summary-value">{{ summary?.slaOverdue ?? 0 }}</div>
+            <div class="summary-note">仅合计处置时效 3-7天 与 7天+ 的反馈数，不是工单总数，也不包含 0-3天内的记录。</div>
+          </div>
+        </div>
+
+        <div class="ops-body">
+          <div class="ops-panel">
+            <div class="ops-panel-head">
+              <span class="ops-panel-title">类型聚类</span>
+              <span class="ops-panel-hint">点击类型筛选下方审核列表，再次点击清除</span>
+            </div>
+            <div v-if="!clusters.clusters.length" class="ops-empty">当前窗口暂无类型聚类数据</div>
+            <div v-else class="cluster-list">
+              <button v-for="c in clusters.clusters" :key="c.type_code" type="button" class="cluster-item"
+                :class="{ active: filters.type_code === c.type_code }" :aria-pressed="filters.type_code === c.type_code"
+                :data-type-code="c.type_code" @click="toggleClusterType(c.type_code)">
+                <span class="cluster-name" :title="c.type_label || c.type_code">{{ c.type_label || c.type_code }}</span>
+                <span class="cluster-count">{{ c.count }} 条</span>
+                <span class="cluster-bar" aria-hidden="true"><span class="cluster-bar-fill"
+                  :style="{ width: clusterBarWidth(c.count) }"></span></span>
+                <span class="cluster-metrics">
+                  <span>待审核 {{ c.pending }}</span><span>已通过 {{ c.approved }}</span><span>已驳回 {{ c.rejected }}</span>
+                  <span>待闭环 {{ c.open }}</span><span>已关闭 {{ c.closed }}</span>
+                  <span class="cluster-extra">影响消息 {{ impactMessages(c) }}</span>
+                  <span class="cluster-extra">近7日增量 {{ delta7dLabel(c) }}</span>
+                </span>
+              </button>
+            </div>
+          </div>
+
+          <div class="ops-side">
+            <div class="ops-panel">
+              <div class="ops-panel-head">
+                <span class="ops-panel-title">模型分布</span>
+                <span class="ops-panel-hint">实际回答模型</span>
+              </div>
+              <div v-if="!clusters.by_model.length" class="ops-empty">暂无模型分布数据</div>
+              <div v-else class="model-list">
+                <div v-for="m in clusters.by_model" :key="m.model || 'unknown'" class="model-row"
+                  :data-model="m.model || ''">
+                  <div class="model-name" :title="modelLabel(m.model)">{{ modelLabel(m.model) }}</div>
+                  <div class="model-metrics">
+                    <span>反馈 <b>{{ m.count }}</b></span>
+                    <span>待审核 <b>{{ m.pending }}</b></span>
+                    <span>影响消息 <b>{{ impactMessages(m) }}</b></span>
+                    <span>近7日增量 <b>{{ delta7dLabel(m) }}</b></span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="ops-panel">
+              <div class="ops-panel-head">
+                <span class="ops-panel-title">处置流程分布</span>
+                <span class="ops-panel-hint">独立于知识入库</span>
+              </div>
+              <div class="process-tags">
+                <div v-for="p in processRows" :key="p.status" class="process-dist-item"
+                  :data-process-status="p.status">
+                  <span class="process-badge" :class="'tone-' + p.tone">{{ p.label }}</span>
+                  <span class="process-dist-count">{{ p.count }}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="ops-panel aging-panel">
+          <div class="ops-panel-head">
+            <span class="ops-panel-title">处置时效（SLA）</span>
+            <span class="ops-panel-hint">3-7天 与 7天+ 合计为上方 SLA 超时数；按反馈维度统计，不是工单总量</span>
+          </div>
+          <div class="aging-grid">
+            <div v-for="a in agingRows" :key="a.key" class="aging-item"
+              :class="{ overdue: isOverdueAging(a.key) }" :data-aging-key="a.key">
+              <div class="aging-head"><span class="aging-label">{{ a.label }}</span><span class="aging-count">{{ a.count }} 条</span></div>
+              <span class="aging-bar" aria-hidden="true"><span class="aging-fill"
+                :style="{ width: agingBarWidth(a.count) }"></span></span>
+            </div>
+          </div>
+        </div>
+      </template>
+    </section>
+
     <!-- 工具栏 -->
     <div class="audit-toolbar">
       <el-select v-model="filters.status" placeholder="全部状态" clearable style="width:140px" @change="reload">
@@ -13,6 +150,20 @@
       </el-select>
       <el-select v-model="filters.type_code" placeholder="全部类型" clearable style="width:150px" @change="reload">
         <el-option v-for="t in typeOptions" :key="t.code" :label="t.label" :value="t.code" />
+      </el-select>
+      <el-select v-model="filters.process_status" placeholder="全部问题处理状态" clearable style="width:170px" @change="reload">
+        <el-option v-for="opt in PROCESS_STATUS_OPTIONS" :key="opt.value" :label="opt.label" :value="opt.value" />
+      </el-select>
+      <el-select v-model="filters.source" placeholder="按来源筛选" clearable style="width:170px" @change="reload">
+        <el-option label="回答反馈（answer）" value="answer" />
+        <el-option label="平台反馈（platform）" value="platform" />
+      </el-select>
+      <el-input v-model="filters.model" placeholder="模型（如 deepseek-chat）" clearable style="width:190px"
+        @clear="reload" @keyup.enter="reload" />
+      <el-select v-model="filters.days" placeholder="反馈时间范围" clearable style="width:140px" @change="reload">
+        <el-option label="近 7 天" :value="7" />
+        <el-option label="近 30 天" :value="30" />
+        <el-option label="近 90 天" :value="90" />
       </el-select>
       <el-input v-model="filters.keyword" placeholder="搜索提问或内容..." clearable style="width:240px" @clear="reload"
         @keyup.enter="reload">
@@ -50,9 +201,35 @@
           </template>
         </el-table-column>
         <el-table-column prop="username" label="提交人" :width="colWidths.username" show-overflow-tooltip />
-        <el-table-column label="状态" :width="colWidths.status">
+        <el-table-column label="知识入库 / 问题处理" :width="colWidths.status">
           <template #default="{ row }">
-            <el-tag :type="statusTagType(row.status)" size="small">{{ row.status_label }}</el-tag>
+            <div class="status-stack">
+              <el-tag :type="statusTagType(row.status)" size="small" data-testid="intake-tag">知识入库：{{
+                knowledgeIntakeLabel(row) }}</el-tag>
+              <span class="process-badge" data-testid="process-badge" :class="'tone-' + processStatusTone(row.process_status)">问题处理：{{
+                processStatusLabel(row.process_status) }}</span>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column label="证据链" :width="colWidths.evidence">
+          <template #default="{ row }">
+            <div class="evidence-cell" :title="evidenceTooltip(row)">
+              <div class="ev-line">
+                <span class="ev-k">模型</span>
+                <span class="ev-v" :class="{ 'ev-demo': isMockModel(row.model) }">{{ modelLabel(row.model) }}</span>
+              </div>
+              <div class="ev-line">
+                <span class="ev-k">回答</span><span class="ev-v">{{ answerVersionLabel(row.answer_version) }}</span>
+                <span class="ev-sep">·</span><span class="ev-k">回执</span>
+                <span class="ev-v">{{ row.receipt_no || '—' }}</span>
+              </div>
+              <div class="ev-line">
+                  <span class="ev-k">来源</span><span class="ev-v">{{ sourceLabel(row.feedback_source ?? row.source) }}</span>
+                <template v-if="row.golden_sample_id">
+                  <span class="ev-sep">·</span><span class="ev-golden">样本 #{{ row.golden_sample_id }}</span>
+                </template>
+              </div>
+            </div>
           </template>
         </el-table-column>
         <el-table-column label="提交时间" :width="colWidths.time">
@@ -72,6 +249,10 @@
                 <el-dropdown-menu>
                   <el-dropdown-item command="view">🔍 查看</el-dropdown-item>
                   <el-dropdown-item command="edit">✏️ 编辑</el-dropdown-item>
+                  <el-dropdown-item command="workflow" divided>🛠️ 处置</el-dropdown-item>
+                  <el-dropdown-item v-if="canConvertGolden(row)" command="golden">⭐ 转黄金样本</el-dropdown-item>
+                  <el-dropdown-item v-else-if="row.golden_sample_id" command="linked-sample" disabled>🔗
+                    已关联样本 #{{ row.golden_sample_id }}</el-dropdown-item>
                   <el-dropdown-item command="approve" divided>✅ 通过</el-dropdown-item>
                   <el-dropdown-item command="reject" style="color:var(--chat-popup-danger-hover-text)">🚫
                     驳回</el-dropdown-item>
@@ -102,7 +283,125 @@
         <div class="detail-meta">
           <span>类型：{{ current.type_label || '—' }}</span>
           <span>提交人：{{ current.username }}</span>
-          <span>状态：{{ current.status_label }}</span>
+          <span>知识入库：<strong data-testid="knowledge-intake-state">{{ knowledgeIntakeLabel(current) }}</strong></span>
+          <span>问题处理：<span class="process-badge" data-testid="process-status-badge"
+            :class="'tone-' + processStatusTone(current.process_status)">{{
+              processStatusLabel(current.process_status) }}</span></span>
+        </div>
+        <div class="status-independence-hint" data-testid="status-independence-hint">
+          知识入库与问题处理相互独立：知识入库通过只表示内容写入知识库，不代表问题已处理关闭；关闭仍需单独确认该样本的回归证据。
+        </div>
+        <div class="detail-actions">
+          <el-button size="small" type="primary" plain @click="openWorkflow(current)">处置</el-button>
+          <el-button v-if="canConvertGolden(current)" size="small" type="primary" plain @click="openGolden(current)">
+            转黄金样本
+          </el-button>
+          <span v-else-if="current.golden_sample_id" class="linked-sample">已关联样本 {{ goldenSampleLabel(current) }}</span>
+          <el-button v-if="current.golden_sample_id" size="small" type="primary" link data-testid="continue-perfect-sample"
+            @click="goCompleteSample(current)">继续完善样本 →</el-button>
+          <span v-if="current.is_active === false" class="inactive-note">该反馈已失效，仅保留历史记录</span>
+        </div>
+        <div v-if="justConvertedSampleId && current.golden_sample_id === justConvertedSampleId" class="golden-next-steps"
+          role="status" data-testid="golden-next-steps">
+          <span>已创建黄金样本 #{{ justConvertedSampleId }}：期望答案未复制 AI 错误回答，留空则保持草稿；请继续完善样本，并走人工审核 / 回归验证。</span>
+          <el-button size="small" type="primary" data-testid="golden-next-continue" @click="goCompleteSample(current)">继续完善样本</el-button>
+        </div>
+        <div v-if="current.status === 'approved' || current.knowledge_doc_id != null" class="detail-block index-status-block"
+          data-testid="feedback-index-status">
+          <div class="detail-label">知识索引状态</div>
+          <template v-if="current.index_state === 'indexed'">
+            <div class="index-status-line">
+              <el-tag type="success" size="small" data-testid="index-state-tag">已生效</el-tag>
+              <span class="detail-text">索引完成，内容可被检索。</span>
+            </div>
+          </template>
+          <template v-else-if="current.index_state === 'pending'">
+            <div class="index-status-line">
+              <el-tag type="warning" size="small" data-testid="index-state-tag">待索引</el-tag>
+              <span class="detail-text">内容已入库，索引尚未完成，当前不能保证可被检索。</span>
+            </div>
+            <div class="field-hint">待办：请稍后刷新查看；若长时间停留在待索引，请联系管理员检查索引任务。</div>
+          </template>
+          <template v-else-if="current.index_state === 'failed'">
+            <div class="index-status-line">
+              <el-tag type="danger" size="small" data-testid="index-state-tag">索引失败：{{ current.index_error || '未返回失败原因' }}</el-tag>
+              <el-button size="small" type="primary" data-testid="retry-index-btn" :loading="indexRetrying"
+                @click="retryCurrentIndex">重试索引</el-button>
+            </div>
+            <div class="field-hint warn-text" data-testid="index-failed-todo">
+              待办：内容已入库但索引失败，当前无法被检索。请先排查失败原因（上方），再点击「重试索引」；重试成功前不要视为已生效。
+            </div>
+            <div v-if="current.index_attempts" class="field-hint">已尝试 {{ current.index_attempts }} 次<template
+                v-if="current.index_updated_at">，最近更新：{{ formatTime(current.index_updated_at) }}</template>
+            </div>
+          </template>
+          <template v-else-if="indexLoading">
+            <div class="detail-text">正在读取索引状态…</div>
+          </template>
+          <template v-else-if="indexLoadError">
+            <div class="field-hint warn-text" data-testid="index-load-error">
+              索引状态暂不可用：{{ indexLoadError }}
+              <el-button link type="primary" size="small" @click="loadKnowledgeIndex(current)">重试读取</el-button>
+            </div>
+          </template>
+          <template v-else-if="current.knowledge_doc_id != null">
+            <div class="detail-text">暂无索引状态记录（历史文档或后端未返回索引状态），暂不能确认是否可被检索。</div>
+          </template>
+          <template v-else>
+            <div class="detail-text">审核已通过，但详情未返回知识文档编号，无法确认索引状态；请刷新后重试。</div>
+          </template>
+        </div>
+        <div class="detail-block evidence-block">
+          <div class="detail-label">证据链与闭环</div>
+          <div class="evidence-grid">
+            <div class="evidence-item">
+              <span class="evidence-key">回答模型</span>
+              <span class="evidence-val" :class="{ 'ev-demo': isMockModel(current.model) }">{{ modelLabel(current.model) }}</span>
+            </div>
+            <div class="evidence-item">
+              <span class="evidence-key">回答版本</span>
+              <span class="evidence-val">{{ answerVersionLabel(current.answer_version) }}</span>
+            </div>
+            <div class="evidence-item">
+              <span class="evidence-key">回执编号</span>
+              <span class="evidence-val evidence-mono">{{ current.receipt_no || '—' }}</span>
+            </div>
+            <div class="evidence-item">
+              <span class="evidence-key">反馈来源</span>
+                  <span class="evidence-val">{{ sourceLabel(current.feedback_source ?? current.source) }}</span>
+            </div>
+            <div class="evidence-item">
+              <span class="evidence-key">负责人</span>
+              <span class="evidence-val">{{ current.assigned_to ? '用户 #' + current.assigned_to : '未分配' }}</span>
+            </div>
+            <div class="evidence-item">
+              <span class="evidence-key">处置时长</span>
+              <span class="evidence-val">{{ formatAgeDays(current.age_days) }}</span>
+            </div>
+            <div class="evidence-item">
+              <span class="evidence-key">黄金样本</span>
+              <span class="evidence-val">{{ current.golden_sample_id ? '已关联样本 ' + goldenSampleLabel(current) : '未关联' }}</span>
+            </div>
+            <div v-if="current.resolved_at" class="evidence-item">
+              <span class="evidence-key">关闭时间</span>
+              <span class="evidence-val">{{ formatTime(current.resolved_at) }}</span>
+            </div>
+          </div>
+        </div>
+        <div v-if="current.resolution_type || current.resolution_note" class="detail-block">
+          <div class="detail-label">处置记录</div>
+          <div class="resolution-row">
+            <span class="evidence-key">处置类型</span>
+            <span class="detail-text">{{ resolutionTypeLabel(current.resolution_type) }}</span>
+          </div>
+          <div v-if="current.resolution_note" class="resolution-row">
+            <span class="evidence-key">处置说明</span>
+            <span class="detail-text">{{ current.resolution_note }}</span>
+          </div>
+          <div v-if="current.resolution_type === 'regression_passed' && current.regression_evidence" class="resolution-row">
+            <span class="evidence-key">验证范围</span>
+            <span class="detail-text">{{ regressionEvidenceLabel(current.regression_evidence) }}</span>
+          </div>
         </div>
         <div class="detail-block">
           <div class="detail-label">用户提问</div>
@@ -209,11 +508,98 @@
         <el-button type="danger" :loading="saving" @click="submitReject">确认驳回</el-button>
       </template>
     </el-dialog>
+
+    <!-- 处置：问题处理状态独立于知识入库状态 -->
+    <el-dialog v-model="workflowVisible" class="admin-dialog" title="处置反馈" width="580px" top="6vh"
+      :close-on-click-modal="false">
+      <el-form label-width="120px">
+        <el-form-item label="反馈问题">
+          <div class="workflow-question">{{ workflowTarget?.question || '—' }}</div>
+        </el-form-item>
+        <el-form-item label="问题处理状态">
+          <el-select v-model="workflowForm.process_status" data-testid="workflow-status" style="width:100%"
+            @change="onWorkflowStatusChange">
+            <el-option v-for="opt in PROCESS_STATUS_OPTIONS" :key="opt.value" :label="opt.label" :value="opt.value"
+              :disabled="opt.value === 'closed' && !workflowHasGolden" />
+          </el-select>
+          <div v-if="!workflowHasGolden" class="field-hint warn-text" data-testid="closed-needs-golden">
+            尚未关联黄金样本：需先转为黄金样本并完成回归验证，才能选择「已关闭」。
+          </div>
+          <div v-else-if="workflowForm.process_status === 'closed'" class="field-hint warn-text"
+            data-testid="closed-confirm-hint">
+            关闭表示人工确认该反馈已回归通过（样本 #{{ workflowTarget?.golden_sample_id }}）；系统不会自动判定通过，请核对回归结果后再提交。
+          </div>
+          <div v-if="workflowPrefilledFromQuery" class="field-hint warn-text" data-testid="workflow-prefill-hint">
+            已按「返回原反馈」流程预填关闭所需的处理状态与处置类型（仅预填，尚未提交）；请核对回归证据后由人工点击下方按钮确认，系统不会自动关闭。
+          </div>
+        </el-form-item>
+        <el-form-item label="负责人">
+          <FeedbackAssigneeSelect v-model="workflowForm.assigned_to" :disabled="workflowSaving" />
+        </el-form-item>
+        <el-form-item label="处置类型">
+          <el-select v-model="workflowForm.resolution_type" data-testid="workflow-resolution-type" filterable
+            allow-create default-first-option clearable
+            placeholder="选择或输入处置类型" style="width:100%">
+            <el-option v-for="opt in RESOLUTION_TYPE_OPTIONS" :key="opt.value"
+              :label="opt.label + '（' + opt.value + '）'" :value="opt.value" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="处置说明">
+          <el-input v-model="workflowForm.resolution_note" data-testid="workflow-note" type="textarea" :rows="4"
+            placeholder="记录处置说明、关联知识/模型变更等；选择「暂不处理」时必填原因" maxlength="2000" show-word-limit />
+          <div class="field-hint">选择「暂不处理」时必须填写原因；关闭反馈须将处置类型设为「样本回归通过（regression_passed）」，并具备该样本的逐样本证据。</div>
+        </el-form-item>
+      </el-form>
+      <div class="field-hint">知识入库与问题处理相互独立：知识入库通过不会自动关闭问题，问题关闭也不改变知识入库结果。</div>
+      <div v-if="workflowError" class="dialog-error" role="alert">{{ workflowError }}</div>
+      <template #footer>
+        <el-button @click="workflowVisible = false">取消</el-button>
+        <el-button type="primary" data-testid="workflow-submit" :loading="workflowSaving"
+          :disabled="workflowSaving" @click="submitWorkflow">
+          {{ workflowSubmitLabel }}
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 转黄金样本 -->
+    <el-dialog v-model="goldenVisible" class="admin-dialog" title="转黄金样本" width="600px" top="6vh"
+      :close-on-click-modal="false">
+      <div class="golden-info">
+        由当前反馈生成一条黄金样本，问题自动取下方用户提问，无需重复填写。
+      </div>
+      <el-form label-width="110px">
+        <el-form-item label="用户提问">
+          <div class="golden-question">{{ goldenTarget?.question || '—' }}</div>
+        </el-form-item>
+        <el-form-item label="期望答案">
+          <el-input v-model="goldenForm.expected_answer" data-testid="golden-expected-answer" type="textarea" :rows="4"
+            placeholder="请由业务填写正确答案，勿直接复制原错误回答" />
+          <div class="field-hint warn-text">请由业务填写正确答案，勿直接复制原错误回答；可留空，创建后到黄金集继续完善。</div>
+        </el-form-item>
+        <el-form-item label="类别（可选）">
+          <el-input v-model="goldenForm.category" data-testid="golden-category" placeholder="如：显示异常（可选）"
+            clearable />
+        </el-form-item>
+        <el-form-item label="设备型号（可选）">
+          <el-input v-model="goldenForm.device_model" data-testid="golden-device-model" placeholder="如：L13（可选）"
+            clearable />
+        </el-form-item>
+      </el-form>
+      <div v-if="goldenError" class="dialog-error" role="alert">{{ goldenError }}</div>
+      <template #footer>
+        <el-button @click="goldenVisible = false">取消</el-button>
+        <el-button type="primary" data-testid="golden-submit" :loading="goldenSaving" :disabled="goldenSaving"
+          @click="submitGolden">
+          {{ goldenSaving ? '创建中…' : '创建黄金样本' }}
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
 import {
@@ -221,14 +607,36 @@ import {
   checkApproval, approveReviewItem, rejectReviewItem, batchReviewItems,
   type ApprovalCheck, type FeedbackType, type KnowledgePathNode, type ReviewItem,
 } from '@/api/feedback'
+import {
+  getFeedbackClusters, updateFeedbackWorkflow, createGoldenSampleFromFeedback,
+  PROCESS_STATUS_LABELS, PROCESS_STATUS_OPTIONS, PROCESS_STATUS_TONES, RESOLUTION_TYPE_OPTIONS,
+  type ClusterImpactFields, type FeedbackClusters, type FeedbackLoopFields,
+  type GoldenSampleConvertResponse, type GoldenSamplePayload,
+  type ProcessStatus, type ProcessStatusTone, type RegressionEvidence,
+  type WorkflowPayload, type WorkflowResponse,
+} from '@/api/feedbackOps'
+import {
+  getKnowledgeIndex, retryKnowledgeIndex,
+  type KnowledgeIndexRetryResponse, type KnowledgeIndexStatus,
+} from '@/api/knowledge'
 import { renderMarkdown } from '@/utils/markdown'
 import { formatUtcDateTime } from '@/utils/format'
 import { COL_BASE, absorbMax, layoutColumns } from '@/utils/tableLayout'
 import { CONVERSATION_DRAWER_WIDTH_KEY } from '@/utils/drawerWidth'
 import { useTableWidth } from '@/composables/useTableWidth'
 import AdminDetailDrawer from '@/components/admin/AdminDetailDrawer.vue'
+import FeedbackAssigneeSelect from '@/components/admin/FeedbackAssigneeSelect.vue'
 
-const items = ref<ReviewItem[]>([])
+type AuditRow = ReviewItem & Partial<FeedbackLoopFields> & KnowledgeIndexStatus & {
+  /** 审核通过后生成的知识文档 id；未通过时为 null（由 p1-backend 在列表/详情中返回） */
+  knowledge_doc_id?: number | null
+}
+
+// 未安装路由（单测直接挂载）时为 undefined，所有使用处均可选链兜底
+const route = useRoute() as ReturnType<typeof useRoute> | undefined
+const router = useRouter() as ReturnType<typeof useRouter> | undefined
+
+const items = ref<AuditRow[]>([])
 const total = ref(0)
 /** 本次列表查询的数据快照时间（后端返回的 UTC ISO 串） */
 const snapshotAt = ref<string | null>(null)
@@ -238,14 +646,12 @@ const pageSize = ref(10)
 const loading = ref(false)
 const saving = ref(false)
 const typeOptions = ref<FeedbackType[]>([])
-const selection = ref<ReviewItem[]>([])
+const selection = ref<AuditRow[]>([])
 
-/* 列宽：全部走全局基准（与其余四个后台表格同宽），并**平铺填满容器**。
- * - 多选框 44 / ID 70 / 类型 110 / 提交人 140 / 状态 100 / 提交时间 170 / 操作 72，
- *   乘统一缩放系数 k 后跨表一致；
- * - 会话是主文本列，吸收短列之外的全部宽度（约占整表 40%），因此表格右侧不留白；
- * - 表格 :fit="false"，列宽完全由本表决定；超长会话标题靠 show-overflow-tooltip 省略 + 悬浮查看。 */
+/* 列宽：全部走全局基准（与其余四个后台表格同宽），并平铺填满容器。
+ * 证据链列固定较宽（模型 / 回答版本 / 回执 / 来源 / 样本），会话列吸收剩余宽度。 */
 const TABLE_FALLBACK_WIDTH = 1184
+const EVIDENCE_COL_BASE = 236
 
 const { tableWrapRef, tableWidth } = useTableWidth()
 
@@ -259,17 +665,27 @@ const colWidths = computed(() => {
       { key: 'type', width: COL_BASE.category },
       { key: 'username', width: COL_BASE.name },
       { key: 'status', width: COL_BASE.short },
+      { key: 'evidence', width: EVIDENCE_COL_BASE },
       { key: 'time', width: COL_BASE.time },
       { key: 'action', width: COL_BASE.action },
     ],
     [{ key: 'title', weight: 1, min: 200, max: absorbMax(total) }],
-  ) as Record<'selection' | 'id' | 'type' | 'username' | 'status' | 'time' | 'action' | 'title', number>
+  ) as Record<'selection' | 'id' | 'type' | 'username' | 'status' | 'evidence' | 'time' | 'action' | 'title', number>
 })
 
+/* 列宽：全部走全局基准（与其余四个后台表格同宽），并**平铺填满容器**。
+ * - 多选框 44 / ID 70 / 类型 110 / 提交人 140 / 状态 100 / 提交时间 170 / 操作 72，
+ *   乘统一缩放系数 k 后跨表一致；
+ * - 会话是主文本列，吸收短列之外的全部宽度（约占整表 40%），因此表格右侧不留白；
+ * - 表格 :fit="false"，列宽完全由本表决定；超长会话标题靠 show-overflow-tooltip 省略 + 悬浮查看。 */
 const filters = reactive({
   status: '',
   type_code: '',
   keyword: '',
+  process_status: '',
+  source: '',
+  model: '',
+  days: '' as number | '',
 })
 
 const timeFormatter = new Intl.DateTimeFormat('zh-CN', {
@@ -288,6 +704,328 @@ function statusTagType(status: string) {
   return 'warning'
 }
 
+// ── 证据链 / 处置状态展示辅助 ─────────────────────────
+const PROCESS_STATUS_KEYS: ProcessStatus[] = ['open', 'triaged', 'planned', 'verifying', 'ignored', 'closed']
+
+function normalizeProcessKey(status: unknown): string {
+  return String(status ?? '').trim().toLowerCase()
+}
+
+function processStatusLabel(status: string | null | undefined): string {
+  if (!status) return PROCESS_STATUS_LABELS.open
+  return PROCESS_STATUS_LABELS[normalizeProcessKey(status) as ProcessStatus] || status
+}
+
+function processStatusTone(status: string | null | undefined): ProcessStatusTone {
+  if (!status) return PROCESS_STATUS_TONES.open
+  return PROCESS_STATUS_TONES[normalizeProcessKey(status) as ProcessStatus] || 'gray'
+}
+
+/**
+ * 知识入库（审核 status）展示名：与问题处理（process_status）是两套独立状态。
+ * 以后端返回的 status 码为准（便于映射为「通过 / 驳回」），未知码回退 status_label。
+ */
+const INTAKE_STATUS_LABELS: Record<string, string> = {
+  pending: '待审核', approved: '通过', rejected: '驳回', withdrawn: '已撤回',
+}
+
+function knowledgeIntakeLabel(row: { status?: string | null; status_label?: string | null }): string {
+  const code = String(row.status ?? '').trim().toLowerCase()
+  if (code && INTAKE_STATUS_LABELS[code]) return INTAKE_STATUS_LABELS[code]
+  if (row.status_label) return row.status_label
+  return code || '—'
+}
+
+function isMockModel(model: string | null | undefined): boolean {
+  return typeof model === 'string' && model.trim().toLowerCase() === 'mock'
+}
+
+function modelLabel(model: string | null | undefined): string {
+  if (model === null || model === undefined) return '—'
+  const raw = String(model).trim()
+  if (!raw) return '—'
+  return raw.toLowerCase() === 'mock' ? '演示反馈（不计入正式统计）' : raw
+}
+
+function answerVersionLabel(version: number | string | null | undefined): string {
+  if (version === null || version === undefined || version === '') return '—（旧记录）'
+  return `v${version}`
+}
+
+function sourceLabel(source: string | null | undefined): string {
+  if (!source) return '—'
+  if (source === 'answer') return '回答反馈（answer）'
+  if (source === 'platform') return '平台反馈（platform）'
+  return source
+}
+
+const SAMPLE_STATUS_LABELS: Record<string, string> = {
+  draft: '草稿', in_review: '审核中', approved: '已生效', rejected: '已驳回',
+  superseded: '已替代', needs_recheck: '待复核',
+}
+
+function sampleStatusLabel(status: string | null | undefined): string {
+  if (!status) return ''
+  return SAMPLE_STATUS_LABELS[status] || status
+}
+
+function goldenSampleLabel(row: { golden_sample_id?: number | null; golden_sample_status?: string | null }): string {
+  if (!row.golden_sample_id) return '未关联'
+  const statusText = row.golden_sample_status ? `（${sampleStatusLabel(row.golden_sample_status)}）` : ''
+  return `#${row.golden_sample_id}${statusText}`
+}
+
+function resolutionTypeLabel(type: string | null | undefined): string {
+  if (!type) return '—'
+  return RESOLUTION_TYPE_OPTIONS.find(opt => opt.value === type)?.label || type
+}
+
+function regressionEvidenceLabel(evidence: RegressionEvidence | null | undefined): string {
+  if (!evidence) return ''
+  const cfg = evidence.tested_config || {}
+  const harness = [cfg.provider, cfg.model].filter(Boolean).join(' / ') || '未记录测试装置'
+  const mode = typeof cfg.replay_mode === 'string' ? cfg.replay_mode : '未记录模式'
+  if (evidence.original_answer_config_verified) {
+    return `已核对原回答配置（${harness}）；范围：${evidence.scope}`
+  }
+  return `仅验证样本级回归测试装置（${harness}，${mode}），不代表原回答的生产模型与配置已验证。`
+}
+
+function formatAgeDays(value: number | null | undefined): string {
+  if (value === null || value === undefined) return '—'
+  const n = Number(value)
+  return Number.isFinite(n) ? `${n} 天` : '—'
+}
+
+/** 仅有效的「无帮助」反馈且尚未关联样本时可转黄金样本。 */
+function canConvertGolden(row: Partial<FeedbackLoopFields> & { kind?: string; status?: string } | null | undefined): boolean {
+  return !!row && row.kind === 'not_helpful' && row.is_active !== false
+    && !row.golden_sample_id && row.status !== 'withdrawn'
+}
+
+function evidenceTooltip(row: Partial<AuditRow>): string {
+  return [
+    `回答模型：${modelLabel(row.model)}`,
+    `回答版本：${answerVersionLabel(row.answer_version)}`,
+    `回执编号：${row.receipt_no || '—'}`,
+          `来源：${sourceLabel(row.feedback_source ?? row.source)}`,
+    `问题处理：${processStatusLabel(row.process_status)}`,
+    row.golden_sample_id ? `黄金样本：${goldenSampleLabel(row)}` : '黄金样本：未关联',
+  ].join('\n')
+}
+
+function apiErrorDetail(e: any, fallback: string): string {
+  const detail = e?.response?.data?.detail
+  if (typeof detail === 'string' && detail.trim()) return detail
+  if (detail && typeof detail === 'object') {
+    if (typeof detail.message === 'string' && detail.message.trim()) return detail.message
+    if (typeof detail.msg === 'string' && detail.msg.trim()) return detail.msg
+  }
+  if (typeof e?.response?.data?.message === 'string' && e.response.data.message.trim()) {
+    return e.response.data.message
+  }
+  if (typeof e?.message === 'string' && e.message.trim() && e.message !== 'Network Error') return e.message
+  return fallback
+}
+
+// ── 反馈聚类与处置时效 ──────────────────────────────
+type AgingKey = '0-1d' | '1-3d' | '3-7d' | '7d+'
+const CLUSTER_DAY_OPTIONS = [7, 30, 90] as const
+const AGING_BUCKETS: Array<{ key: AgingKey; label: string }> = [
+  { key: '0-1d', label: '0-1 天' },
+  { key: '1-3d', label: '1-3 天' },
+  { key: '3-7d', label: '3-7 天' },
+  { key: '7d+', label: '7 天以上' },
+]
+
+function finiteMetric(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
+function safeNumber(value: unknown, fallback = 0): number {
+  const n = typeof value === 'number' ? value : Number(value)
+  return Number.isFinite(n) ? n : fallback
+}
+
+/**
+ * 兼容读取影响消息数：impact_messages 优先，其次旧字段/兼容字段；
+ * 所有影响面字段都缺失时显示 —，不回退为反馈数（反馈数不是影响消息数）。
+ * 不把缺失值伪造成 0。
+ */
+function impactMessages(item: ClusterImpactFields): number | string {
+  const value = finiteMetric(item.impact_messages)
+    ?? finiteMetric(item.impact_message_count)
+    ?? finiteMetric(item.affected_messages)
+    ?? finiteMetric(item.message_count)
+  return value !== null ? value : '—'
+}
+
+/** 近7日增量兼容 delta_7d（条数）与 delta_7d_pct（百分比）；均缺失显示 —，不伪造为 0。 */
+function delta7dLabel(item: ClusterImpactFields): string {
+  const delta = finiteMetric(item.delta_7d)
+  if (delta !== null) return delta > 0 ? `+${delta}` : String(delta)
+  const pct = finiteMetric(item.delta_7d_pct)
+  if (pct !== null) return `${pct > 0 ? '+' : ''}${pct}%`
+  return '—'
+}
+
+function canonicalAgingKey(value: unknown): AgingKey | null {
+  const raw = String(value ?? '').trim().toLowerCase()
+  if (!raw) return null
+  const s = raw.replace(/\s+/g, '').replace(/[–—~～_]/g, '-')
+  if (/^0(?:d|天|日)?[-至到]1/.test(s)) return '0-1d'
+  if (/^1(?:d|天|日)?[-至到]3/.test(s)) return '1-3d'
+  if (/^3(?:d|天|日)?[-至到]7/.test(s)) return '3-7d'
+  if (/^7(?:d|天|日)?(?:\+|-?plus|以上|及以上|超时)/.test(s) || /^(?:over|gt|>)[-_]?7/.test(s)) return '7d+'
+  return null
+}
+
+function isOverdueAging(key: unknown): boolean {
+  return key === '3-7d' || key === '7d+'
+}
+
+const clusterDays = ref<number>(30)
+const clusters = ref<FeedbackClusters | null>(null)
+const clustersError = ref('')
+const clusterLoading = ref(false)
+let clusterReqSeq = 0
+
+const summary = computed(() => {
+  const c = clusters.value
+  if (!c) return null
+  const byStatus = new Map<string, number>()
+  for (const item of c.by_process_status || []) {
+    const key = normalizeProcessKey(item.status)
+    byStatus.set(key, (byStatus.get(key) || 0) + safeNumber(item.count))
+  }
+  const hasStatusBuckets = (c.by_process_status || []).length > 0
+  const pendingClosure = hasStatusBuckets
+    ? Array.from(byStatus.entries())
+      .filter(([status]) => status !== 'closed' && status !== 'ignored')
+      .reduce((sum, [, count]) => sum + count, 0)
+    : (c.clusters || []).reduce((sum, item) => sum + safeNumber(item.open), 0)
+  const slaOverdue = (c.aging || []).reduce((sum, item) => {
+    const key = canonicalAgingKey(item.key) || canonicalAgingKey(item.label)
+    return isOverdueAging(key) ? sum + safeNumber(item.count) : sum
+  }, 0)
+  return {
+    negative: safeNumber(c.negative_total, safeNumber(c.total)),
+    pendingClosure,
+    openOnly: byStatus.get('open') || 0,
+    ignored: byStatus.get('ignored') || 0,
+    goldenLinked: safeNumber(c.golden_linked),
+    slaOverdue,
+  }
+})
+
+const processRows = computed(() => {
+  const source = clusters.value?.by_process_status || []
+  const rows: Array<{ status: string; label: string; tone: ProcessStatusTone; count: number }> = []
+  const seen = new Set<string>()
+  for (const status of PROCESS_STATUS_KEYS) {
+    const found = source.find(item => normalizeProcessKey(item.status) === status)
+    rows.push({
+      status,
+      label: processStatusLabel(status),
+      tone: processStatusTone(status),
+      count: found ? safeNumber(found.count) : 0,
+    })
+    seen.add(status)
+  }
+  for (const item of source) {
+    const key = normalizeProcessKey(item.status)
+    if (seen.has(key)) continue
+    seen.add(key)
+    rows.push({
+      status: item.status || 'unknown',
+      label: processStatusLabel(item.status || null),
+      tone: 'gray',
+      count: safeNumber(item.count),
+    })
+  }
+  return rows
+})
+
+const agingRows = computed(() => {
+  const source = clusters.value?.aging || []
+  const totals = new Map<AgingKey, number>()
+  const extras: Array<{ key: string; label: string; count: number }> = []
+  for (const item of source) {
+    const key = canonicalAgingKey(item.key) || canonicalAgingKey(item.label)
+    const count = safeNumber(item.count)
+    if (key) {
+      totals.set(key, (totals.get(key) || 0) + count)
+    } else {
+      extras.push({
+        key: item.key || item.label || `other-${extras.length}`,
+        label: item.label || item.key || '其他',
+        count,
+      })
+    }
+  }
+  return [
+    ...AGING_BUCKETS.map(bucket => ({ key: bucket.key as string, label: bucket.label, count: totals.get(bucket.key) || 0 })),
+    ...extras,
+  ]
+})
+
+function clusterBarWidth(count: number): string {
+  const list = clusters.value?.clusters || []
+  const max = Math.max(1, ...list.map(item => safeNumber(item.count)))
+  return `${Math.max(0, Math.min(100, Math.round((safeNumber(count) / max) * 100)))}%`
+}
+
+function agingBarWidth(count: number): string {
+  const rows = agingRows.value
+  const max = Math.max(1, ...rows.map(item => item.count))
+  return `${Math.max(0, Math.min(100, Math.round((safeNumber(count) / max) * 100)))}%`
+}
+
+function normalizeClusters(res: Partial<FeedbackClusters> | null | undefined, days: number): FeedbackClusters {
+  const total = safeNumber(res?.total)
+  const negativeRaw = res?.negative_total
+  return {
+    window_days: typeof res?.window_days === 'number' ? res.window_days : days,
+    since: res?.since || '',
+    total,
+    negative_total: negativeRaw === null || negativeRaw === undefined ? total : safeNumber(negativeRaw),
+    clusters: Array.isArray(res?.clusters) ? res!.clusters : [],
+    by_model: Array.isArray(res?.by_model) ? res!.by_model : [],
+    by_process_status: Array.isArray(res?.by_process_status) ? res!.by_process_status : [],
+    aging: Array.isArray(res?.aging) ? res!.aging : [],
+    golden_linked: safeNumber(res?.golden_linked),
+  }
+}
+
+async function loadClusters() {
+  const seq = ++clusterReqSeq
+  clusterLoading.value = true
+  try {
+    const res = await getFeedbackClusters({ days: clusterDays.value, source: 'answer' })
+    if (seq !== clusterReqSeq) return
+    clusters.value = normalizeClusters(res, clusterDays.value)
+    clustersError.value = ''
+  } catch (e: any) {
+    if (seq !== clusterReqSeq) return
+    // 聚类不可用时不影响审核列表；不保留旧窗口数据冒充新窗口
+    clusters.value = null
+    clustersError.value = apiErrorDetail(e, '聚类数据暂不可用')
+  } finally {
+    if (seq === clusterReqSeq) clusterLoading.value = false
+  }
+}
+
+function setClusterDays(days: number) {
+  if (clusterDays.value === days) return
+  clusterDays.value = days
+  void loadClusters()
+}
+
+function toggleClusterType(typeCode: string) {
+  filters.type_code = filters.type_code === typeCode ? '' : typeCode
+  reload()
+}
+
 function docTypeLabel(code: string) {
   return {
     case: '现场问题', faq: 'FAQ', code_logic: '代码逻辑', knowledge: '基础知识',
@@ -297,14 +1035,24 @@ function docTypeLabel(code: string) {
 async function fetchItems() {
   loading.value = true
   try {
-    const res = await listReviewItems({
+    const query = {
       page: page.value,
       page_size: pageSize.value,
       status: filters.status || undefined,
       type_code: filters.type_code || undefined,
       keyword: filters.keyword || undefined,
-    })
-    items.value = res.items || []
+      process_status: filters.process_status || undefined,
+      source: filters.source || undefined,
+      model: filters.model.trim() || undefined,
+      days: filters.days === '' ? undefined : filters.days,
+    } as Parameters<typeof listReviewItems>[0] & {
+      process_status?: string
+      source?: string
+      model?: string
+      days?: number
+    }
+    const res = await listReviewItems(query)
+    items.value = (res.items || []) as AuditRow[]
     total.value = res.total || 0
     typeOptions.value = res.type_options || []
     snapshotAt.value = res.snapshot_at || null
@@ -356,36 +1104,42 @@ const emptyHint = computed(() => {
   return '暂无审核记录'
 })
 
-function onSelectionChange(rows: ReviewItem[]) {
+function onSelectionChange(rows: AuditRow[]) {
   selection.value = rows
 }
 
 // ── 行操作 ──────────────────────────────────────────
-function handleRowAction(cmd: string, row: ReviewItem) {
+function handleRowAction(cmd: string, row: AuditRow) {
   if (cmd === 'view') openView(row)
   else if (cmd === 'edit') openEdit(row)
   else if (cmd === 'approve') openApprove(row)
   else if (cmd === 'reject') openReject(row)
+  else if (cmd === 'workflow') openWorkflow(row)
+  else if (cmd === 'golden') openGolden(row)
 }
 
 // ── 查看（右侧页面内详情区，与「对话内容」同一交互）─────
 const viewVisible = ref(false)
 const viewLoading = ref(false)
-const current = ref<ReviewItem | null>(null)
+const current = ref<AuditRow | null>(null)
 
 /** 详情区副标题：类型 · 提交人 · 状态，一眼可见当前查看的是哪一条 */
 const viewSubtitle = computed(() => {
   const row = current.value
   if (!row) return ''
-  return [row.type_label || '—', row.username || '—', row.status_label || '—'].join(' · ')
+  return [row.type_label || '—', row.username || '—', `知识入库：${knowledgeIntakeLabel(row)}`].join(' · ')
 })
 
-async function openView(row: ReviewItem) {
+async function openView(row: AuditRow) {
   viewVisible.value = true
   viewLoading.value = true
   current.value = row
+  indexLoadError.value = ''
+  justConvertedSampleId.value = null
   try {
-    current.value = await getReviewItem(row.id)
+    const detail = await getReviewItem(row.id) as AuditRow
+    current.value = detail
+    void loadKnowledgeIndex(detail)
   } catch (e: any) {
     ElMessage.error(e?.response?.data?.detail || '加载详情失败')
   } finally {
@@ -393,10 +1147,80 @@ async function openView(row: ReviewItem) {
   }
 }
 
+// ── 知识索引状态（M2）：内容入库 ≠ 可检索，索引状态以后端 /knowledge/{doc_id} 为准 ──
+const indexLoading = ref(false)
+const indexRetrying = ref(false)
+const indexLoadError = ref('')
+
+function mergeIndexFields(row: AuditRow | null | undefined, patch: KnowledgeIndexStatus) {
+  if (!row) return
+  Object.assign(row, patch)
+}
+
+async function loadKnowledgeIndex(row: AuditRow | null | undefined = current.value) {
+  if (!row) return
+  const docId = row.knowledge_doc_id
+  if (docId === null || docId === undefined) return
+  indexLoading.value = true
+  try {
+    const doc = await getKnowledgeIndex(docId)
+    if (!doc) throw new Error('empty knowledge doc')
+    const patch: KnowledgeIndexStatus = {
+      index_state: doc.index_state ?? null,
+      index_error: doc.index_error ?? null,
+      index_attempts: doc.index_attempts,
+      index_updated_at: doc.index_updated_at ?? null,
+    }
+    if (current.value?.id === row.id) mergeIndexFields(current.value, patch)
+    const listed = items.value.find(r => r.id === row.id)
+    if (listed) mergeIndexFields(listed, patch)
+    indexLoadError.value = ''
+  } catch (e: any) {
+    // 读取失败不伪造索引状态，只给出「暂不可用」与原因
+    if (current.value?.id === row.id) indexLoadError.value = apiErrorDetail(e, '索引状态读取失败')
+  } finally {
+    indexLoading.value = false
+  }
+}
+
+async function retryCurrentIndex() {
+  const row = current.value
+  if (!row || row.knowledge_doc_id === null || row.knowledge_doc_id === undefined || indexRetrying.value) return
+  indexRetrying.value = true
+  try {
+    const res: KnowledgeIndexRetryResponse = await retryKnowledgeIndex(row.knowledge_doc_id)
+    const patch: KnowledgeIndexStatus = {
+      index_state: res?.index_state ?? null,
+      index_error: res?.index_error ?? null,
+      index_attempts: res?.index_attempts,
+      index_updated_at: res?.index_updated_at ?? null,
+    }
+    if (current.value?.id === row.id) mergeIndexFields(current.value, patch)
+    const listed = items.value.find(r => r.id === row.id)
+    if (listed) mergeIndexFields(listed, patch)
+    if (res?.ok && res.index_state === 'indexed') {
+      ElMessage.success('索引重试成功，文档已生效并可被检索')
+    } else if (res?.index_state === 'failed') {
+      ElMessage.error(`索引重试失败：${res.index_error || '未返回失败原因'}`)
+    } else if (res && res.ok === false) {
+      ElMessage.warning('索引重试未成功，请稍后再试')
+    }
+    await loadKnowledgeIndex(row)
+  } catch (e: any) {
+    indexLoadError.value = apiErrorDetail(e, '重试索引失败，请稍后再试')
+    ElMessage.error(indexLoadError.value)
+  } finally {
+    indexRetrying.value = false
+  }
+}
+
 /** 详情区关闭后清空，避免下次打开先闪上一份内容 */
 function onViewClosed() {
   current.value = null
   viewLoading.value = false
+  indexLoading.value = false
+  indexLoadError.value = ''
+  justConvertedSampleId.value = null
 }
 
 // ── 编辑 ───────────────────────────────────────────
@@ -534,7 +1358,18 @@ async function submitApprove() {
         doc_type: approveForm.doc_type,
         path_label: approveForm.path_label || null,
       })
-      if (res.ok) ElMessage.success('已通过，内容已写入知识库')
+      if (res.ok) {
+        // ok=true 只代表已通过且内容已写入知识库；只有 index_state==='indexed' 才可承诺可检索
+        if (res.index_state === 'failed') {
+          ElMessage.warning(`已通过，内容已入库，但索引失败：${res.index_error || '未返回失败原因'}。请在反馈详情中重试索引。`)
+        } else if (res.index_state === 'pending') {
+          ElMessage.success('已通过，内容已写入知识库，索引处理中（待索引）')
+        } else if (res.index_state === 'indexed') {
+          ElMessage.success('已通过，内容已写入知识库并已生效，可被检索')
+        } else {
+          ElMessage.success('已通过，内容已写入知识库')
+        }
+      }
     }
     approveVisible.value = false
     await fetchItems()
@@ -594,8 +1429,321 @@ async function submitReject() {
   }
 }
 
+// ── 处置（工作流） ──────────────────────────────────
+const workflowVisible = ref(false)
+const workflowSaving = ref(false)
+const workflowError = ref('')
+/** 是否由「返回原反馈」流程预填了关闭表单（只预填，不自动提交） */
+const workflowPrefilledFromQuery = ref(false)
+const workflowTarget = ref<AuditRow | null>(null)
+const workflowForm = reactive<{
+  process_status: ProcessStatus
+  assigned_to: number | null | undefined
+  resolution_type: string
+  resolution_note: string
+}>({
+  process_status: 'open',
+  assigned_to: null,
+  resolution_type: '',
+  resolution_note: '',
+})
+
+const workflowHasGolden = computed(() => !!workflowTarget.value?.golden_sample_id)
+const workflowSubmitLabel = computed(() => (
+  workflowForm.process_status === 'closed' ? '确认回归通过并关闭' : '保存处置'
+))
+
+function openWorkflow(row: AuditRow) {
+  workflowTarget.value = row
+  workflowForm.process_status = (normalizeProcessKey(row.process_status) || 'open') as ProcessStatus
+  workflowForm.assigned_to = row.assigned_to ?? null
+  workflowForm.resolution_type = row.resolution_type || ''
+  workflowForm.resolution_note = row.resolution_note || ''
+  workflowError.value = ''
+  workflowPrefilledFromQuery.value = false
+  workflowVisible.value = true
+}
+
+function onWorkflowStatusChange(status: string) {
+  if (status !== 'closed') workflowPrefilledFromQuery.value = false
+  if (status === 'closed' && workflowHasGolden.value) {
+    if (!workflowForm.resolution_type) workflowForm.resolution_type = 'regression_passed'
+  } else if (status !== 'closed' && workflowForm.resolution_type === 'regression_passed') {
+    workflowForm.resolution_type = ''
+  }
+}
+
+const GOLDEN_PATCH_KEYS: Array<keyof FeedbackLoopFields> = [
+  'source', 'feedback_source', 'is_active', 'answer_version', 'model', 'process_status', 'assigned_to',
+  'resolution_type', 'resolution_note', 'golden_sample_id', 'resolved_at', 'receipt_no',
+  'age_days', 'golden_sample_status',
+]
+
+function extractLoopPatch(source: Record<string, unknown> | null | undefined): Partial<AuditRow> {
+  if (!source || typeof source !== 'object') return {}
+  const out: Record<string, unknown> = {}
+  for (const key of GOLDEN_PATCH_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(source, key) && source[key] !== undefined) {
+      out[key] = source[key]
+    }
+  }
+  return out as Partial<AuditRow>
+}
+
+/** 从工作流响应中提取最新反馈（可能包在 item / feedback 中，也可能直接返回反馈）。 */
+function extractWorkflowFeedback(res: WorkflowResponse | null | undefined): Partial<AuditRow> {
+  if (!res || typeof res !== 'object') return {}
+  const anyRes = res as Record<string, any>
+  if (anyRes.item && typeof anyRes.item === 'object') return extractLoopPatch(anyRes.item)
+  if (anyRes.feedback && typeof anyRes.feedback === 'object') return extractLoopPatch(anyRes.feedback)
+  if ('id' in anyRes || 'process_status' in anyRes) return extractLoopPatch(anyRes)
+  return {}
+}
+
+function applyFeedbackPatch(id: string, patch: Partial<AuditRow>) {
+  if (!patch || Object.keys(patch).length === 0) return
+  for (const row of items.value) {
+    if (row.id === id) Object.assign(row, patch)
+  }
+  if (current.value?.id === id) Object.assign(current.value, patch)
+  if (workflowTarget.value?.id === id) Object.assign(workflowTarget.value, patch)
+  if (goldenTarget.value?.id === id) Object.assign(goldenTarget.value, patch)
+}
+
+async function submitWorkflow() {
+  if (workflowSaving.value || !workflowTarget.value) return
+  const target = workflowTarget.value
+  workflowError.value = ''
+
+  const status = workflowForm.process_status
+  if (!PROCESS_STATUS_KEYS.includes(status)) {
+    workflowError.value = '请选择有效的处置状态'
+    return
+  }
+  let assignedTo: number | null = null
+  const rawAssignee = workflowForm.assigned_to
+  if (rawAssignee !== null && rawAssignee !== undefined && String(rawAssignee) !== '') {
+    const n = Number(rawAssignee)
+    if (!Number.isInteger(n) || n <= 0) {
+      workflowError.value = '负责人无效，请从下拉列表重新选择，或清空负责人'
+      return
+    }
+    assignedTo = n
+  }
+  const note = workflowForm.resolution_note.trim()
+  const resolutionType = workflowForm.resolution_type ? workflowForm.resolution_type.trim() || null : null
+
+  if (status === 'ignored' && !note) {
+    workflowError.value = '选择「暂不处理」时必须填写处置说明作为原因'
+    return
+  }
+  if (status === 'closed') {
+    if (!target.golden_sample_id) {
+      workflowError.value = '尚未关联黄金样本：请先转为黄金样本并完成回归验证，再关闭该反馈'
+      return
+    }
+    if (resolutionType !== 'regression_passed') {
+      workflowError.value = '关闭须将处置类型设为「样本回归通过（regression_passed）」；需具备该样本的逐样本回归证据，且不代表原回答模型已验证'
+      return
+    }
+  }
+
+  const payload: WorkflowPayload = {
+    process_status: status,
+    assigned_to: assignedTo,
+    resolution_type: resolutionType,
+    resolution_note: note || null,
+  }
+
+  workflowSaving.value = true
+  try {
+    const res = await updateFeedbackWorkflow(target.id, payload)
+    if (res && res.ok === false) {
+      workflowError.value = res.detail || res.message || '保存处置失败'
+      return
+    }
+    const patch: Partial<AuditRow> = {
+      process_status: status,
+      assigned_to: assignedTo,
+      resolution_type: resolutionType,
+      resolution_note: payload.resolution_note ?? null,
+      ...extractWorkflowFeedback(res),
+    }
+    applyFeedbackPatch(target.id, patch)
+    workflowVisible.value = false
+    workflowPrefilledFromQuery.value = false
+    ElMessage.success(status === 'closed' ? '已确认回归通过并关闭' : '处置信息已保存')
+    void loadClusters()
+  } catch (e: any) {
+    // 失败保留弹窗与已填写内容，显示后端 detail
+    workflowError.value = apiErrorDetail(e, '保存处置失败，请重试')
+    ElMessage.error(workflowError.value)
+  } finally {
+    workflowSaving.value = false
+  }
+}
+
+// ── 转黄金样本 ──────────────────────────────────────
+const goldenVisible = ref(false)
+const goldenSaving = ref(false)
+const goldenError = ref('')
+const goldenTarget = ref<AuditRow | null>(null)
+/** 刚由反馈转出的样本 id：用于在详情区给出「继续完善样本」直达按钮 */
+const justConvertedSampleId = ref<number | null>(null)
+const goldenForm = reactive({
+  expected_answer: '',
+  category: '',
+  device_model: '',
+})
+
+function openGolden(row: AuditRow) {
+  if (row.golden_sample_id) {
+    ElMessage.info(`该反馈已关联黄金样本 #${row.golden_sample_id}`)
+    return
+  }
+  if (!canConvertGolden(row)) {
+    ElMessage.warning('仅有效的「无帮助」反馈可转黄金样本')
+    return
+  }
+  goldenTarget.value = row
+  goldenForm.expected_answer = ''
+  goldenForm.category = ''
+  goldenForm.device_model = ''
+  goldenError.value = ''
+  justConvertedSampleId.value = null
+  goldenVisible.value = true
+}
+
+/** 反馈的数字 id（用于回跳 `/admin/audit?feedback_id=`）：优先 raw_id，其次解析 fb-<n>。 */
+function rawFeedbackIdOf(row: Partial<AuditRow> | null | undefined): number | null {
+  if (!row) return null
+  const rawId = (row as Record<string, any>).raw_id
+  if (typeof rawId === 'number' && Number.isFinite(rawId)) return rawId
+  const match = /^fb-(\d+)$/i.exec(String(row.id ?? '').trim())
+  return match ? Number(match[1]) : null
+}
+
+/** 跳转黄金集并带样本定位参数（sample_id 必需；feedback_id 供样本页展示来源与返回原反馈）。 */
+function goCompleteSample(row: AuditRow | null | undefined) {
+  if (!row || row.golden_sample_id === null || row.golden_sample_id === undefined) return
+  const query: Record<string, string> = { sample_id: String(row.golden_sample_id) }
+  const feedbackId = rawFeedbackIdOf(row)
+  if (feedbackId !== null) query.feedback_id = String(feedbackId)
+  void router?.push({ path: '/admin/quality', query })
+}
+
+async function submitGolden() {
+  if (goldenSaving.value || !goldenTarget.value) return
+  const target = goldenTarget.value
+  goldenError.value = ''
+  const payload: GoldenSamplePayload = {
+    // 默认显式发送空串，绝不预填或复制 AI 的错误回答
+    expected_answer: goldenForm.expected_answer.trim(),
+  }
+  const category = goldenForm.category.trim()
+  const deviceModel = goldenForm.device_model.trim()
+  if (category) payload.category = category
+  if (deviceModel) payload.device_model = deviceModel
+
+  goldenSaving.value = true
+  try {
+    const res: GoldenSampleConvertResponse = await createGoldenSampleFromFeedback(target.id, payload)
+    if (res && res.ok === false) {
+      goldenError.value = res.detail || res.message || '转黄金样本失败'
+      return
+    }
+    const feedbackRaw = res?.feedback as Record<string, any> | undefined
+    const sampleId = res?.sample?.id ?? feedbackRaw?.golden_sample_id
+    if (sampleId === null || sampleId === undefined) {
+      goldenError.value = res?.detail || res?.message || '接口未返回样本编号，请刷新后重试'
+      return
+    }
+    const patch: Partial<AuditRow> = {
+      ...extractLoopPatch(feedbackRaw),
+      golden_sample_id: sampleId,
+    }
+    if (res?.sample?.status) patch.golden_sample_status = res.sample.status
+    applyFeedbackPatch(target.id, patch)
+    goldenVisible.value = false
+    justConvertedSampleId.value = Number(sampleId)
+    if (res?.created === false) {
+      ElMessage.info(`该反馈已关联样本 #${sampleId}，未重复创建`)
+    } else {
+      const statusText = res?.sample?.status ? `（${sampleStatusLabel(res.sample.status)}）` : ''
+      ElMessage.success(`已创建黄金样本 #${sampleId}${statusText}，可在黄金集中继续完善期望答案`)
+    }
+    void loadClusters()
+  } catch (e: any) {
+    // 失败保留弹窗与已填写内容，显示后端 detail
+    goldenError.value = apiErrorDetail(e, '转黄金样本失败，请重试')
+    ElMessage.error(goldenError.value)
+  } finally {
+    goldenSaving.value = false
+  }
+}
+
+// ── 路由 query 定位：/admin/audit?feedback_id=<fb-id|数字 id|FB-收据号> ──
+function firstQueryValue(raw: unknown): string {
+  if (Array.isArray(raw)) return raw.length ? String(raw[0] ?? '') : ''
+  return raw === null || raw === undefined ? '' : String(raw)
+}
+
+/** 统一为反馈项 id：纯数字补成 `fb-<n>`（后端 _parse_item_id 同时接受 fb-n / 数字 / 收据号）。 */
+function normalizeFeedbackQueryId(raw: unknown): string {
+  const text = firstQueryValue(raw).trim()
+  if (!text) return ''
+  return /^\d+$/.test(text) ? `fb-${text}` : text
+}
+
+/**
+ * 从黄金样本页「返回原反馈」时只做三件事：打开详情、读取索引状态、预填关闭表单。
+ * 绝不自动调用 updateFeedbackWorkflow 关闭反馈——必须由人工核对回归证据后点击提交，后端仍会校验证据。
+ */
+function prefillClosureFromQuery(detail: AuditRow) {
+  if (!detail?.golden_sample_id) return
+  const status = normalizeProcessKey(detail.process_status)
+  if (status === 'closed' || status === 'ignored') return
+  openWorkflow(detail)
+  workflowForm.process_status = 'closed'
+  workflowForm.resolution_type = 'regression_passed'
+  workflowPrefilledFromQuery.value = true
+  workflowError.value = ''
+}
+
+async function locateFeedbackFromQuery(): Promise<boolean> {
+  const itemId = normalizeFeedbackQueryId(route?.query?.feedback_id)
+  if (!itemId) return false
+  viewVisible.value = true
+  viewLoading.value = true
+  indexLoadError.value = ''
+  justConvertedSampleId.value = null
+  current.value = items.value.find(r => r.id === itemId) || null
+  try {
+    const detail = await getReviewItem(itemId) as AuditRow
+    if (!detail) throw new Error('empty feedback detail')
+    current.value = detail
+    void loadKnowledgeIndex(detail)
+    prefillClosureFromQuery(detail)
+    return true
+  } catch (e: any) {
+    current.value = null
+    viewVisible.value = false
+    ElMessage.warning(apiErrorDetail(e, `未找到反馈 ${itemId}`))
+    return false
+  } finally {
+    viewLoading.value = false
+  }
+}
+
+watch(() => normalizeFeedbackQueryId(route?.query?.feedback_id), (next, prev) => {
+  if (!next || next === prev) return
+  void locateFeedbackFromQuery()
+})
+
 onMounted(() => {
   void fetchItems()
+  void loadClusters()
+  void locateFeedbackFromQuery()
 })
 </script>
 
@@ -968,16 +2116,798 @@ onMounted(() => {
   color: var(--adm-draft-danger);
   line-height: 1.7;
 }
+
+/* ── 反馈聚类与处置时效 ───────────────────────────── */
+.feedback-ops {
+  margin-bottom: 16px;
+  padding: 14px 16px;
+  background: var(--chat-popup-bg);
+  border: 1px solid var(--chat-popup-border);
+  border-radius: 12px;
+  color: var(--chat-popup-text);
+}
+
+.ops-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.ops-title {
+  margin: 0 0 4px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--chat-popup-text);
+}
+
+.ops-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--chat-source-muted);
+}
+
+.ops-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.range-switch {
+  display: inline-flex;
+  border: 1px solid var(--chat-popup-border);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--chat-source-bg);
+}
+
+.range-btn {
+  border: none;
+  background: transparent;
+  padding: 5px 10px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--chat-source-muted);
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+
+.range-btn:hover:not(:disabled) {
+  color: var(--chat-popup-text);
+}
+
+.range-btn.active {
+  background: var(--el-color-primary, #2563eb);
+  color: #fff;
+  font-weight: 600;
+}
+
+.range-btn:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.ops-loading {
+  margin-top: 12px;
+  padding: 16px 0;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--chat-source-muted);
+}
+
+.ops-unavailable {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px dashed var(--adm-tone-yellow-bd);
+  border-radius: 10px;
+  background: var(--adm-tone-yellow-bg);
+}
+
+.ops-unavailable-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--chat-source-muted);
+  min-width: 0;
+}
+
+.ops-unavailable-text strong {
+  font-size: 13px;
+  color: var(--chat-popup-text);
+}
+
+.ops-stale-warning {
+  margin-top: 10px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--adm-tone-yellow-fg);
+  background: var(--adm-tone-yellow-bg);
+}
+
+.ops-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.summary-card {
+  min-width: 0;
+  padding: 10px 12px;
+  background: var(--chat-source-bg);
+  border: 1px solid var(--chat-popup-border);
+  border-radius: 10px;
+}
+
+.summary-card.warn {
+  border-left: 3px solid var(--adm-draft-warn);
+}
+
+.summary-card.danger {
+  border-left: 3px solid var(--adm-draft-danger);
+}
+
+.summary-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--chat-source-muted);
+  line-height: 1.5;
+}
+
+.summary-value {
+  margin: 3px 0 5px;
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--chat-popup-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.summary-card.warn .summary-value {
+  color: var(--adm-draft-warn);
+}
+
+.summary-card.danger .summary-value {
+  color: var(--adm-draft-danger);
+}
+
+.summary-note {
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--chat-source-muted);
+}
+
+.ops-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(280px, 1fr);
+  gap: 12px;
+  margin-top: 12px;
+  align-items: start;
+}
+
+.ops-side {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.ops-panel {
+  min-width: 0;
+  padding: 10px 12px;
+  background: var(--chat-source-bg);
+  border: 1px solid var(--chat-popup-border);
+  border-radius: 10px;
+}
+
+.ops-panel-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 10px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.ops-panel-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--chat-popup-text);
+}
+
+.ops-panel-hint {
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--chat-source-muted);
+}
+
+.ops-empty {
+  padding: 12px 0;
+  text-align: center;
+  font-size: 12px;
+  color: var(--chat-source-muted);
+}
+
+.cluster-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 330px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.cluster-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    'name count'
+    'bar bar'
+    'metrics metrics';
+  gap: 5px 8px;
+  width: 100%;
+  padding: 7px 9px;
+  text-align: left;
+  font: inherit;
+  color: var(--chat-popup-text);
+  background: var(--chat-popup-bg);
+  border: 1px solid var(--chat-popup-border);
+  border-radius: 8px;
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s;
+}
+
+.cluster-item:hover {
+  border-color: var(--el-color-primary, #2563eb);
+}
+
+.cluster-item.active {
+  border-color: var(--el-color-primary, #2563eb);
+  box-shadow: inset 0 0 0 1px var(--el-color-primary, #2563eb);
+  background: var(--chat-source-bg);
+}
+
+.cluster-name {
+  grid-area: name;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--chat-popup-text);
+}
+
+.cluster-count {
+  grid-area: count;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--chat-popup-text);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.cluster-bar {
+  grid-area: bar;
+  display: block;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--chat-source-border);
+  overflow: hidden;
+}
+
+.cluster-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--el-color-primary, #2563eb), var(--adm-tone-purple-fg));
+  transition: width 0.2s;
+}
+
+.cluster-metrics {
+  grid-area: metrics;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--chat-source-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.cluster-extra {
+  color: var(--chat-popup-text);
+  opacity: 0.86;
+}
+
+.model-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.model-row {
+  min-width: 0;
+  padding-bottom: 6px;
+  border-bottom: 1px dashed var(--chat-popup-border);
+}
+
+.model-row:last-child {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.model-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--chat-popup-text);
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+
+.model-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  margin-top: 2px;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--chat-source-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.model-metrics b {
+  font-weight: 600;
+  color: var(--chat-popup-text);
+}
+
+.process-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.process-dist-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  background: var(--chat-popup-bg);
+  border: 1px solid var(--chat-popup-border);
+  border-radius: 8px;
+  font-size: 12px;
+}
+
+.process-dist-count {
+  font-weight: 700;
+  color: var(--chat-popup-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.process-badge {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  padding: 1px 7px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+
+.tone-purple {
+  color: var(--adm-tone-purple-fg);
+  background: var(--adm-tone-purple-bg);
+  border-color: var(--adm-tone-purple-bd);
+}
+
+.tone-yellow {
+  color: var(--adm-tone-yellow-fg);
+  background: var(--adm-tone-yellow-bg);
+  border-color: var(--adm-tone-yellow-bd);
+}
+
+.tone-green {
+  color: var(--adm-tone-green-fg);
+  background: var(--adm-tone-green-bg);
+  border-color: var(--adm-tone-green-bd);
+}
+
+.tone-gray {
+  color: var(--adm-tone-gray-fg);
+  background: var(--adm-tone-gray-bg);
+  border-color: var(--adm-tone-gray-bd);
+}
+
+.aging-panel {
+  margin-top: 12px;
+}
+
+.aging-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.aging-item {
+  min-width: 0;
+  padding: 7px 10px;
+  background: var(--chat-popup-bg);
+  border: 1px solid var(--chat-popup-border);
+  border-radius: 8px;
+}
+
+.aging-item.overdue {
+  border-color: var(--adm-tone-yellow-bd);
+}
+
+.aging-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.aging-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--chat-popup-text);
+}
+
+.aging-count {
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  color: var(--chat-popup-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.aging-item.overdue .aging-count {
+  color: var(--adm-tone-yellow-fg);
+}
+
+.aging-bar {
+  display: block;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--chat-source-border);
+  overflow: hidden;
+}
+
+.aging-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--adm-tone-purple-fg);
+  transition: width 0.2s;
+}
+
+.aging-item.overdue .aging-fill {
+  background: var(--adm-draft-warn);
+}
+
+/* ── 表格状态 / 证据链 ─────────────────────────────── */
+.status-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.evidence-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--chat-popup-text);
+}
+
+.ev-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 3px 4px;
+  min-width: 0;
+}
+
+.ev-k {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--chat-source-muted);
+}
+
+.ev-v {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--chat-popup-text);
+}
+
+.ev-sep {
+  color: var(--chat-source-muted);
+  opacity: 0.75;
+}
+
+.ev-golden {
+  color: var(--adm-tone-green-fg);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ev-demo {
+  color: var(--adm-draft-warn);
+  font-size: 11px;
+}
+
+/* ── 详情抽屉内证据链与处置入口 ───────────────────── */
+.detail-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.linked-sample {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border: 1px solid var(--adm-tone-green-bd);
+  border-radius: 999px;
+  background: var(--adm-tone-green-bg);
+  color: var(--adm-tone-green-fg);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.6;
+}
+
+.inactive-note {
+  font-size: 12px;
+  color: var(--adm-draft-warn);
+}
+
+.evidence-block {
+  padding: 10px 12px;
+  background: var(--chat-source-bg);
+  border: 1px solid var(--chat-source-border);
+  border-radius: 8px;
+  margin-bottom: 14px;
+}
+
+.evidence-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 14px;
+}
+
+.evidence-item {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.evidence-key {
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--chat-source-muted);
+}
+
+.evidence-val {
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--chat-popup-text);
+  overflow-wrap: anywhere;
+}
+
+.evidence-mono {
+  font-family: ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', monospace;
+  font-size: 12px;
+}
+
+.resolution-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.resolution-row:last-child {
+  margin-bottom: 0;
+}
+
+.resolution-row .evidence-key {
+  flex: 0 0 64px;
+  font-size: 12px;
+  color: var(--chat-source-muted);
+}
+
+.resolution-row .detail-text {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+/* ── 处置 / 转黄金样本弹窗 ────────────────────────── */
+.workflow-question,
+.golden-question {
+  width: 100%;
+  max-height: 110px;
+  overflow: auto;
+  padding: 8px 10px;
+  background: var(--chat-source-bg);
+  border: 1px solid var(--chat-source-border);
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--chat-popup-text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.golden-info {
+  margin-bottom: 14px;
+  padding: 9px 12px;
+  background: var(--chat-source-bg);
+  border: 1px solid var(--chat-source-border);
+  border-radius: 8px;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--chat-popup-text);
+}
+
+.field-hint {
+  width: 100%;
+  margin-top: 4px;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--chat-source-muted);
+}
+
+.warn-text {
+  color: var(--adm-draft-warn);
+}
+
+.dialog-error {
+  margin-top: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--adm-draft-danger);
+  border-radius: 8px;
+  background: var(--adm-tone-red-bg);
+  color: var(--adm-draft-danger);
+  font-size: 12.5px;
+  line-height: 1.6;
+  word-break: break-word;
+}
+
+@media (max-width: 1100px) {
+  .ops-body {
+    grid-template-columns: 1fr;
+  }
+
+  .ops-side {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 768px) {
+  .feedback-ops {
+    padding: 12px;
+  }
+
+  .ops-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .ops-side {
+    grid-template-columns: 1fr;
+  }
+
+  .aging-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .evidence-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 480px) {
+  .ops-summary {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* P1：状态独立说明、黄金样本下一步与索引状态 */
+.status-independence-hint {
+  margin: 8px 0 10px;
+  padding: 8px 10px;
+  border-left: 3px solid #409eff;
+  border-radius: 4px;
+  background: #ecf5ff;
+  color: #337ecc;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.golden-next-steps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid #b3e19d;
+  border-radius: 6px;
+  background: #f0f9eb;
+  color: #3c7a25;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.index-status-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.index-status-block .warn-text {
+  color: #b88230;
+}
 </style>
 
 <style>
 :root {
   --adm-draft-danger: #dc2626;
   --adm-draft-warn: #d97706;
+  --adm-tone-purple-fg: #6d28d9;
+  --adm-tone-purple-bg: rgba(139, 92, 246, 0.13);
+  --adm-tone-purple-bd: rgba(139, 92, 246, 0.35);
+  --adm-tone-yellow-fg: #b45309;
+  --adm-tone-yellow-bg: rgba(245, 158, 11, 0.14);
+  --adm-tone-yellow-bd: rgba(217, 119, 6, 0.38);
+  --adm-tone-green-fg: #047857;
+  --adm-tone-green-bg: rgba(16, 185, 129, 0.14);
+  --adm-tone-green-bd: rgba(5, 150, 105, 0.35);
+  --adm-tone-gray-fg: #475569;
+  --adm-tone-gray-bg: rgba(148, 163, 184, 0.16);
+  --adm-tone-gray-bd: rgba(100, 116, 139, 0.32);
+  --adm-tone-red-bg: rgba(220, 38, 38, 0.08);
 }
 
 [data-theme='dark'] {
   --adm-draft-danger: #f87171;
   --adm-draft-warn: #fbbf24;
+  --adm-tone-purple-fg: #c4b5fd;
+  --adm-tone-purple-bg: rgba(139, 92, 246, 0.22);
+  --adm-tone-purple-bd: rgba(167, 139, 250, 0.45);
+  --adm-tone-yellow-fg: #fcd34d;
+  --adm-tone-yellow-bg: rgba(245, 158, 11, 0.18);
+  --adm-tone-yellow-bd: rgba(251, 191, 36, 0.42);
+  --adm-tone-green-fg: #6ee7b7;
+  --adm-tone-green-bg: rgba(16, 185, 129, 0.18);
+  --adm-tone-green-bd: rgba(52, 211, 153, 0.42);
+  --adm-tone-gray-fg: #cbd5e1;
+  --adm-tone-gray-bg: rgba(148, 163, 184, 0.18);
+  --adm-tone-gray-bd: rgba(148, 163, 184, 0.4);
+  --adm-tone-red-bg: rgba(248, 113, 113, 0.12);
 }
 </style>

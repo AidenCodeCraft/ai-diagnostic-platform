@@ -60,4 +60,30 @@ describe('messageVersions 编辑重发版本历史', () => {
     expect(msg.content).toBe('v1')
     expect(msg.activeVersion).toBe(0)
   })
+
+  it('新归档版本写入真实 createdAt/updatedAt，快照保留已有版本的模型与原始创建时间', () => {
+    const before = Date.now()
+    const msg: any = { content: '原始提问' }
+    const idx = appendVersion(msg, '新提问')
+    const appended = msg.versions[idx]
+    // 新版本的时间是本机真实生成时刻（毫秒），不早于调用前、updatedAt 不早于 createdAt
+    expect(typeof appended.createdAt).toBe('number')
+    expect(appended.createdAt).toBeGreaterThanOrEqual(before)
+    expect(appended.createdAt).toBeLessThanOrEqual(Date.now())
+    expect(appended.updatedAt).toBeGreaterThanOrEqual(appended.createdAt)
+
+    // 已带真实元数据的旧版本被快照重写时：模型与原始 createdAt 不被抹掉，updatedAt 刷新为本次归档时刻
+    const existing = { content: '旧回答', model: 'm1', createdAt: 1600000000000, updatedAt: 1600000000000 }
+    msg.versions[0] = existing
+    expect(snapshotVersion(msg, 0)).toBe(0)
+    expect(msg.versions[0].model).toBe('m1')
+    expect(msg.versions[0].createdAt).toBe(1600000000000)
+    expect(msg.versions[0].updatedAt).toBeGreaterThanOrEqual(before)
+
+    // 消息自带真实创建时间且该版本尚无时间记录：沿用消息时间，不把“现在”冒充成更早的创建时间
+    const legacy: any = { content: '更早的回答', createdAt: 1500000000000 }
+    snapshotVersion(legacy)
+    expect(legacy.versions[0].createdAt).toBe(1500000000000)
+    expect(legacy.versions[0].updatedAt).toBeGreaterThanOrEqual(before)
+  })
 })

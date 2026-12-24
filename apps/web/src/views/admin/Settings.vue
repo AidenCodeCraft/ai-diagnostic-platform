@@ -100,7 +100,9 @@
         <div class="config-section">
           <div class="config-item">
             <label class="config-label">最大上传大小 (MB)</label>
-            <el-input-number v-model="sysConfig.max_upload_mb" :min="1" :max="500" style="width:160px" />
+            <el-input-number v-model="sysConfig.max_upload_mb" :min="1" :max="1024" :step="1"
+              step-strictly style="width:160px" />
+            <span class="config-hint">当前生效值：{{ sysConfig.max_upload_mb }} MB。对话附件、日志/知识文件、截图与分片阈值统一读取此服务端策略，保存后新请求即时生效，无需改前端。</span>
           </div>
           <div class="config-item">
             <label class="config-label">分析超时 (秒)</label>
@@ -386,10 +388,17 @@ async function loadLLMConfig() {
 }
 
 async function saveSysConfig() {
+  const uploadMb = Number(sysConfig.value.max_upload_mb)
+  if (!Number.isInteger(uploadMb) || uploadMb < 1 || uploadMb > 1024) {
+    ElMessage.warning('最大上传大小必须为 1–1024 之间的整数 MB')
+    return
+  }
   saving.value = true
   try {
     await adminApi.saveSystemConfig(sysConfig.value)
-    ElMessage.success('系统参数已保存')
+    ElMessage.success('系统参数已保存并即时生效')
+    // 以后端归一后的值为准，避免界面显示提交值而服务端用了默认值
+    await loadSysConfig()
   } catch (err: any) {
     ElMessage.error('保存失败: ' + (err.response?.data?.detail || err.message))
   } finally {

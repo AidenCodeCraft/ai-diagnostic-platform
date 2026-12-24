@@ -16,6 +16,9 @@
     top="5vh"
   >
     <div class="create-form">
+      <div v-if="sourceFeedbackId != null" class="source-feedback-hint" data-testid="dialog-source-feedback">
+        来源反馈：#{{ sourceFeedbackId }}（由审核页转入；期望答案需人工填写，保存后仍按既有审核 / 回归流程验证）
+      </div>
       <!-- 第 1 步：问题 + 智能预填 -->
       <div class="form-row">
         <label class="form-label">问题 <em>*</em></label>
@@ -250,6 +253,8 @@ const props = defineProps<{
   modelValue: boolean
   /** 非 null 表示编辑模式（仅「已失效」样本可进） */
   sample: GoldenSample | null
+  /** 来源反馈 id：API 返回 source_feedback_id 时优先，否则由黄金集页 query 上下文传入 */
+  sourceFeedbackId?: number | null
 }>()
 
 const emit = defineEmits<{
@@ -263,6 +268,11 @@ const visible = computed({
 })
 
 const isEdit = computed(() => props.sample != null)
+const sourceFeedbackId = computed<number | null>(() => {
+  const row = props.sample
+  if (row && typeof row.source_feedback_id === 'number' && row.source_feedback_id > 0) return row.source_feedback_id
+  return typeof props.sourceFeedbackId === 'number' && props.sourceFeedbackId > 0 ? props.sourceFeedbackId : null
+})
 
 /* ---- 槽位五键：口径与后端 slot_gate 同源，前端不另抄一份 ---- */
 const SLOT_KEYS = ['city', 'device', 'phenomenon', 'time', 'attachment'] as const
@@ -612,6 +622,15 @@ watch(
 </script>
 
 <style scoped>
+.source-feedback-hint {
+  margin-bottom: 12px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--el-color-primary, #409eff);
+  background: var(--el-color-primary-light-9, #ecf5ff);
+}
 /* 新增表单 */
 .form-row {
   margin-bottom: 14px;

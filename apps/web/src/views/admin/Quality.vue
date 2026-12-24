@@ -31,6 +31,7 @@
             <el-dropdown-item command="jsonl">JSONL（CI 用，带标准答案）</el-dropdown-item>
             <el-dropdown-item command="json">JSON（人工审阅）</el-dropdown-item>
             <el-dropdown-item command="md">Markdown 表格（贴文档）</el-dropdown-item>
+            <el-dropdown-item command="advanced" divided>高级导出（选择范围与格式）…</el-dropdown-item>
           </el-dropdown-menu>
         </template>
       </el-dropdown>
@@ -159,7 +160,7 @@
         </div>
       </el-tab-pane>
 
-      <el-tab-pane :label="'待我审核 (' + pendingTotal + ')'" name="pending">
+      <el-tab-pane :label="'待我审核 (' + (loadedTabs.pending ? pendingTotal : '—') + ')'" name="pending">
         <div ref="pendingWrapRef" class="quality-table-wrap">
           <el-table :data="pending" stripe v-loading="loading" :fit="false" style="width: 100%">
           <el-table-column prop="id" label="ID" :width="pendingCols.id" />
@@ -302,8 +303,13 @@
       </el-tab-pane>
 
       <el-tab-pane label="全部样本" name="all">
+        <div v-if="focusSampleId != null" class="focus-sample-banner" role="status" data-testid="sample-focus-banner">
+          <span>已定位到样本 #{{ focusSampleId }}<template v-if="focusFeedbackId != null">（来源反馈 #{{ focusFeedbackId }}）</template>，已在上方列表高亮；详情已打开，可继续完善样本。</span>
+          <el-button link type="primary" size="small" data-testid="clear-sample-focus" @click="clearFocus">清除定位</el-button>
+        </div>
         <div ref="allWrapRef" class="quality-table-wrap">
-          <el-table :data="allItems" stripe v-loading="loading" :fit="false" style="width: 100%">
+          <el-table :data="allItems" stripe v-loading="loading" :fit="false" :row-class-name="allRowClassName"
+            style="width: 100%">
           <el-table-column prop="id" label="ID" :width="allCols.id" />
           <el-table-column prop="question" label="问题" :width="allCols.question" show-overflow-tooltip>
             <template #default="{ row }">
@@ -375,7 +381,8 @@
     </el-tabs>
 
     <!-- 新增 / 编辑黄金集：实现全部在独立组件里，本页只持有开关与回显数据 -->
-    <GoldenSampleDialog v-model="createVisible" :sample="editingSample" @saved="onSampleSaved" />
+    <GoldenSampleDialog v-model="createVisible" :sample="editingSample" :source-feedback-id="editingSourceFeedbackId"
+      @saved="onSampleSaved" />
 
     <!-- 批量导入：先预演看清单，再提交落库 -->
     <el-dialog v-model="importVisible" class="admin-dialog" title="批量导入黄金集" width="780px" top="6vh">
@@ -426,6 +433,15 @@
       <div v-if="current">
         <el-descriptions :column="1" border size="small">
           <el-descriptions-item label="问题">{{ current.question }}</el-descriptions-item>
+          <el-descriptions-item label="来源反馈">
+            <template v-if="currentSourceFeedbackId != null">
+              <span data-testid="sample-source-feedback">反馈 #{{ currentSourceFeedbackId }}</span>
+              <span v-if="current.source_type" class="source-type-text">（{{ current.source_type }}）</span>
+              <el-button link type="primary" size="small" class="return-feedback-btn" data-testid="sample-return-feedback"
+                @click="goBackToFeedback">返回原反馈</el-button>
+            </template>
+            <span v-else>—</span>
+          </el-descriptions-item>
           <el-descriptions-item label="标准答案">
             <pre v-if="current.expected_answer" class="json-block">{{ current.expected_answer }}</pre>
             <span v-else class="missing-answer">未填写 —— 该样本无法判定答案对错</span>
@@ -545,17 +561,62 @@
         </div>
       </div>
     </AdminDetailDrawer>
+
+    <el-dialog v-model="exportDialogVisible" title="导出评测集" width="560px" :close-on-click-modal="!exporting">
+      <div class="export-dialog-body">
+        <p class="export-hint">
+          将按所选范围生成可复现的评测集。导出前请确认范围；导出不包含模型思考过程。
+        </p>
+        <div class="export-row">
+          <span class="export-label">当前范围</span>
+          <span class="export-value">{{ currentTabLabel }} · 共 {{ currentListTotal }} 条 · 当前页 {{ currentPageItems.length }} 条</span>
+        </div>
+        <div class="export-row">
+          <span class="export-label">范围</span>
+          <el-radio-group v-model="exportScope">
+            <el-radio value="page">仅当前页（{{ currentPageItems.length }} 条）</el-radio>
+            <el-radio value="filtered">当前筛选全部（{{ currentListTotal }} 条）</el-radio>
+          </el-radio-group>
+        </div>
+        <div v-if="exportScope === 'filtered'" class="export-scope-note">
+          状态：{{ exportStatusSummary }}；关键词：{{ keyword.trim() || '（无）' }}。修改列表筛选请先关闭弹窗。
+        </div>
+        <div class="export-row">
+          <span class="export-label">格式</span>
+          <el-select v-model="exportFormat" style="width: 240px">
+            <el-option label="JSONL（评测/自动化，逐行一条）" value="jsonl" />
+            <el-option label="JSON（带导出元信息）" value="json" />
+            <el-option label="CSV（表格审阅）" value="csv" />
+            <el-option label="Markdown（文档审阅）" value="md" />
+          </el-select>
+        </div>
+        <div class="export-options">
+          <el-checkbox v-model="exportIncludeAnswer">包含标准答案</el-checkbox>
+          <el-checkbox v-model="exportIncludeTrace">包含检索轨迹证据</el-checkbox>
+          <el-checkbox v-model="exportIncludeReview">包含审核链</el-checkbox>
+        </div>
+        <p v-if="exportError" class="export-error" role="alert">{{ exportError }}</p>
+        <p v-if="currentListTotal === 0" class="export-hint">当前范围没有可导出的样本，请调整列表筛选后再导出。</p>
+      </div>
+      <template #footer>
+        <el-button :disabled="exporting" @click="exportDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="exporting" :disabled="currentPageItems.length === 0 && (exportScope === 'page' || currentListTotal === 0)"
+          @click="confirmAdvancedExport">开始导出</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search, ArrowDown } from '@element-plus/icons-vue'
 import {
   confirmGoldenSample,
   captureSampleSnapshot,
   deleteGoldenSample,
+  getGoldenSample,
   getGoldenStats,
   getImportTemplate,
   getRegressionGate,
@@ -592,6 +653,9 @@ const loading = ref(false)
 const statusFilter = ref<string | undefined>(undefined)
 /** 问题文本模糊搜索关键词（与对话内容页搜索框同一套交互） */
 const keyword = ref('')
+type QualityTab = 'mine' | 'pending' | 'recheck' | 'all'
+/** 0 表示尚未加载（或数据已失效），非 0 表示该页签已有可展示的缓存。 */
+const loadedTabs = reactive<Record<QualityTab, number>>({ mine: 0, pending: 0, recheck: 0, all: 0 })
 
 /* 「我创建」页签的状态分类：统一用「我创建」（mine=true）向服务端取数，
  * 前端不按 submitted_by 再过滤，保证分页 total 与筛选口径都以后端为准。 */
@@ -643,21 +707,126 @@ function ratioClass(done: number, total: number, target: number): string {
   return done / total >= target ? 'health-ok' : 'health-warn'
 }
 
+function saveDownload(blob: Blob, filename: string) {
+  const objectUrl = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  anchor.href = objectUrl
+  anchor.download = filename
+  anchor.style.display = 'none'
+  document.body.appendChild(anchor)
+  anchor.click()
+  anchor.remove()
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 0)
+}
+
+function errorDetail(error: any): string {
+  const detail = error?.response?.data?.detail
+  if (typeof detail === 'string') return detail
+  if (detail && typeof detail === 'object') return detail.message || JSON.stringify(detail)
+  return error?.message || '未知错误'
+}
+
+/* ── 高级导出：先确认范围，再按范围与格式导出，避免把其他页签的数据误导出 ── */
+const exportDialogVisible = ref(false)
+const exporting = ref(false)
+const exportScope = ref<'page' | 'filtered'>('page')
+const exportFormat = ref<'jsonl' | 'json' | 'csv' | 'md'>('jsonl')
+const exportIncludeAnswer = ref(true)
+const exportIncludeTrace = ref(true)
+const exportIncludeReview = ref(true)
+const exportError = ref('')
+
+const currentTabLabel = computed(() => ({
+  mine: '我创建', pending: '待我审核', recheck: '待复核', all: '全部样本',
+}[activeTab.value]))
+const currentPageItems = computed<GoldenSample[]>(() => {
+  if (activeTab.value === 'mine') return mineItems.value
+  if (activeTab.value === 'pending') return pending.value
+  if (activeTab.value === 'recheck') return recheck.value
+  return allItems.value
+})
+const currentListTotal = computed(() => {
+  if (activeTab.value === 'mine') return mineTotal.value
+  if (activeTab.value === 'pending') return pendingTotal.value
+  if (activeTab.value === 'recheck') return recheckTotal.value
+  return allTotal.value
+})
+const exportStatusSummary = computed(() => {
+  if (activeTab.value === 'mine') return mineStatusLabel.value || '全部状态'
+  if (activeTab.value === 'pending') return '待我审核'
+  if (activeTab.value === 'recheck') return '待复核'
+  return statusFilter.value ? `状态=${statusFilter.value}` : '全部状态'
+})
+
+function openAdvancedExport() {
+  exportError.value = ''
+  exportScope.value = 'page'
+  exportDialogVisible.value = true
+}
+
+function exportFilename(format: string) {
+  return `golden_samples_${activeTab.value}_${new Date().toISOString().slice(0, 10)}.${format === 'md' ? 'md' : format}`
+}
+
+async function confirmAdvancedExport() {
+  if (exporting.value) return
+  exportError.value = ''
+  const pageIds = currentPageItems.value.map(item => item.id).filter((id): id is number => typeof id === 'number')
+  if (exportScope.value === 'page' && pageIds.length === 0) {
+    exportError.value = '当前页没有可导出的样本，请切换范围或先刷新列表。'
+    return
+  }
+  if (exportScope.value === 'filtered' && currentListTotal.value === 0) {
+    exportError.value = '当前筛选没有可导出的样本。'
+    return
+  }
+  const options: Parameters<typeof exportGoldenSamples>[2] = {
+    include_trace: exportIncludeTrace.value,
+    include_review_chain: exportIncludeReview.value,
+  }
+  if (exportScope.value === 'page') {
+    options.sample_ids = pageIds
+    options.status = 'all'
+  } else {
+    // 与当前列表同口径：所有已加载页签共享同一关键词。
+    if (keyword.value.trim()) options.keyword = keyword.value.trim()
+    if (activeTab.value === 'mine') {
+      options.mine = true
+      options.status = mineStatus.value || 'all'
+    } else if (activeTab.value === 'pending') {
+      options.pending_for_me = true
+    } else if (activeTab.value === 'recheck') {
+      options.status = 'needs_recheck'
+    } else {
+      options.status = statusFilter.value || 'all'
+    }
+  }
+  exporting.value = true
+  try {
+    const blob = await exportGoldenSamples(
+      exportFormat.value, exportIncludeAnswer.value, options,
+    )
+    saveDownload(blob, exportFilename(exportFormat.value))
+    exportDialogVisible.value = false
+    ElMessage.success(`已导出${currentTabLabel.value}样本 ${exportScope.value === 'page' ? pageIds.length : currentListTotal.value} 条`)
+  } catch (error: any) {
+    exportError.value = '导出失败：' + errorDetail(error)
+  } finally {
+    exporting.value = false
+  }
+}
+
 async function onExport(format: string) {
+  if (format === 'advanced') {
+    openAdvancedExport()
+    return
+  }
   const kind = (format === 'json' || format === 'md') ? format : 'jsonl'
   try {
     const blob = await exportGoldenSamples(kind, true)
-    const objectUrl = URL.createObjectURL(blob)
-    const anchor = document.createElement('a')
-    anchor.href = objectUrl
-    anchor.download = `golden_samples.${kind}`
-    anchor.style.display = 'none'
-    document.body.appendChild(anchor)
-    anchor.click()
-    anchor.remove()
-    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 0)
+    saveDownload(blob, `golden_samples.${kind}`)
   } catch (error: any) {
-    ElMessage.error('导出失败：' + (error?.response?.data?.detail || error?.message || '未知错误'))
+    ElMessage.error('导出失败：' + errorDetail(error))
   }
 }
 
@@ -754,6 +923,80 @@ const detailVisible = ref(false)
 const current = ref<GoldenSample | null>(null)
 const reviews = ref<SampleReviewItem[]>([])
 const trace = ref<RetrievalTrace | null>(null)
+
+// ── 路由 query 定位：/admin/quality?sample_id=<id>&feedback_id=<原反馈数字 id> ──
+// 未安装路由（单测直接挂载）时为 undefined，所有使用处均可选链兜底
+const route = useRoute() as ReturnType<typeof useRoute> | undefined
+const router = useRouter() as ReturnType<typeof useRouter> | undefined
+const focusSampleId = ref<number | null>(null)
+const focusFeedbackId = ref<number | null>(null)
+
+function positiveIntQuery(raw: unknown): number | null {
+  let text = ''
+  if (Array.isArray(raw)) text = raw.length ? String(raw[0] ?? '') : ''
+  else if (raw !== null && raw !== undefined) text = String(raw)
+  text = text.trim().replace(/^fb-/i, '')
+  if (!/^\d+$/.test(text)) return null
+  const n = Number(text)
+  return Number.isSafeInteger(n) && n > 0 ? n : null
+}
+
+function allRowClassName({ row }: { row: GoldenSample }): string {
+  return focusSampleId.value !== null && Number(row.id) === focusSampleId.value ? 'row-focus-sample' : ''
+}
+
+function clearFocus() {
+  focusSampleId.value = null
+  focusFeedbackId.value = null
+}
+
+function sourceFeedbackIdOf(row: GoldenSample | null | undefined): number | null {
+  if (!row) return null
+  // 优先后端真实返回的 source_feedback_id；没有时仅对 query 定位到的样本回退上下文
+  if (typeof row.source_feedback_id === 'number' && row.source_feedback_id > 0) return row.source_feedback_id
+  if (focusSampleId.value !== null && Number(row.id) === focusSampleId.value) return focusFeedbackId.value
+  return null
+}
+
+/** 详情区「来源反馈」：API 返回优先，否则用反馈页 query 带来的上下文（兼容后端暂未返回的情况） */
+const currentSourceFeedbackId = computed<number | null>(() => sourceFeedbackIdOf(current.value))
+/** 编辑弹窗同样展示来源反馈（兼容 API 未返回时沿用 query 上下文） */
+const editingSourceFeedbackId = computed<number | null>(() => sourceFeedbackIdOf(editingSample.value))
+
+/** 返回原反馈：只带 query 打开审核页，由审核页读取/定位并预填，绝不自动关闭反馈。 */
+function goBackToFeedback() {
+  const id = currentSourceFeedbackId.value
+  if (id === null) return
+  void router?.push({ path: '/admin/audit', query: { feedback_id: String(id) } })
+}
+
+/** 识别 query sample_id：定位/高亮/打开对应样本详情（不重写页面，仅复用既有详情与列表）。 */
+async function locateSampleFromQuery() {
+  const sampleId = positiveIntQuery(route?.query?.sample_id)
+  if (sampleId === null) return
+  focusSampleId.value = sampleId
+  focusFeedbackId.value = positiveIntQuery(route?.query?.feedback_id)
+  try {
+    const sample = await getGoldenSample(sampleId)
+    if (!sample) throw new Error('empty sample')
+    activeTab.value = 'all'
+    if (!allItems.value.some(item => Number(item.id) === sampleId)) {
+      try {
+        await loadAll()
+      } catch {
+        /* 列表加载失败不阻断按 id 打开详情 */
+      }
+    }
+    await openDetail(sample)
+  } catch (error: any) {
+    ElMessage.warning('定位样本失败：' + errorDetail(error))
+  }
+}
+
+function onMountedLoad() {
+  void refresh()
+  void locateSampleFromQuery()
+}
 
 const createVisible = ref(false)
 /** 非 null 表示弹窗处于「编辑已失效样本」模式。表单状态、校验、预填全部封在
@@ -863,6 +1106,7 @@ async function loadMine() {
   })
   mineItems.value = data.items
   mineTotal.value = data.total
+  loadedTabs.mine = Date.now()
   if (data.snapshot_at) snapshotAt.value = data.snapshot_at
 }
 
@@ -874,6 +1118,7 @@ async function loadPending() {
   })
   pending.value = data.items
   pendingTotal.value = data.total
+  loadedTabs.pending = Date.now()
   if (data.snapshot_at) snapshotAt.value = data.snapshot_at
 }
 
@@ -886,6 +1131,7 @@ async function loadRecheck() {
   })
   recheck.value = data.items
   recheckTotal.value = data.total
+  loadedTabs.recheck = Date.now()
   if (data.snapshot_at) snapshotAt.value = data.snapshot_at
 }
 
@@ -898,6 +1144,7 @@ async function loadAll() {
   })
   allItems.value = data.items
   allTotal.value = data.total
+  loadedTabs.all = Date.now()
   if (data.snapshot_at) snapshotAt.value = data.snapshot_at
 }
 
@@ -916,12 +1163,14 @@ async function searchNow() {
   pendingPage.value = 1
   recheckPage.value = 1
   allPage.value = 1
+  // 关键词是所有页签共享的筛选，其他页签缓存随即失效，切到时再取数。
+  loadedTabs.mine = 0
+  loadedTabs.pending = 0
+  loadedTabs.recheck = 0
+  loadedTabs.all = 0
   loading.value = true
   try {
-    if (activeTab.value === 'mine') await loadMine()
-    else if (activeTab.value === 'pending') await loadPending()
-    else if (activeTab.value === 'recheck') await loadRecheck()
-    else await loadAll()
+    await loadCurrentTab()
   } catch (error: any) {
     ElMessage.error('搜索失败：' + (error?.response?.data?.detail || error?.message || '未知错误'))
   } finally {
@@ -936,23 +1185,25 @@ watch(keyword, () => {
   searchTimer = window.setTimeout(() => searchNow(), 1000)
 })
 
-async function reloadAll() {
-  loading.value = true
-  try {
-    await Promise.all([loadMine(), loadPending(), loadRecheck()])
-    if (activeTab.value === 'all') await loadAll()
-  } catch (error) {
-    ElMessage.error('加载失败')
-  } finally {
-    loading.value = false
-  }
+async function loadCurrentTab(): Promise<void> {
+  if (activeTab.value === 'mine') await loadMine()
+  else if (activeTab.value === 'pending') await loadPending()
+  else if (activeTab.value === 'recheck') await loadRecheck()
+  else await loadAll()
 }
 
-/** 刷新：保留四个列表各自的页码、每页条数与状态筛选，只重拉数据。 */
+/**
+ * 刷新当前页签与健康摘要：保留各页签的页码/条数/状态筛选。
+ * 其余页签不是每次刷新都请求，只标记缓存失效，切过去时再取数。
+ */
 async function refresh() {
   loading.value = true
   try {
-    await Promise.all([loadMine(), loadPending(), loadRecheck(), loadAll()])
+    await loadCurrentTab()
+    // 样本变更可能影响待办数量：其他列表缓存失效但延后到切换页签时再拉取
+    for (const tab of ['mine', 'pending', 'recheck', 'all'] as QualityTab[]) {
+      if (tab !== activeTab.value) loadedTabs[tab] = 0
+    }
     // 体检条随数据一起刷新：样本变了覆盖率就变了，两边不能不同步
     void loadHealth()
   } catch (error: any) {
@@ -963,10 +1214,15 @@ async function refresh() {
 }
 
 function onTabChange(name: string) {
-  if (name === 'mine') loadMine()
-  else if (name === 'pending') loadPending()
-  else if (name === 'recheck') loadRecheck()
-  else loadAll()
+  const tab = name as QualityTab
+  // 已加载的页签直接展示其缓存；点击顶部刷新才强制重拉当前页签。
+  if (loadedTabs[tab]) return
+  loading.value = true
+  void loadCurrentTab()
+    .catch((error: any) => {
+      ElMessage.error('加载失败：' + (error?.response?.data?.detail || error?.message || '未知错误'))
+    })
+    .finally(() => { loading.value = false })
 }
 
 function onStatusChange() {
@@ -1259,7 +1515,7 @@ function onDetailClosed() {
   snapshot.value = null
 }
 
-onMounted(refresh)
+onMounted(onMountedLoad)
 onBeforeUnmount(() => {
   if (searchTimer) window.clearTimeout(searchTimer)
 })
@@ -1599,4 +1855,27 @@ onBeforeUnmount(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}</style>
+}
+
+/* 导出范围确认弹窗 */
+.export-dialog-body { display: flex; flex-direction: column; gap: 14px; }
+.export-hint { margin: 0; font-size: 13px; line-height: 1.6; color: var(--chat-sidebar-section, #909399); }
+.export-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.export-label { flex: 0 0 68px; font-size: 13px; font-weight: 600; color: var(--chat-layout-text, #303133); }
+.export-value { font-size: 13px; line-height: 1.5; color: var(--chat-sidebar-nav-text, #606266); }
+.export-scope-note { padding: 8px 10px; border-radius: 6px; font-size: 12px; line-height: 1.6; background: var(--adm-page-bg, #f5f7fa); color: var(--chat-sidebar-nav-text, #606266); word-break: break-word; }
+.export-options { display: flex; flex-wrap: wrap; gap: 8px 18px; padding-top: 2px; }
+.export-error { margin: 0; padding: 8px 10px; border-radius: 6px; font-size: 13px; line-height: 1.5; color: #f56c6c; background: #fef0f0; word-break: break-word; }
+.focus-sample-banner {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  margin-bottom: 10px; padding: 8px 12px; border-radius: 6px; font-size: 13px; line-height: 1.6;
+  color: var(--el-color-primary); background: var(--el-color-primary-light-9, #ecf5ff);
+}
+.source-type-text { margin-left: 6px; font-size: 12px; color: var(--chat-sidebar-section, #909399); }
+.return-feedback-btn { margin-left: 10px; }
+.quality-table-wrap :deep(.row-focus-sample td.el-table__cell) { background: var(--el-color-primary-light-9, #ecf5ff) !important; }
+.quality-table-wrap :deep(.row-focus-sample td.el-table__cell:first-child) { box-shadow: inset 3px 0 0 var(--el-color-primary); }
+@media (max-width: 600px) {
+  .export-label { flex-basis: 100%; }
+}
+</style>

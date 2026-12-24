@@ -68,7 +68,23 @@ export interface FormatPreview {
   template: any
 }
 
-export interface KnowledgeDoc {
+/**
+ * 知识文档索引状态（M2）：
+ * - pending   待索引（内容已入库，尚未完成向量索引）
+ * - indexed   已生效（可被检索）
+ * - failed    索引失败（index_error 为脱敏原因，可重试）
+ * - null      历史/种子文档没有状态记录（不算失败，也不承诺可检索）
+ */
+export type KnowledgeIndexState = 'pending' | 'indexed' | 'failed'
+
+export interface KnowledgeIndexStatus {
+  index_state?: KnowledgeIndexState | string | null
+  index_error?: string | null
+  index_attempts?: number
+  index_updated_at?: string | null
+}
+
+export interface KnowledgeDoc extends KnowledgeIndexStatus {
   id: number
   title: string
   content: string
@@ -80,6 +96,55 @@ export interface KnowledgeDoc {
   issues?: KnowledgeIssue[]
   suggested_keywords?: string[]
   created_at: string
+}
+
+/** 索引待办 / 失败条目（GET /knowledge/index-issues） */
+export interface KnowledgeIndexIssue extends KnowledgeIndexStatus {
+  doc_id: number
+  title: string
+  doc_type: string
+  status?: string | null
+}
+
+export interface KnowledgeIndexIssuesResponse {
+  items: KnowledgeIndexIssue[]
+  total: number
+  page: number
+  page_size: number
+  /** 全局计数，不受 state 过滤影响 */
+  counts: { pending: number; failed: number; indexed: number }
+}
+
+/** 重试索引结果（POST /knowledge/{doc_id}/index/retry，同步返回最终状态） */
+export interface KnowledgeIndexRetryResponse extends KnowledgeIndexStatus {
+  ok: boolean
+  doc_id: number
+  index_state?: KnowledgeIndexState | string | null
+  index_error?: string | null
+  index_attempts?: number
+  index_updated_at?: string | null
+}
+
+/** 取单篇知识文档（含索引状态字段 index_state / index_error / index_attempts / index_updated_at）。 */
+export async function getKnowledgeIndex(docId: number): Promise<KnowledgeDoc> {
+  const { data } = await client.get(`/knowledge/${docId}`)
+  return data
+}
+
+/** 管理员索引待办/失败列表；state 省略时返回 pending + failed。 */
+export async function listKnowledgeIndexIssues(params: {
+  state?: 'failed' | 'pending'
+  page?: number
+  page_size?: number
+} = {}): Promise<KnowledgeIndexIssuesResponse> {
+  const { data } = await client.get('/knowledge/index-issues', { params })
+  return data
+}
+
+/** 同步重试索引：HTTP 200 时仍需按返回的 ok / index_state 判断是否成功（失败时 ok=false, index_state='failed'）。 */
+export async function retryKnowledgeIndex(docId: number): Promise<KnowledgeIndexRetryResponse> {
+  const { data } = await client.post(`/knowledge/${docId}/index/retry`)
+  return data
 }
 
 export const knowledgeApi = {
