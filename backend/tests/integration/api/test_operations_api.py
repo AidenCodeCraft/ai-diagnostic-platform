@@ -203,7 +203,6 @@ def test_overview_endpoint_shape_model_filter_and_auth(ops_api):
         "models",
         "daily",
         "alerts",
-        "mock",
     }
     assert data["window_days"] == 7
     assert str(data["generated_at"]).endswith("Z")
@@ -264,11 +263,10 @@ def test_overview_endpoint_shape_model_filter_and_auth(ops_api):
     assert len(data["daily"]) == 7
     assert data["daily"][-1]["sessions"] == 2
     assert set(data["daily"][-1]) == {"date", "sessions", "answers", "helpful", "not_helpful"}
-    assert data["mock"]["active"] is True
-    assert data["mock"]["token"] == 20
-    assert data["mock"]["sessions"] == 1
+    assert "mock" not in data
     alerts = {item["key"]: item for item in data["alerts"]}
-    assert alerts["mock_mode"]["severity"] == "high"
+    assert "mock_mode" not in alerts
+    assert "mock_activity" not in alerts
     assert alerts["knowledge_zero_hit"]["severity"] == "medium"  # 0.5 不是 >0.5
     for alert in data["alerts"]:
         assert set(alert) == {"key", "severity", "title", "hint", "count", "route"}
@@ -289,8 +287,9 @@ def test_overview_endpoint_shape_model_filter_and_auth(ops_api):
     assert filtered["knowledge"]["zero_hit_questions"] == 0
     # deepseek-chat 仍有一条命中候选的轨迹 → 0 次零命中 / 1 条轨迹
     assert filtered["knowledge"]["zero_hit_rate"] == 0.0
-    # model 过滤同样作用于 mock 活动明细：deepseek-chat 过滤下 mock 的 "mock" token 不计入
-    assert filtered["mock"]["token"] == 0
+    # 历史 Mock 数据仍不进入正式模型或筛选结果
+    assert "mock" not in filtered
+    assert all(item["model"] != "mock" for item in filtered["models"])
 
     # 可选 /models 接口
     resp = client.get("/admin/operations/models", params={"days": 30})

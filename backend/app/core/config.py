@@ -1,5 +1,11 @@
+import logging
+import os
+
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+logger = logging.getLogger(__name__)
 
 
 class Settings(BaseSettings):
@@ -38,10 +44,8 @@ class Settings(BaseSettings):
     KNOWLEDGE_TEMPLATE_FILE: str = "data/raw/knowledge_template_overrides.json"
 
     # ── LLM ─────────────────────────────────────────────────
-    LLM_PROVIDER: str = "mock"
-    # 实验流量总开关（安全默认关闭）：false 时管理员也不能启用实验自动线上分流，
-    # 仅允许离线实验（创建/运行/结果查看/对比）与显式采纳默认路由。
-    EXPERIMENT_TRAFFIC_ENABLED: bool = False
+    # 不设演示默认值：真实模型由后台模型配置或显式部署环境提供
+    LLM_PROVIDER: str = ""
     DEEPSEEK_API_KEY: str = ""
     DEEPSEEK_BASE_URL: str = "https://api.deepseek.com/v1/chat/completions"
     DEEPSEEK_MODEL: str = "deepseek-chat"
@@ -126,6 +130,15 @@ class Settings(BaseSettings):
     # 快照本地回退目录（MinIO 不可用时用；单机开发无需对象存储即可跑通）
     SNAPSHOT_DIR: str = "data/replay_snapshots"
 
+    # ── Mobile Handoff（手机现场采集 → 电脑继续；内部试点，冻结新增能力） ──
+    # 草稿包含摘要/OCR/元数据，一次性领取码只保存加盐慢哈希。以下值由服务层
+    # 在每次调用时读取环境变量并校验；非法/越界值记 warning 后回落安全默认值。
+    MOBILE_HANDOFF_TTL_SECONDS: int = 900          # 有效期（秒）：1..86400，默认 15 分钟
+    MOBILE_HANDOFF_CODE_LENGTH: int = 6            # 数字领取码位数：6..12
+    MOBILE_HANDOFF_MAX_ATTEMPTS: int = 5           # 单张最大错码次数：1..20，达到后锁死需撤销重发
+    # 终态（claimed/revoked/expired）记录自终态时间起的保留期（秒）：0..31536000，默认 7 天
+    MOBILE_HANDOFF_RETAIN_SECONDS: int = 604800
+
     # ── Security ─────────────────────────────────────────────
     SECRET_KEY: str = "CHANGE_ME_IN_PRODUCTION_GENERATE_RANDOM_64_CHAR"
     # JWT 签名密钥：无默认值；缺失/弱值会让认证服务启动失败。
@@ -143,7 +156,7 @@ class Settings(BaseSettings):
     @field_validator("DEBUG", "MILVUS_ENABLED", "MINIO_ENABLED", "OLLAMA_ENABLED",
                      "MINIO_SECURE", "RATE_LIMIT_ENABLED", "LOG_DESENSITIZE_ENABLED",
                      "PROMETHEUS_METRICS_ENABLED", "EMBEDDING_HASH_FALLBACK",
-                     "KNOWLEDGE_INDEX_ASYNC", "EXPERIMENT_TRAFFIC_ENABLED", mode="before")
+                     "KNOWLEDGE_INDEX_ASYNC", mode="before")
     @classmethod
     def parse_bool(cls, v: object) -> bool:
         if isinstance(v, bool):
@@ -167,6 +180,51 @@ class Settings(BaseSettings):
         if isinstance(v, float):
             return int(v)
         return int(bool(v))
+
+    @field_validator("MOBILE_HANDOFF_TTL_SECONDS", "MOBILE_HANDOFF_CODE_LENGTH",
+                     "MOBILE_HANDOFF_MAX_ATTEMPTS", "MOBILE_HANDOFF_RETAIN_SECONDS",
+                     mode="before")
+    @classmethod
+    def parse_mobile_handoff_int(cls, v: object, info) -> int:
+        # 配置笔误不应让整个服务起不来：与服务层运行时读取共用同一套回落规则。
+        return _bounded_mobile_handoff_int(info.field_name, v)
+
+
+# 取值边界：默认值直接引用 Settings 字段默认值，避免两处维护漂移。
+MOBILE_HANDOFF_LIMITS = {
+    "MOBILE_HANDOFF_TTL_SECONDS": (1, 86400),
+    "MOBILE_HANDOFF_CODE_LENGTH": (6, 12),
+    "MOBILE_HANDOFF_MAX_ATTEMPTS": (1, 20),
+    "MOBILE_HANDOFF_RETAIN_SECONDS": (0, 365 * 86400),
+}
+
+
+def _bounded_mobile_handoff_int(name: str, raw: object) -> int:
+    default = int(Settings.model_fields[name].default)
+    minimum, maximum = MOBILE_HANDOFF_LIMITS[name]
+    if raw is None or not str(raw).strip():
+        return default
+    try:
+        value = int(str(raw).strip())
+    except (TypeError, ValueError):
+        logger.warning("[mobile-handoff] %s=%r 非法，使用默认值 %s", name, raw, default)
+        return default
+    if value < minimum or value > maximum:
+        logger.warning(
+            "[mobile-handoff] %s=%r 超出范围 [%s, %s]，使用默认值 %s",
+            name,
+            raw,
+            minimum,
+            maximum,
+            default,
+        )
+        return default
+    return value
+
+
+def mobile_handoff_env_int(name: str) -> int:
+    """按次读取并校验移动交接环境变量；非法/越界回落默认值。"""
+    return _bounded_mobile_handoff_int(name, os.getenv(name))
 
 
 settings = Settings()

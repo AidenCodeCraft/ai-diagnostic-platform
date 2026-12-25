@@ -2,9 +2,8 @@
   <teleport to="body">
     <div v-if="visible" class="menu-overlay" @click="$emit('close')"></div>
     <div v-if="visible" class="user-menu-popup">
-      <button @click="handleAction('download')">📥 下载客户端</button>
       <button @click="handleAction('settings')">⚙️ 设置</button>
-      <button @click="handleAction('help')">💬 帮助与反馈</button>
+      <button @click="handleAction('help')">❓ 帮助</button>
       <hr />
       <button class="danger" @click="handleAction('logout')">🚪 退出登录</button>
     </div>
@@ -16,10 +15,10 @@ defineProps<{ visible: boolean }>()
 
 const emit = defineEmits<{
   (e: 'close'): void
-  (e: 'action', action: 'download' | 'settings' | 'help' | 'logout'): void
+  (e: 'action', action: 'settings' | 'help' | 'logout'): void
 }>()
 
-function handleAction(action: 'download' | 'settings' | 'help' | 'logout') {
+function handleAction(action: 'settings' | 'help' | 'logout') {
   emit('action', action)
   emit('close')
 }

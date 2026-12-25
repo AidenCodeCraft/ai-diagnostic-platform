@@ -5,7 +5,7 @@
     </div>
 
     <!-- 工具条：搜索框 →（仅「全部样本」时）状态筛选 → 新增 → 刷新，按钮均为 primary 默认尺寸 -->
-    <div class="quality-toolbar">
+    <div v-if="activeTab !== 'attribution'" class="quality-toolbar">
       <el-input v-model="keyword" placeholder="搜索问题文本..." clearable style="width: 240px" @keyup.enter="searchNow"
         @clear="searchNow">
         <template #prefix><el-icon>
@@ -41,7 +41,7 @@
     </div>
 
     <!-- 体检条：把检查清单里的硬性项做成一眼可见的进度，不用翻文档对数字 -->
-    <div v-if="stats" class="quality-health">
+    <div v-if="activeTab !== 'attribution' && stats" class="quality-health">
       <div class="health-cell">
         <span class="health-label">已生效样本</span>
         <span class="health-value">{{ stats.approved }}<span class="health-sub">/ {{ stats.total }}</span></span>
@@ -381,6 +381,11 @@
           </el-pagination>
         </div>
       </el-tab-pane>
+
+      <!-- 失败归因：懒加载独立工作台，仅该页签激活时挂载，不参与黄金样本取数/导出 -->
+      <el-tab-pane label="失败归因" name="attribution">
+        <RegressionFailures v-if="activeTab === 'attribution'" embedded />
+      </el-tab-pane>
     </el-tabs>
 
     <!-- 新增 / 编辑黄金集：实现全部在独立组件里，本页只持有开关与回显数据 -->
@@ -613,7 +618,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search, ArrowDown } from '@element-plus/icons-vue'
@@ -653,14 +658,33 @@ import { useTableWidth } from '@/composables/useTableWidth'
 import AdminDetailDrawer from '@/components/admin/AdminDetailDrawer.vue'
 import GoldenSampleDialog from '@/components/admin/GoldenSampleDialog.vue'
 
-const activeTab = ref<'mine' | 'pending' | 'recheck' | 'all'>('mine')
+const RegressionFailures = defineAsyncComponent(() => import('./RegressionFailures.vue'))
+
+// ── 路由 query 定位：/admin/quality?sample_id=<id>&feedback_id=<原反馈数字 id> ──
+// 未安装路由（单测直接挂载）时为 undefined，所有使用处均可选链兜底
+const route = useRoute() as ReturnType<typeof useRoute> | undefined
+const router = useRouter() as ReturnType<typeof useRouter> | undefined
+
+type QualityTab = 'mine' | 'pending' | 'recheck' | 'all' | 'attribution'
+/** 只有这四个黄金样本页签参与列表取数；归因页签由 RegressionFailures 自行取数。 */
+type GoldenTab = Exclude<QualityTab, 'attribution'>
+const GOLDEN_TABS: GoldenTab[] = ['mine', 'pending', 'recheck', 'all']
+/** 直达链接 `/admin/quality?tab=attribution`；其余 query 或无参数仍默认「我创建」 */
+const activeTab = ref<QualityTab>(route?.query?.tab === 'attribution' ? 'attribution' : 'mine')
 const loading = ref(false)
 const statusFilter = ref<string | undefined>(undefined)
 /** 问题文本模糊搜索关键词（与对话内容页搜索框同一套交互） */
 const keyword = ref('')
-type QualityTab = 'mine' | 'pending' | 'recheck' | 'all'
 /** 0 表示尚未加载（或数据已失效），非 0 表示该页签已有可展示的缓存。 */
-const loadedTabs = reactive<Record<QualityTab, number>>({ mine: 0, pending: 0, recheck: 0, all: 0 })
+const loadedTabs = reactive<Record<GoldenTab, number>>({ mine: 0, pending: 0, recheck: 0, all: 0 })
+
+// 旧路由 /admin/regression-failures 重定向后 query.tab 才变成 attribution，需跟随切换
+watch(
+  () => route?.query?.tab,
+  (tab) => {
+    if (tab === 'attribution') activeTab.value = 'attribution'
+  },
+)
 
 /* 「我创建」页签的状态分类：统一用「我创建」（mine=true）向服务端取数，
  * 前端不按 submitted_by 再过滤，保证分页 total 与筛选口径都以后端为准。 */
@@ -706,6 +730,14 @@ async function loadHealth() {
   gate.value = gateResult.status === 'fulfilled' ? gateResult.value : null
 }
 
+/** 从归因直达页切回黄金页签时补拉一次体检条；正常入口仍由 mount 时的 refresh 负责。 */
+let healthRequested = false
+function ensureHealthLoaded() {
+  if (healthRequested) return
+  healthRequested = true
+  void loadHealth()
+}
+
 /** 覆盖率配色：达标记绿，不达标记橙（阈值按项目约定传入，避免各处口径不一） */
 function ratioClass(done: number, total: number, target: number): string {
   if (!total) return ''
@@ -742,28 +774,32 @@ const exportIncludeReview = ref(true)
 const exportError = ref('')
 
 const currentTabLabel = computed(() => ({
-  mine: '我创建', pending: '待我审核', recheck: '待复核', all: '全部样本',
+  mine: '我创建', pending: '待我审核', recheck: '待复核', all: '全部样本', attribution: '失败归因',
 }[activeTab.value]))
 const currentPageItems = computed<GoldenSample[]>(() => {
   if (activeTab.value === 'mine') return mineItems.value
   if (activeTab.value === 'pending') return pending.value
   if (activeTab.value === 'recheck') return recheck.value
-  return allItems.value
+  if (activeTab.value === 'all') return allItems.value
+  return []
 })
 const currentListTotal = computed(() => {
   if (activeTab.value === 'mine') return mineTotal.value
   if (activeTab.value === 'pending') return pendingTotal.value
   if (activeTab.value === 'recheck') return recheckTotal.value
-  return allTotal.value
+  if (activeTab.value === 'all') return allTotal.value
+  return 0
 })
 const exportStatusSummary = computed(() => {
   if (activeTab.value === 'mine') return mineStatusLabel.value || '全部状态'
   if (activeTab.value === 'pending') return '待我审核'
   if (activeTab.value === 'recheck') return '待复核'
-  return statusFilter.value ? `状态=${statusFilter.value}` : '全部状态'
+  if (activeTab.value === 'all') return statusFilter.value ? `状态=${statusFilter.value}` : '全部状态'
+  return ''
 })
 
 function openAdvancedExport() {
+  if (activeTab.value === 'attribution') return
   exportError.value = ''
   exportScope.value = 'page'
   exportDialogVisible.value = true
@@ -774,7 +810,7 @@ function exportFilename(format: string) {
 }
 
 async function confirmAdvancedExport() {
-  if (exporting.value) return
+  if (exporting.value || activeTab.value === 'attribution') return
   exportError.value = ''
   const pageIds = currentPageItems.value.map(item => item.id).filter((id): id is number => typeof id === 'number')
   if (exportScope.value === 'page' && pageIds.length === 0) {
@@ -822,6 +858,7 @@ async function confirmAdvancedExport() {
 }
 
 async function onExport(format: string) {
+  if (activeTab.value === 'attribution') return
   if (format === 'advanced') {
     openAdvancedExport()
     return
@@ -929,10 +966,6 @@ const current = ref<GoldenSample | null>(null)
 const reviews = ref<SampleReviewItem[]>([])
 const trace = ref<RetrievalTrace | null>(null)
 
-// ── 路由 query 定位：/admin/quality?sample_id=<id>&feedback_id=<原反馈数字 id> ──
-// 未安装路由（单测直接挂载）时为 undefined，所有使用处均可选链兜底
-const route = useRoute() as ReturnType<typeof useRoute> | undefined
-const router = useRouter() as ReturnType<typeof useRouter> | undefined
 const focusSampleId = ref<number | null>(null)
 const focusFeedbackId = ref<number | null>(null)
 
@@ -999,6 +1032,8 @@ async function locateSampleFromQuery() {
 }
 
 function onMountedLoad() {
+  // 归因页签由 RegressionFailures 自行加载，不碰黄金样本列表与体检条
+  if (activeTab.value === 'attribution') return
   void refresh()
   void locateSampleFromQuery()
 }
@@ -1164,6 +1199,7 @@ function pretty(value: unknown): string {
 
 /** 搜索：重置四个列表到第 1 页后只重拉当前 tab（关键词对所有 tab 生效）。 */
 async function searchNow() {
+  if (activeTab.value === 'attribution') return
   minePage.value = 1
   pendingPage.value = 1
   recheckPage.value = 1
@@ -1194,7 +1230,7 @@ async function loadCurrentTab(): Promise<void> {
   if (activeTab.value === 'mine') await loadMine()
   else if (activeTab.value === 'pending') await loadPending()
   else if (activeTab.value === 'recheck') await loadRecheck()
-  else await loadAll()
+  else if (activeTab.value === 'all') await loadAll()
 }
 
 /**
@@ -1202,14 +1238,16 @@ async function loadCurrentTab(): Promise<void> {
  * 其余页签不是每次刷新都请求，只标记缓存失效，切过去时再取数。
  */
 async function refresh() {
+  if (activeTab.value === 'attribution') return
   loading.value = true
   try {
     await loadCurrentTab()
     // 样本变更可能影响待办数量：其他列表缓存失效但延后到切换页签时再拉取
-    for (const tab of ['mine', 'pending', 'recheck', 'all'] as QualityTab[]) {
+    for (const tab of GOLDEN_TABS) {
       if (tab !== activeTab.value) loadedTabs[tab] = 0
     }
     // 体检条随数据一起刷新：样本变了覆盖率就变了，两边不能不同步
+    healthRequested = true
     void loadHealth()
   } catch (error: any) {
     ElMessage.error('刷新失败：' + (error?.response?.data?.detail || error?.message || '未知错误'))
@@ -1219,7 +1257,10 @@ async function refresh() {
 }
 
 function onTabChange(name: string) {
-  const tab = name as QualityTab
+  // 归因页签由嵌入的 RegressionFailures 自己取数，不触发黄金样本加载
+  if (name === 'attribution') return
+  ensureHealthLoaded()
+  const tab = name as GoldenTab
   // 已加载的页签直接展示其缓存；点击顶部刷新才强制重拉当前页签。
   if (loadedTabs[tab]) return
   loading.value = true

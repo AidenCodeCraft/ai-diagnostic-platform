@@ -121,3 +121,86 @@ class TestDiagnosisPipeline:
         failure = {"status": "failed", "stage": "llm_analysis", "error": error_message}
         assert failure["status"] == "failed"
         assert failure["stage"] == "llm_analysis"
+
+
+class TestPipelineKnowledgeSearchMemo:
+    """真实 DiagnosisPipeline.run 路径上的请求级检索记忆化。"""
+
+    class _FakeKnowledge:
+        def __init__(self, *, fail_first: bool = False):
+            self.calls: list[tuple[str, int]] = []
+            self.fail_first = fail_first
+
+        def search(self, query: str, page_size: int = 5):
+            self.calls.append((query, page_size))
+            if self.fail_first and len(self.calls) == 1:
+                raise RuntimeError("transient knowledge search error")
+            return {
+                "items": [{
+                    "title": "USB 连接超时",
+                    "snippet": "检查 USB 连接状态",
+                    "relevance_score": 0.6,
+                }],
+            }
+
+    class _FakeParser:
+        def parse_structured(self, file_path: str):
+            return []
+
+    @staticmethod
+    def _make_pipeline(db_session, knowledge):
+        from app.services.diagnostics.diagnosis_pipeline import DiagnosisPipeline
+
+        pipeline = DiagnosisPipeline(db_session, model="mock")
+        pipeline.knowledge = knowledge
+        pipeline.parser = TestPipelineKnowledgeSearchMemo._FakeParser()
+        return pipeline
+
+    def test_real_run_reuses_normalized_query_across_knowledge_first_and_search(
+        self, db_session, tmp_path, monkeypatch
+    ):
+        from app.services.diagnostics.diagnosis_pipeline import LLMService
+
+        log_file = tmp_path / "diagnosis.log"
+        log_file.write_text("boot ok\nusb timeout\n", encoding="utf-8")
+        knowledge = self._FakeKnowledge()
+        pipeline = self._make_pipeline(db_session, knowledge)
+        llm_generate = MagicMock()
+        monkeypatch.setattr(LLMService, "generate_summary", llm_generate)
+
+        result = pipeline.run(str(log_file), user_query="  USB 连接超时  ")
+
+        # 知识优先与后续 Stage 3 使用规范化后相同的 (query, page_size)，
+        # 整个真实 run 只检索一次；无诊断证据时仍不调用 LLM。
+        assert knowledge.calls == [("USB 连接超时", 5)]
+        assert result["support_missing"] is True
+        assert result["knowledge_hits"] == 1
+        llm_generate.assert_not_called()
+
+        # 同一实例下一次 run 是新请求作用域，不能复用上次结果。
+        pipeline.run(str(log_file), user_query="  USB 连接超时  ")
+        assert len(knowledge.calls) == 2
+
+        # 另一个实例同样不能共享。
+        other_pipeline = self._make_pipeline(db_session, knowledge)
+        other_pipeline.run(str(log_file), user_query="USB 连接超时")
+        assert len(knowledge.calls) == 3
+
+    def test_transient_search_failure_is_not_cached_and_retried_in_same_run(
+        self, db_session, tmp_path, monkeypatch
+    ):
+        from app.services.diagnostics.diagnosis_pipeline import LLMService
+
+        log_file = tmp_path / "retry.log"
+        log_file.write_text("boot ok\nusb timeout\n", encoding="utf-8")
+        knowledge = self._FakeKnowledge(fail_first=True)
+        pipeline = self._make_pipeline(db_session, knowledge)
+        llm_generate = MagicMock()
+        monkeypatch.setattr(LLMService, "generate_summary", llm_generate)
+
+        result = pipeline.run(str(log_file), user_query="USB 连接超时")
+
+        assert knowledge.calls == [("USB 连接超时", 5), ("USB 连接超时", 5)]
+        assert result["support_missing"] is True
+        assert result["knowledge_hits"] == 1
+        llm_generate.assert_not_called()

@@ -358,3 +358,6 @@ __all__ = [
     "ingest_prepare", "ingest_parse", "ingest_template", "ingest_compress",
     "ingest_finalize", "enqueue_pipeline", "EMBED_QUEUE",
 ]
+
+# 让 Celery autodiscover 一并注册移动交接保留期清理维护任务（maintenance.*）。
+from app.worker import mobile_handoff_tasks  # noqa: E402,F401

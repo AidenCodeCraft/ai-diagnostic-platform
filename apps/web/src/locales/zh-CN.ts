@@ -38,9 +38,8 @@ export default {
 
   // 用户菜单
   userMenu: {
-    downloadClient: '下载客户端',
     settings: '设置',
-    helpAndFeedback: '帮助与反馈',
+    help: '帮助',
     logout: '退出登录',
     changePassword: '修改密码',
     clearData: '清除所有对话数据',
@@ -273,13 +272,9 @@ export default {
 
   // 帮助
   help: {
-    title: '帮助与反馈',
+    title: '帮助',
     faq: '常见问题',
-    feedback: '意见反馈',
     aboutUs: '关于我们',
-    feedbackDesc: '我们非常重视您的反馈。如有任何建议、问题或功能需求，请通过以下方式联系我们：',
-    email: '邮箱',
-    community: '反馈社区',
     aboutDesc: '一款面向嵌入式开发、测试验证和技术支持团队的 AI 智能故障诊断平台。',
     techStack: '技术栈',
     faq1Q: '如何使用本平台进行日志诊断？',
@@ -292,20 +287,6 @@ export default {
     faq4A: '在左侧边栏点击"知识库"进入知识库管理页面，您可以创建笔记、上传手册/FAQ/数据手册等文档。系统会自动对文档进行分块和向量索引，支持混合搜索。',
     faq5Q: '对话历史会保存多久？',
     faq5A: '对话历史会持久化存储在服务器数据库中，您可以随时查看历史对话。在设置中可以选择清除对话数据。',
-  },
-
-  // 下载
-  download: {
-    title: '下载客户端',
-    subtitle: '选择适合您的平台，随时随地使用 AI Diagnostic Platform',
-    desktop: '桌面客户端',
-    desktopDesc: '适用于 Windows、macOS、Linux',
-    mobile: '移动客户端',
-    mobileDesc: '适用于 iOS、Android',
-    comingSoon: '即将推出',
-    webHint: '您也可以直接使用',
-    webVersion: '网页版',
-    noInstall: '，无需下载安装。',
   },
 
   // 错误

@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from typing import Any, Dict, List, Optional, Type
 
 from app.core.config import settings
@@ -39,6 +40,96 @@ def _get_model_config(model_name: str) -> Optional[Dict[str, Any]]:
     return None
 
 
+class ModelConfigurationError(RuntimeError):
+    """用户可读的模型配置错误，不再静默回退到 Mock 演示模型。"""
+
+
+def is_mock_model_identifier(value: Any) -> bool:
+    """判断提供方/模型标识是否属于 Mock 演示模型。"""
+    text = str(value or "").strip().lower()
+    if not text:
+        return False
+    return text in {"mock", "mock-provider", "mock-proxy"} or any(
+        token in {"mock", "demo", "fake"} for token in re.split(r"[^a-z0-9]+", text) if token
+    )
+
+
+def _internal_mock_runtime() -> bool:
+    """Mock 仅保留给 pytest 内部单测/显式本地开发开关，不是用户可选模型。"""
+    return bool(os.getenv("PYTEST_CURRENT_TEST")) or str(
+        os.getenv("LLM_ALLOW_MOCK_FALLBACK", "")
+    ).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def configured_model_entries() -> List[Dict[str, Any]]:
+    """返回后台保存的真实模型配置（过滤 Mock 等演示项）。"""
+    cfg = _load_admin_config()
+    llm = cfg.get("llm") if isinstance(cfg, dict) else None
+    if not isinstance(llm, dict):
+        return []
+    raw_models = llm.get("models")
+    if isinstance(raw_models, list):
+        entries = [dict(item) for item in raw_models if isinstance(item, dict)]
+    elif llm.get("model") and llm.get("provider"):
+        entries = [{
+            "name": llm.get("name") or llm.get("model"),
+            "provider": llm.get("provider"),
+            "model": llm.get("model"),
+            "isDefault": True,
+            "legacy": True,
+        }]
+    else:
+        entries = []
+    return [
+        item for item in entries
+        if str(item.get("model") or "").strip()
+        and not is_mock_model_identifier(item.get("provider"))
+        and not is_mock_model_identifier(item.get("model"))
+    ]
+
+
+def resolve_user_chat_model(requested: Optional[str] = None) -> str:
+    """解析用户会话/分析实际使用的模型，绝不把 Mock 当作可用选项。
+
+    pytest 内部仍返回 mock 以隔离外部模型依赖；非测试运行时必须命中
+    后台保存的真实模型或显式配置的真实环境默认模型。
+    """
+    clean = str(requested or "").strip()
+    if _internal_mock_runtime():
+        return clean or "mock"
+    if is_mock_model_identifier(clean):
+        raise ModelConfigurationError("Mock 演示模型已下线，请配置并选择真实可用的大模型。")
+
+    entries = configured_model_entries()
+    values = [str(item.get("model") or "").strip() for item in entries]
+    if clean:
+        if clean in values:
+            return clean
+        runtime = str(settings.LLM_PROVIDER or "").strip()
+        if not entries and runtime and not is_mock_model_identifier(runtime):
+            runtime_default = (
+                str(settings.DEEPSEEK_MODEL or "deepseek-chat").strip()
+                if runtime == "deepseek" else runtime
+            )
+            if clean == runtime_default or (
+                runtime == "deepseek" and clean == "deepseek-chat"
+            ):
+                return clean
+        raise ModelConfigurationError(f"模型「{clean}」未配置或不可用，请从后台已配置模型中选择。")
+
+    if entries:
+        preferred = next((item for item in entries if bool(item.get("isDefault"))), entries[0])
+        return str(preferred.get("model") or "").strip()
+
+    runtime = str(settings.LLM_PROVIDER or "").strip()
+    if runtime and not is_mock_model_identifier(runtime):
+        if runtime == "deepseek":
+            return str(settings.DEEPSEEK_MODEL or "deepseek-chat").strip()
+        if runtime == "openai_compatible" or runtime.startswith("deepseek"):
+            return runtime
+    raise ModelConfigurationError("尚未配置真实可用的大模型，请联系管理员在后台完成模型配置。")
+
+
 class ProviderRegistry:
     """Registry of available LLM providers with model-name routing.
 
@@ -46,7 +137,7 @@ class ProviderRegistry:
     1. Exact match in PROVIDER_MAP (canonical provider names)
     2. Look up in admin config models list → use the model's `provider` field
     3. Prefix match (e.g. "deepseek-*" → DeepSeekProvider)
-    4. Fallback to MockProvider
+    4. 未配置/未知模型报错；仅 pytest 内部运行时允许 Mock 兜底
 
     Adding a model in the admin panel is automatically picked up
     by step 2 — no code changes needed.
@@ -78,45 +169,43 @@ class ProviderRegistry:
         Reads per-model config (api_key, base_url, etc.) from the
         admin system_config.json when available.
         """
-        selected = provider_or_model or settings.LLM_PROVIDER
+        selected = str(provider_or_model or settings.LLM_PROVIDER or "").strip()
+        if not selected and _internal_mock_runtime():
+            selected = "mock"
+        if is_mock_model_identifier(selected):
+            if _internal_mock_runtime():
+                return MockProvider(model=selected or "mock")
+            raise ModelConfigurationError(
+                "Mock 演示模型已下线，请配置并选择真实可用的大模型。"
+            )
 
         # 1. Exact canonical name match
         provider_cls = self.providers.get(selected)
         if provider_cls:
-            return self._finalize(self._instantiate(provider_cls), selected)
+            return self._instantiate(provider_cls)
 
         # 2. Admin config models list lookup — fully dynamic
         model_cfg = _get_model_config(selected)
         if model_cfg:
-            provider_name = model_cfg.get("provider", "")
+            provider_name = str(model_cfg.get("provider") or "").strip()
+            if is_mock_model_identifier(provider_name) or is_mock_model_identifier(model_cfg.get("model")):
+                if _internal_mock_runtime():
+                    return MockProvider(model=selected)
+                raise ModelConfigurationError(
+                    "Mock 演示模型已下线，请配置并选择真实可用的大模型。"
+                )
             provider_cls = self.providers.get(provider_name)
             if provider_cls:
-                return self._finalize(
-                    self._instantiate(provider_cls, model_cfg=model_cfg), selected,
-                )
+                return self._instantiate(provider_cls, model_cfg=model_cfg)
             # provider field points to an unknown provider → try prefix
-            return self._finalize(
-                self._resolve_by_prefix(selected, model_cfg), selected,
-            )
+            return self._resolve_by_prefix(selected, model_cfg)
 
         # 3. Prefix heuristic
-        return self._finalize(self._resolve_by_prefix(selected), selected)
+        return self._resolve_by_prefix(selected)
 
     # ------------------------------------------------------------------
     # Internal
     # ------------------------------------------------------------------
-
-    def _finalize(self, provider: BaseProvider, selected: str) -> BaseProvider:
-        """生产环境解析到 mock 时持续告警（不改变路由、不硬禁用）。"""
-        resolved_name = str(getattr(provider, "name", "") or "").lower()
-        environment = os.getenv("ENVIRONMENT", "").strip().lower()
-        if environment == "production" and resolved_name == "mock":
-            logger.warning(
-                "LLM_PROVIDER resolved to mock in production (requested=%r, resolved=%r); "
-                "mock is non-real demo output, configure a real LLM model/provider.",
-                selected, resolved_name,
-            )
-        return provider
 
     def _resolve_by_prefix(
         self, selected: str, model_cfg: Optional[Dict[str, Any]] = None,
@@ -124,8 +213,11 @@ class ProviderRegistry:
         """Fallback routing by model name prefix."""
         if selected.startswith("deepseek"):
             return self._instantiate(DeepSeekProvider, model_cfg=model_cfg, model=selected)
-        # Unknown → safe fallback
-        return self._instantiate(MockProvider, model=selected)
+        if _internal_mock_runtime():
+            return MockProvider(model=selected or "mock")
+        raise ModelConfigurationError(
+            f"模型「{selected or '未配置'}」不可用，请在后台配置并选择真实模型。"
+        )
 
     def _instantiate(
         self,

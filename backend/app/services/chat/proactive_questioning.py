@@ -12,7 +12,6 @@
 from __future__ import annotations
 
 import re
-import threading
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Dict, List, Optional, Set, Tuple
@@ -409,8 +408,12 @@ class ProactiveQuestioning:
         self,
         user_query: str,
         conversation_history: List[Dict[str, str]],
+        model: Optional[str] = None,
     ) -> Dict[str, Any]:
         """使用 LLM 进行增强的缺失信息分析。
+
+        ``model`` 由调用方显式传入时应使用实际解析后的模型；未传入时走
+        ``resolve_user_chat_model`` 的统一路由，不硬编码供应商或模型。
 
         Returns:
             {
@@ -421,9 +424,9 @@ class ProactiveQuestioning:
             }
         """
         try:
-            from app.services.knowledge.provider_registry import ProviderRegistry
+            from app.services.inference import resolve_model_target
 
-            provider = ProviderRegistry().get_provider("deepseek")
+            _, _, provider = resolve_model_target(model)
             prompt = self._build_llm_analysis_prompt(user_query, conversation_history)
             response = provider.chat([{"role": "user", "content": prompt}])
             return self._parse_llm_analysis_response(response)
@@ -681,8 +684,12 @@ def check_and_generate_proactive_questions(
 def analyze_and_ask_with_llm(
     user_query: str,
     conversation_history: List[Dict[str, str]],
+    model: Optional[str] = None,
 ) -> Dict[str, Any]:
     """LLM 增强版本的追问分析 + 生成。
+
+    该 helper 仅供显式调用；诊断/聊天主链只使用确定性规则追问。传入
+    ``model`` 时沿用调用方实际模型，否则由统一路由解析。
 
     Returns:
         {
@@ -695,26 +702,14 @@ def analyze_and_ask_with_llm(
     """
     pq = ProactiveQuestioning()
 
-    result: Dict[str, Any] = {}
-
-    def _run() -> None:
-        try:
-            result["analysis"] = pq.analyze_with_llm(
-                user_query, conversation_history,
-            )
-        except Exception as exc:  # noqa: BLE001 - fallback below
-            result["error"] = exc
-
-    thread = threading.Thread(target=_run, daemon=True)
-    thread.start()
-    thread.join(3.0)
-
-    if thread.is_alive() or "analysis" not in result:
+    try:
+        analysis = pq.analyze_with_llm(
+            user_query, conversation_history, model=model,
+        )
+    except Exception:  # noqa: BLE001 - fallback below
         analysis = pq._keyword_fallback_analysis(
             user_query, conversation_history,
         )
-    else:
-        analysis = result["analysis"]
 
     missing_types = analysis.get("missing_info_types", [])
     expertise = UserExpertiseLevel(analysis.get("user_expertise", "intermediate"))

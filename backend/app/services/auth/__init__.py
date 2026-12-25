@@ -1,5 +1,4 @@
 from app.services.auth.auth_service import AuthService
-from app.services.auth.api_key_service import ApiKeyService
 from app.services.auth.permission_service import (
     ACTIONS,
     MODULES,
@@ -16,7 +15,6 @@ from app.services.auth.permission_service import (
 
 __all__ = [
     "AuthService",
-    "ApiKeyService",
     "ACTIONS",
     "MODULES",
     "ROLE_DEFAULT_PERMISSIONS",

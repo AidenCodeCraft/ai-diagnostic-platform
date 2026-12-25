@@ -53,12 +53,9 @@
     <SettingsDialog :visible="showSettings" :userName="userName" @close="showSettings = false"
       @changePassword="changePwd" @clearData="clearData" />
 
-    <!-- 帮助与反馈弹窗 -->
+    <!-- 帮助弹窗 -->
     <HelpDialog :visible="showHelp" @close="showHelp = false" />
     <GoldenSampleDialog v-model="annotateVisible" :question="annotateQuestion" :session-id="currentChatId" />
-
-    <!-- 下载客户端弹窗 -->
-    <DownloadDialog :visible="showDownload" @close="showDownload = false" />
 
     <!-- 用户侧工作区入口：始终可见，不依赖侧栏是否折叠 -->
     <div v-if="isChatRoute" class="ux-toolbar" role="toolbar" aria-label="诊断工作区工具">
@@ -67,7 +64,7 @@
       <!-- 单一任务入口：诊断任务与上传队列统一收进“诊断中心”抽屉（队列页签复用 UploadQueuePanel） -->
       <button type="button" class="ux-tool-btn ux-tool-btn--task" data-testid="task-center-open" @click="taskCenterVisible = true">
         诊断中心
-        <span v-if="queueActiveCount > 0" class="ux-badge" data-testid="task-center-queue-badge" :title="`${queueActiveCount} 个上传队列项进行中`">队列 {{ queueActiveCount }}</span>
+        <span v-if="queueActiveCount > 0" class="ux-badge" data-testid="task-center-queue-badge" :title="`${queueActiveCount} 个本地上传项进行中（不计入诊断任务）`">本地上传 {{ queueActiveCount }}</span>
         <span v-if="taskActiveCount > 0" class="ux-badge ux-badge--active" data-testid="task-center-active-badge" :title="`${taskActiveCount} 个诊断任务进行中`">进行中 {{ taskActiveCount }}</span>
         <span v-if="taskUnreadCount > 0" class="ux-badge ux-badge--unread" data-testid="task-center-unread-badge" :title="`${taskUnreadCount} 个未读诊断任务`">未读 {{ taskUnreadCount }}</span>
       </button>
@@ -166,7 +163,6 @@ import { useRouter, useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import client from '@/api/client'
 import { chatApi, type ChatSource } from '@/api/chat'
-import { workspaceApi } from '@/api/workspace'
 import { appendVersion, snapshotVersion, applyVersion } from '@/utils/messageVersions'
 import { adminApi } from '@/api/admin'
 import {
@@ -175,7 +171,7 @@ import {
   type UploadPolicy,
 } from '@/api/uploadPolicy'
 import { useUserStore } from '@/stores/user'
-import { pollAnalysis } from '@/utils/analysisPoll'
+import { isAnalysisCancelledError, pollAnalysis } from '@/utils/analysisPoll'
 import { watchIngestProgress } from '@/utils/ingestProgress'
 import { getActiveChatId, setActiveChatId, removeActiveChatId } from '@/utils/sessionState'
 import { messageExportId } from '@/utils/targetExport'
@@ -187,7 +183,6 @@ import UserMenu from '@/components/common/UserMenu.vue'
 import SettingsDialog from '@/components/common/SettingsDialog.vue'
 import HelpDialog from '@/components/common/HelpDialog.vue'
 import GoldenSampleDialog from '@/components/common/GoldenSampleDialog.vue'
-import DownloadDialog from '@/components/common/DownloadDialog.vue'
 import BranchPanel from '@/components/common/BranchPanel.vue'
 import ScreenshotProofreadPanel from '@/components/chat/ux/ScreenshotProofreadPanel.vue'
 import FavoritesDrawer from '@/components/chat/ux/FavoritesDrawer.vue'
@@ -256,8 +251,163 @@ function setChatMessages(chatId: number, arr: any[]) { messagesByChat.set(chatId
 function setLoadingPhase(chatId: number, phase: LoadingPhase) { loadingPhases.set(chatId, phase) }
 /** 各对话进行中的流式请求控制器（用于停止生成） */
 const activeStreams = reactive(new Map<number, AbortController>())
+
+// ── 第四批：诊断报告的持久化判据与刷新后重跑 ────────────────────
+// 诊断报告消息刷新后内存 lastAnalysisByChat 映射为空，必须仅依据后端已持久化的
+// analysis_id / log_id（以及正文诊断标记）识别，避免重新生成误走普通聊天流。
+interface DiagnosticRunState { token: number; target: any; prev: any | null }
+const activeDiagnosticRuns = new Map<number, DiagnosticRunState>()
+let diagnosticRunSeq = 0
+
+function isDiagnosticMessage(msg: any): boolean {
+  if (!msg || msg.role !== 'assistant') return false
+  const analysisId = msg.analysisId ?? msg.analysis_id
+  const logId = msg.logId ?? msg.log_id
+  if (analysisId !== null && analysisId !== undefined && analysisId !== '' && Number(analysisId) > 0) return true
+  if (logId !== null && logId !== undefined && logId !== '' && Number(logId) > 0) return true
+  return /^##\s*(?:诊断报告|故障诊断)/m.test(String(msg.content || ''))
+}
+
+function diagnosticLogIdOf(msg: any): number | null {
+  const raw = msg?.logId ?? msg?.log_id
+  const id = Number(raw)
+  return raw !== null && raw !== undefined && raw !== '' && Number.isFinite(id) && id > 0 ? id : null
+}
+
+function diagnosticSnapshot(target: any) {
+  return {
+    status: target.status ?? 'ok',
+    errorMessage: target.errorMessage ?? '',
+    error_message: target.error_message ?? null,
+    content: target.content ?? '',
+    sources: target.sources,
+    model: target.model,
+    thinking: target.thinking ? { ...target.thinking } : target.thinking,
+    analysisId: target.analysisId ?? target.analysis_id ?? null,
+    logId: target.logId ?? target.log_id ?? null,
+  }
+}
+
+/** 使该会话进行中的诊断重跑/重试响应失效；停止时恢复占位前的报告，避免留下空白 pending 消息。 */
+function invalidateDiagnosticRuns(chatId: number, restore = false) {
+  const state = activeDiagnosticRuns.get(chatId)
+  activeDiagnosticRuns.delete(chatId)
+  if (!restore || !state?.prev) return
+  const { target, prev } = state
+  target.status = prev.status
+  target.errorMessage = prev.errorMessage
+  target.error_message = prev.error_message
+  target.content = prev.content
+  target.sources = prev.sources
+  target.model = prev.model
+  target.thinking = prev.thinking
+  if (target._dbId != null) {
+    chatApi.updateMessage(chatId, target._dbId, {
+      content: prev.content,
+      sources: prev.sources || [],
+      model: prev.model ?? null,
+      thinking: prev.thinking,
+      status: prev.status,
+      error_message: prev.errorMessage || '',
+      analysis_id: prev.analysisId,
+      log_id: prev.logId,
+    }).catch(() => { })
+  }
+}
+
+/**
+ * 诊断报告重跑（重新生成 / 失败重试共用）：沿用原 log_id 调用 /analyses/async（诊断任务端点），
+ * 保持 pending 占位、轮询进度、错误落库，并用会话级 run token 防止旧响应覆盖新结果。
+ */
+async function rerunDiagnosticMessage(chatId: number, msg: any, opts: { model?: string; userQuery?: string } = {}): Promise<void> {
+  const msgs = messagesByChat.get(chatId)
+  const idx = msgs && msg ? msgs.findIndex((m: any) => m === msg || (msg.id != null && m.id === msg.id)) : -1
+  const target: any = idx >= 0 ? msgs![idx] : msg
+  if (!target) return
+  const existing = activeDiagnosticRuns.get(chatId)
+  const runToken = ++diagnosticRunSeq
+  const state: DiagnosticRunState = { token: runToken, target, prev: existing?.prev ?? null }
+  activeDiagnosticRuns.set(chatId, state)
+  const isCurrent = () => activeDiagnosticRuns.get(chatId)?.token === runToken && activeDiagnosticRuns.get(chatId)?.target === target
+  const finishIdle = () => {
+    if (!isCurrent()) return
+    activeDiagnosticRuns.delete(chatId)
+    setSending(chatId, false)
+    setLoadingPhase(chatId, 'idle')
+  }
+  try {
+    let logId = diagnosticLogIdOf(target)
+    if (logId == null) {
+      const analysisId = Number(target.analysisId ?? target.analysis_id)
+      if (Number.isFinite(analysisId) && analysisId > 0) {
+        // 兼容仅有 analysis_id 的旧数据：向诊断任务端点解析原 log_id 后再重跑。
+        try {
+          const { data } = await chatApi.getAnalysis(analysisId)
+          if (!isCurrent()) return
+          const resolved = Number(data?.log_id ?? data?.logId)
+          if (Number.isFinite(resolved) && resolved > 0) {
+            logId = resolved
+            if (target.logId == null) target.logId = resolved
+          }
+        } catch {
+          if (!isCurrent()) return
+        }
+      }
+    }
+    if (logId == null) {
+      ElMessage.warning('缺少日志记录，无法重新生成诊断报告；请重新上传日志后再试')
+      finishIdle()
+      return
+    }
+    if (!isCurrent()) return
+
+    if (!state.prev) state.prev = diagnosticSnapshot(target)
+    setSending(chatId, true)
+    setLoadingPhase(chatId, 'analyzing')
+    target.status = 'pending'
+    target.errorMessage = ''
+    target.error_message = null
+    target.content = ''
+    target.sources = []
+    target.thinking = { text: '正在重新生成诊断报告…', elapsed: 0, active: true }
+    if (target._dbId != null) {
+      chatApi.updateMessage(chatId, target._dbId, {
+        status: 'pending', content: '', error_message: null, sources: [],
+      }).catch(() => { })
+    }
+    const model = opts.model ?? modelForChat(chatId)
+    const previousQuestion = String((msgs && idx > 0 && msgs[idx - 1]?.role === 'user' ? msgs[idx - 1].content : '') || '')
+    const userQuery = opts.userQuery ?? (String(target._lastUserQuery || '') || previousQuestion)
+    const queued = await chatApi.runAnalysisAsync(logId, model || undefined, userQuery || undefined, { sessionId: chatId, requestId: newRequestId() })
+    if (!isCurrent()) return
+    const analysisId = Number(queued?.data?.id)
+    if (!Number.isFinite(analysisId) || analysisId <= 0) throw new Error('分析任务创建失败')
+    target.analysisId = analysisId
+    if (target._dbId != null) {
+      chatApi.updateMessage(chatId, target._dbId, { analysis_id: analysisId, status: 'pending' }).catch(() => { })
+    }
+    const detail = await waitForAnalysis(analysisId, (text) => {
+      if (!isCurrent()) return
+      if (target.thinking) target.thinking.text = text
+    })
+    if (!isCurrent()) return
+    await applyAnalysisResult(chatId, target, detail)
+    if (!isCurrent()) return
+    finishIdle()
+  } catch (e: any) {
+    if (!isCurrent()) return
+    const msgText = isAnalysisCancelledError(e) ? `分析已取消：${formatApiError(e)}` : `分析失败：${formatApiError(e)}`
+    await markAnalysisFailed(chatId, target, msgText)
+    if (!isCurrent()) return
+    finishIdle()
+  }
+}
+
 function stopChatStream(chatId: number) {
+  invalidateDiagnosticRuns(chatId, true)
   activeStreams.get(chatId)?.abort()
+  setSending(chatId, false)
+  setLoadingPhase(chatId, 'idle')
 }
 function setSending(chatId: number, on: boolean) {
   if (on) sendingChatIds.add(chatId)
@@ -341,7 +491,7 @@ async function loadUploadPolicy() {
 }
 function handleUploadPolicyUpdated() { void loadUploadPolicy() }
 
-/** 诊断任务中心（抽屉关闭时仍在轮询）emit 的全局计数：进行中与持久未读。 */
+/** 诊断任务中心（抽屉关闭时仍在轮询）emit 的服务端全局计数：活跃真实任务与未读。 */
 function handleTaskCenterState(payload: { activeCount: number; unreadCount: number }): void {
   taskActiveCount.value = Math.max(0, Math.trunc(Number(payload?.activeCount) || 0))
   taskUnreadCount.value = Math.max(0, Math.trunc(Number(payload?.unreadCount) || 0))
@@ -436,7 +586,7 @@ function modelForChat(chatId: number): string {
 const activeModel = computed(() => boundModelFor(currentChat() as any, selectedModel.value))
 const favoritesVisible = ref(false)
 const taskCenterVisible = ref(false)
-// 诊断任务全局状态：由 TaskCenterDrawer 关闭时仍轮询并 emit state-change 提供（含持久未读）
+// 诊断任务全局状态：由 TaskCenterDrawer 关闭时仍轮询并 emit state-change（来自后端 active_count/unread_count）
 const taskActiveCount = ref(0)
 const taskUnreadCount = ref(0)
 const handoffVisible = ref(false)
@@ -465,7 +615,6 @@ const sendImageConfirm = reactive({ visible: false, count: 0 })
 const showUserMenu = ref(false)
 const showSettings = ref(false)
 const showHelp = ref(false)
-const showDownload = ref(false)
 
 // ── 分支管理 ────────────────────────────────────────────────
 const { state: branchState, currentBranch, branchCount, createBranch, switchBranch, getBranches, reset: resetBranches, deleteBranch: removeBranch } = useChatBranch()
@@ -681,11 +830,10 @@ async function applySessionTitle(chatId: number, title: string) {
   }
 }
 
-async function handleUserAction(action: 'download' | 'settings' | 'help' | 'logout') {
+async function handleUserAction(action: 'settings' | 'help' | 'logout') {
   switch (action) {
     case 'settings': showSettings.value = true; break
     case 'logout': await userStore.logout(); router.push('/login'); break
-    case 'download': showDownload.value = true; break
     case 'help': showHelp.value = true; break
   }
 }
@@ -842,9 +990,11 @@ async function selectChat(id: number, options: { navigate?: boolean; silent?: bo
         activeVersion: hasVersions ? activeIdx : undefined,
         status: m.status || 'ok',
         errorMessage: m.error_message || '',
-        analysisId: m.analysis_id ?? undefined,
-        logId: m.log_id ?? undefined,
+        // 兼容两种字段形态：优先 camelCase，其次后端 API JSON 实际返回的 snake_case
+        analysisId: m.analysisId ?? m.analysis_id ?? undefined,
+        logId: m.logId ?? m.log_id ?? undefined,
         requestId: m.request_id ?? undefined,
+        _lastUserQuery: '',
       }
 
       // 恢复持久化的思考过程数据；展开/收起默认态由 ChatMessageList 统一决定（完成后默认收起，可点开复查）
@@ -1372,43 +1522,6 @@ async function previewFile(f: MsgAttachment) {
 
 // ── Chat / Send Message ──────────────────────────────────────
 
-/** TU-N4：为真实发送/上传创建诊断任务；失败不阻断主流程，任务中心手动操作会显式报错。 */
-async function createDiagnosticTask(chatId: number, title: string, kind: string): Promise<number | null> {
-  try {
-    const { data } = await workspaceApi.createTask({
-      title: title.slice(0, 80), kind, session_id: chatId, status: 'running', progress: 5, stage: '准备中',
-    })
-    return data?.id ?? null
-  } catch (e: any) {
-    console.warn('[workspace] create task failed:', e?.message || e)
-    return null
-  }
-}
-async function patchDiagnosticTask(taskId: number | null, payload: Record<string, any>) {
-  if (!taskId) return false
-  try { await workspaceApi.updateTask(taskId, payload as any); return true } catch (e: any) {
-    console.warn('[workspace] update task failed:', e?.message || e)
-    return false
-  }
-}
-async function finalizeDiagnosticTask(taskId: number | null, chatId: number) {
-  if (!taskId) return
-  const list = messagesByChat.get(chatId) || []
-  const last = [...list].reverse().find((m: any) => m.role === 'assistant')
-  const failed = last?.status === 'failed' || (!last?.content || String(last.content).startsWith('❌'))
-  if (failed) {
-    await patchDiagnosticTask(taskId, {
-      status: 'failed', stage: '失败', progress: 100, is_read: false,
-      error_message: last?.errorMessage || String(last?.content || '诊断未完成').slice(0, 300),
-    })
-  } else {
-    await patchDiagnosticTask(taskId, {
-      status: 'completed', stage: '已完成', progress: 100, is_read: false,
-      result_summary: String(last?.content || '').replace(/\s+/g, ' ').slice(0, 300),
-    })
-  }
-}
-
 async function sendMessage(options: { skipImageConfirm?: boolean } = {}) {
   const text = inputText.value.trim()
   const files = [...attachedFiles.value]
@@ -1483,9 +1596,6 @@ async function sendMessage(options: { skipImageConfirm?: boolean } = {}) {
   attachedFiles.value = []
   queuedImages.forEach(i => URL.revokeObjectURL(i.previewUrl))
   attachedImages.value = []
-  let taskId: number | null = null
-  let taskFinalized = false
-
   try {
     if (isNewChat) {
       try {
@@ -1518,8 +1628,6 @@ async function sendMessage(options: { skipImageConfirm?: boolean } = {}) {
       }
     }
 
-    taskId = await createDiagnosticTask(chatId, files.length ? `日志分析：${text.slice(0, 40)}` : `问答：${text.slice(0, 40)}`, files.length ? 'upload' : 'chat')
-
     const attachments: MsgAttachment[] = files.map(f => ({
       name: f.name,
       size: f.file.size,
@@ -1549,34 +1657,20 @@ async function sendMessage(options: { skipImageConfirm?: boolean } = {}) {
 
     if (files.length > 0) {
       setLoadingPhase(chatId, 'uploading')
-      await patchDiagnosticTask(taskId, { status: 'running', progress: 20, stage: '上传并解析日志' })
       await processFiles(files, userMsg, chatId)
       refreshSessionDiscovery(chatId)
-      taskFinalized = true
-      await finalizeDiagnosticTask(taskId, chatId)
     } else if (pendingClarificationByChat.get(chatId)) {
       setLoadingPhase(chatId, 'analyzing')
-      await patchDiagnosticTask(taskId, { status: 'running', progress: 40, stage: '结合补充信息重新分析' })
       await reanalyzeWithClarification(userMsg, chatId)
       refreshSessionDiscovery(chatId)
-      taskFinalized = true
-      await finalizeDiagnosticTask(taskId, chatId)
     } else if (userMsg) {
       setLoadingPhase(chatId, 'streaming')
-      await patchDiagnosticTask(taskId, { status: 'running', progress: 45, stage: '生成回答' })
       await streamChat(userMsg, chatId, undefined, imageIds)
       refreshSessionDiscovery(chatId)
-      taskFinalized = true
-      await finalizeDiagnosticTask(taskId, chatId)
     }
   } catch (e: any) {
     addMessage('assistant', `❌ 失败：${formatApiError(e)}`, undefined, chatId)
-    await patchDiagnosticTask(taskId, { status: 'failed', stage: '失败', progress: 100, is_read: false, error_message: formatApiError(e) })
-    taskFinalized = true
   } finally {
-    if (!taskFinalized && taskId) {
-      await patchDiagnosticTask(taskId, { status: 'failed', stage: '未完成', progress: 100, is_read: false, error_message: '任务未完成，请查看会话' })
-    }
     if (files.length) finishUploadQueueBatch(files)
     setLoadingPhase(chatId, 'idle')
     setSending(chatId, false)
@@ -1604,7 +1698,11 @@ async function reanalyzeWithClarification(text: string, chatId: number) {
   const msg = msgs[msgs.length - 1]
   try {
     const res = await chatApi.runAnalysis(pending.logId, runModel, text)
-    const detail = (await chatApi.getAnalysisResult(res.data.id)).data
+    const analysisId = res.data.id
+    // 与内存消息同步持久化关联，刷新后仍能凭 analysisId/logId 识别为诊断报告
+    msg.analysisId = analysisId
+    msg.logId = pending.logId
+    const detail = (await chatApi.getAnalysisResult(analysisId)).data
     lastAnalysisByChat.set(chatId, detail)
     const response = detail.diagnosis_markdown || detail.summary || '分析完成'
     msg.content = response
@@ -1621,7 +1719,11 @@ async function reanalyzeWithClarification(text: string, chatId: number) {
     await chatApi.saveMessage(chatId, 'assistant', response, msg.sources, {
       text: msg.thinking.text,
       elapsed: msg.thinking.elapsed,
-    }, undefined, undefined, undefined, { model: msg.model }).then(({ data: saved }) => { if (saved?.id != null) msg._dbId = saved.id }).catch(() => { })
+    }, undefined, undefined, undefined, {
+      model: msg.model,
+      analysis_id: analysisId,
+      log_id: pending.logId,
+    }).then(({ data: saved }) => { if (saved?.id != null) msg._dbId = saved.id }).catch(() => { })
   } catch (e: any) {
     msg.content = `❌ 分析失败：${formatApiError(e)}`
     msg.thinking.active = false
@@ -1977,6 +2079,8 @@ async function resumeSessionAnalysis(chatId: number) {
       await applyAnalysisResult(chatId, pending, detail)
     } else if (analysis.status === 'failed') {
       await markAnalysisFailed(chatId, pending, analysis.error_message || '分析失败')
+    } else if (analysis.status === 'cancelled' || analysis.status === 'canceled') {
+      await markAnalysisFailed(chatId, pending, analysis.error_message || '分析已取消，可点击重试')
     } else {
       const detail = await waitForAnalysis(analysis.id, (text) => {
         if (!pending.thinking.text.includes(text)) {
@@ -1988,7 +2092,11 @@ async function resumeSessionAnalysis(chatId: number) {
       if (detail) await applyAnalysisResult(chatId, pending, detail)
     }
   } catch (e: any) {
-    await markAnalysisFailed(chatId, pending, `恢复分析失败：${formatApiError(e)}`)
+    await markAnalysisFailed(
+      chatId,
+      pending,
+      isAnalysisCancelledError(e) ? `分析已取消：${formatApiError(e)}` : `恢复分析失败：${formatApiError(e)}`,
+    )
   } finally {
     resumingSessions.delete(chatId)
     setLoadingPhase(chatId, 'idle')
@@ -1996,12 +2104,11 @@ async function resumeSessionAnalysis(chatId: number) {
   }
 }
 
-/** 失败消息上的「重试分析」：沿用原 log_id 重新建任务并轮询 */
+/** 失败消息上的「重试分析」：沿用原 log_id 重新建任务并轮询（与诊断报告重新生成共用同一处理器） */
 async function handleRetryAnalysis(msg: any) {
   const chatId = currentChatId.value
   if (!chatId) return
-  const logId = Number(msg.logId)
-  if (!logId) {
+  if (!isDiagnosticMessage(msg) && diagnosticLogIdOf(msg) == null && Number(msg?.analysisId ?? msg?.analysis_id) <= 0) {
     ElMessage.warning('缺少日志记录，无法重试；请重新上传日志')
     return
   }
@@ -2011,38 +2118,7 @@ async function handleRetryAnalysis(msg: any) {
     ? [...list.slice(0, idx)].reverse().find((m: any) => m.role === 'user')
     : null
   const query = String(prevUser?.content || '').replace(/\n?\[上传文件:.*?\]/g, '').trim()
-
-  msg.status = 'pending'
-  msg.errorMessage = ''
-  msg.content = ''
-  msg.sources = []
-  msg.thinking = { text: '正在重新提交分析…', elapsed: 0, active: true }
-  if (msg._dbId != null) {
-    chatApi.updateMessage(chatId, msg._dbId, {
-      status: 'pending', error_message: '', content: '',
-    }).catch(() => { })
-  }
-  setLoadingPhase(chatId, 'analyzing')
-  try {
-    const queued = await chatApi.runAnalysisAsync(logId, modelForChat(chatId), query, {
-      requestId: newRequestId(),
-      sessionId: chatId,
-    })
-    const analysisId = queued.data?.id
-    if (!analysisId) throw new Error('分析任务创建失败')
-    msg.analysisId = analysisId
-    if (msg._dbId != null) {
-      chatApi.updateMessage(chatId, msg._dbId, { analysis_id: analysisId, status: 'pending' }).catch(() => { })
-    }
-    const detail = await waitForAnalysis(analysisId, (text) => {
-      msg.thinking.text = msg.thinking.text === '正在重新提交分析…' ? text : `${msg.thinking.text}\n${text}`
-    })
-    if (detail) await applyAnalysisResult(chatId, msg, detail)
-  } catch (e: any) {
-    await markAnalysisFailed(chatId, msg, `分析失败：${formatApiError(e)}`)
-  } finally {
-    setLoadingPhase(chatId, 'idle')
-  }
+  await rerunDiagnosticMessage(chatId, msg, { userQuery: query })
 }
 
 async function processFiles(files: FileAttachment[], text: string, chatId: number) {
@@ -2201,7 +2277,9 @@ async function processFiles(files: FileAttachment[], text: string, chatId: numbe
           ingestStops.delete(logId)
         }
       } catch (e: any) {
-        const errText = `分析 \`${fa.name}\` 失败：${formatApiError(e)}`
+        const errText = isAnalysisCancelledError(e)
+          ? `分析 \`${fa.name}\` 已取消：${formatApiError(e)}`
+          : `分析 \`${fa.name}\` 失败：${formatApiError(e)}`
         processingMsg.thinking.elapsed = Math.max(
           1, Math.round((Date.now() - analysisStartedAt) / 1000),
         )
@@ -2427,6 +2505,15 @@ async function handleRegenerate(assistantMsg: any) {
   if (idx < 0) return
   const userMsg = [...msgs].slice(0, idx).reverse().find((m: any) => m.role === 'user')
   if (!userMsg) return
+  // 诊断报告（含刷新后仅剩持久化 analysis_id / log_id 的消息）重新生成必须回到诊断任务链路，
+  // 不能归档成普通聊天版本、更不能把诊断正文当普通问答流式重答。
+  if (isDiagnosticMessage(msgs[idx])) {
+    await rerunDiagnosticMessage(chatId, msgs[idx], {
+      model: activeModel.value,
+      userQuery: String(userMsg.content || '').replace(/\n?\[上传文件:.*?\]/g, '').trim(),
+    })
+    return
+  }
 
   // 旧回答归档成上一版本，然后在**同一条消息**上重新生成。
   // 早期实现是把这条消息从本地列表截掉再新插一条：服务端旧行还在，
@@ -2501,6 +2588,12 @@ async function handleEditSend(userMsg: any, newText: string) {
   if (!msgs) return
   const idx = msgs.findIndex((m: any) => m.id === userMsg.id)
   if (idx === -1) return
+  // 诊断报告的提问/回答属于诊断任务证据，不能走编辑重发（否则会静默变成普通聊天版本）。
+  const paired = idx + 1 < msgs.length && msgs[idx + 1].role === 'assistant' ? msgs[idx + 1] : null
+  if (paired && (isDiagnosticMessage(paired) || diagnosticLogIdOf(paired) != null || Number(paired.analysisId ?? paired.analysis_id) > 0)) {
+    ElMessage.warning('诊断报告不支持编辑；如需重新分析，请点击报告下方的「重新生成」')
+    return
+  }
 
   setSending(chatId, true)
   try {
@@ -2644,6 +2737,7 @@ onMounted(async () => {
   }
 })
 onUnmounted(() => {
+  activeDiagnosticRuns.clear()
   window.removeEventListener('upload-policy-updated', handleUploadPolicyUpdated)
   registerUploadRetryHandler(null)
   registerUploadReselectHandler(null)

@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 
 from app.database import session as session_module
 from app.models import (
+    Analysis,
     ChatMessage,
     ChatSession,
     DiagnosticTask,
@@ -17,6 +18,7 @@ from app.models import (
     KnowledgeDocument,
     KnowledgeIndexState,
     KnowledgeSection,
+    Log,
     User,
     UserFavorite,
 )
@@ -68,12 +70,49 @@ def _seed_favorite(user_id, title="收藏标题", content="收藏正文快照", 
         db.close()
 
 
-def _seed_task(user_id, title="诊断任务标题", result_summary="诊断摘要正文快照"):
+def _seed_analysis(
+    owner_id,
+    *,
+    title="诊断任务标题",
+    summary="诊断摘要正文快照",
+    status="completed",
+    filename="device.log",
+):
+    db = _db()
+    try:
+        log = Log(
+            filename=filename,
+            file_path=f"logs/{filename or 'device.log'}",
+            upload_user_id=owner_id,
+        )
+        db.add(log)
+        db.flush()
+        analysis = Analysis(
+            log_id=log.id,
+            owner_id=owner_id,
+            status=status,
+            summary=summary,
+            user_query=title,
+            model="mock",
+        )
+        db.add(analysis)
+        db.commit()
+        db.refresh(analysis)
+        return analysis.id
+    finally:
+        db.close()
+
+
+def _seed_legacy_task(user_id, *, title, summary, task_id=None):
+    """已废弃的旧任务中心行，仅用于验证残留数据不再产生候选。"""
     db = _db()
     try:
         task = DiagnosticTask(
-            user_id=user_id, title=title, status="completed",
-            result_summary=result_summary,
+            id=task_id,
+            user_id=user_id,
+            title=title,
+            status="completed",
+            result_summary=summary,
         )
         db.add(task)
         db.commit()
@@ -136,12 +175,14 @@ def test_submit_copies_real_sources_and_never_enters_knowledge(client, admin_hea
     alice_id, alice_headers = _register(client, "kc_alice")
     bob_id, bob_headers = _register(client, "kc_bob")
     alice_fav = _seed_favorite(alice_id, content="  收藏正文快照：先检查保险丝  ")
-    alice_task = _seed_task(alice_id, result_summary="诊断摘要：供电模块异常")
+    alice_task = _seed_analysis(alice_id, summary="诊断摘要：供电模块异常")
     _sid, _qid, alice_answer = _seed_answer(
         alice_id, question="设备无法联网", answer="请检查网线与网关配置",
     )
     bob_fav = _seed_favorite(bob_id, content="BOB 私有收藏正文")
-    bob_task = _seed_task(bob_id, result_summary="BOB 私有摘要")
+    bob_task = _seed_analysis(
+        bob_id, title="BOB 真实分析标题", summary="BOB 私有摘要",
+    )
     _bsid, _bqid, bob_answer = _seed_answer(bob_id, answer="BOB 私有回答")
     # 非 assistant 消息不能被当作回答提交
     db = _db()
@@ -188,7 +229,7 @@ def test_submit_copies_real_sources_and_never_enters_knowledge(client, admin_hea
     finally:
         db.close()
 
-    # 任务来源：默认标题来自任务标题，正文来自 result_summary
+    # 任务来源：默认标题来自真实 Analysis 的 user_query，正文来自 summary
     resp = _submit(client, alice_headers, "task", alice_task, content="伪造摘要")
     assert resp.status_code == 201, resp.text
     task_item = resp.json()
@@ -271,6 +312,117 @@ def test_submit_copies_real_sources_and_never_enters_knowledge(client, admin_hea
     # 匿名不能提交/查询
     assert anon_client.post(USER, json={"source_type": "favorite", "source_id": alice_fav}).status_code == 401
     assert anon_client.get(f"{USER}/mine").status_code == 401
+
+
+def test_task_source_reads_only_owned_completed_real_analysis(client):
+    """任务来源读取当前用户真实 Analysis；旧 DiagnosticTask 残留一律失效。"""
+    alice_id, alice_headers = _register(client, "kc_real_task_a")
+    bob_id, bob_headers = _register(client, "kc_real_task_b")
+
+    real = _seed_analysis(
+        alice_id,
+        title="  电源\n异常   诊断  ",
+        summary="  真实分析结论：更换电源模块  ",
+    )
+    resp = _submit(client, alice_headers, "task", real)
+    assert resp.status_code == 201, resp.text
+    item = resp.json()
+    assert item["source_type"] == "task" and item["source_id"] == real
+    assert item["title"] == "电源 异常 诊断"
+    assert item["content"] == "真实分析结论：更换电源模块"
+    assert item["question"] == "电源 异常 诊断"
+    assert item["status"] == "pending"
+
+    # 同一真实来源的待审候选去重仍然生效。
+    assert _submit(client, alice_headers, "task", real).status_code == 409
+
+    # 标题回退：user_query 空白 → 日志文件名；均为空 → "日志分析 #{id}"。
+    by_file = _seed_analysis(
+        alice_id, title="   ", summary="摘要B", filename="设备B.log",
+    )
+    resp = _submit(client, alice_headers, "task", by_file)
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["title"] == "设备B.log"
+    assert resp.json()["content"] == "摘要B"
+    fallback = _seed_analysis(
+        alice_id, title="\n\t", summary="摘要C", filename="   ",
+    )
+    resp = _submit(client, alice_headers, "task", fallback)
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["title"] == f"日志分析 #{fallback}"
+    assert resp.json()["content"] == "摘要C"
+
+    # 非 completed（pending/running/failed/cancelled）即使残留进度/部分摘要也不收。
+    blocked = [
+        _seed_analysis(alice_id, status="pending", summary="[进度] 等待调度"),
+        _seed_analysis(alice_id, status="running", summary="[进度] 正在检索知识库"),
+        _seed_analysis(alice_id, status="pending", summary=None),
+        _seed_analysis(alice_id, status="failed", summary=None),
+        _seed_analysis(alice_id, status="failed", summary="失败前残留的部分摘要"),
+        _seed_analysis(alice_id, status="cancelled", summary="取消前残留摘要"),
+    ]
+    for source_id in blocked:
+        resp = _submit(client, alice_headers, "task", source_id)
+        assert resp.status_code == 404, (source_id, resp.status_code, resp.text)
+        assert "进度" not in resp.text
+        assert "失败前" not in resp.text and "取消前" not in resp.text
+
+    # completed 但摘要为空/纯空白：沿用"来源内容为空"校验，不落候选。
+    blank = _seed_analysis(alice_id, status="completed", summary="  \n  ")
+    assert _submit(client, alice_headers, "task", blank).status_code == 400
+
+    # 他人 / 匿名（owner_id IS NULL）的真实 Analysis 不可用且不泄露内容。
+    bob_real = _seed_analysis(bob_id, title="BOB 标题", summary="BOB 私有真实结论")
+    anon_real = _seed_analysis(None, title="匿名标题", summary="匿名私有真实结论")
+    for source_id in (bob_real, anon_real):
+        resp = _submit(client, alice_headers, "task", source_id)
+        assert resp.status_code == 404, (source_id, resp.status_code, resp.text)
+        assert "BOB" not in resp.text and "匿名" not in resp.text
+    resp = _submit(client, bob_headers, "task", anon_real)
+    assert resp.status_code == 404 and "匿名" not in resp.text
+
+    # 已废弃 DiagnosticTask 残留：即使标题/摘要齐全也不再产生候选。
+    legacy_only = _seed_legacy_task(
+        alice_id, title="旧表标题", summary="旧表残留摘要", task_id=900001,
+    )
+    resp = _submit(client, alice_headers, "task", legacy_only)
+    assert resp.status_code == 404, resp.text
+    assert "旧表" not in resp.text
+    # 旧表行与真实 completed Analysis 同 id：必须取真实 Analysis 的标题/摘要。
+    collided = _seed_analysis(
+        alice_id, title="碰撞真实标题", summary="碰撞真实摘要",
+    )
+    _seed_legacy_task(
+        alice_id, title="碰撞旧表标题", summary="碰撞旧表摘要", task_id=collided,
+    )
+    resp = _submit(client, alice_headers, "task", collided)
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["title"] == "碰撞真实标题"
+    assert resp.json()["content"] == "碰撞真实摘要"
+
+    # 只有当前用户成功提交的 completed Analysis 才产生 pending 候选。
+    db = _db()
+    try:
+        alice_rows = (
+            db.query(KnowledgeCandidate)
+            .filter(KnowledgeCandidate.user_id == alice_id)
+            .all()
+        )
+        assert sorted(r.source_id for r in alice_rows) == sorted(
+            [real, by_file, fallback, collided]
+        )
+        assert all(
+            r.source_type == "task" and r.status == "pending"
+            for r in alice_rows
+        )
+        assert (
+            db.query(KnowledgeCandidate)
+            .filter(KnowledgeCandidate.user_id == bob_id)
+            .count()
+            == 0
+        )
+    finally:
+        db.close()
 
 
 def test_submit_validation_rejects_bad_input_without_records(client):

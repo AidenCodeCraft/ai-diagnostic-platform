@@ -11,7 +11,8 @@
 - 创建时按各材料表真实的归属列校验引用：图片 ``ChatImageUpload.user_id``、
   日志 ``Log.upload_user_id``、分析 ``Analysis.owner_id``；不存在与属于他人都按
   同一种 403 处理（不泄漏存在性）。
-- 过期不依赖后台任务：列表、领取时按当前 UTC 时间实时判断；审计行保留不物理删除。
+- 过期不依赖后台任务：列表、领取时按当前 UTC 时间实时判断；终态记录仅在超过
+  保留期后由清理任务物理删除（见 ``cleanup_terminal_handoffs``）。
 """
 
 from __future__ import annotations
@@ -20,14 +21,14 @@ import hashlib
 import hmac
 import json
 import logging
-import os
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import update
+from sqlalchemy import and_, delete, or_, update
 from sqlalchemy.orm import Session
 
+from app.core.config import MOBILE_HANDOFF_LIMITS, Settings, mobile_handoff_env_int
 from app.models.chat.chat_image import ChatImageUpload
 from app.models.diagnostics.analysis import Analysis
 from app.models.diagnostics.log import Log
@@ -38,21 +39,26 @@ logger = logging.getLogger(__name__)
 # ── 配置（环境变量，均带安全默认值）────────────────────────────────────────
 # 过期时间：默认 15 分钟，允许 1 秒 ~ 24 小时（便于测试 / 部署按需调整）。
 ENV_TTL_SECONDS = "MOBILE_HANDOFF_TTL_SECONDS"
-DEFAULT_TTL_SECONDS = 900
-MIN_TTL_SECONDS = 1
-MAX_TTL_SECONDS = 86400
+DEFAULT_TTL_SECONDS = int(Settings.model_fields[ENV_TTL_SECONDS].default)
+MIN_TTL_SECONDS, MAX_TTL_SECONDS = MOBILE_HANDOFF_LIMITS[ENV_TTL_SECONDS]
 
 # 一次性数字码长度：至少 6 位，最多 12 位。
 ENV_CODE_LENGTH = "MOBILE_HANDOFF_CODE_LENGTH"
-DEFAULT_CODE_LENGTH = 6
-MIN_CODE_LENGTH = 6
-MAX_CODE_LENGTH = 12
+DEFAULT_CODE_LENGTH = int(Settings.model_fields[ENV_CODE_LENGTH].default)
+MIN_CODE_LENGTH, MAX_CODE_LENGTH = MOBILE_HANDOFF_LIMITS[ENV_CODE_LENGTH]
 
 # 单张交接单允许的领取码错误次数（超过后锁死，需撤销重发）。
 ENV_MAX_ATTEMPTS = "MOBILE_HANDOFF_MAX_ATTEMPTS"
-DEFAULT_MAX_ATTEMPTS = 5
-MIN_MAX_ATTEMPTS = 1
-MAX_MAX_ATTEMPTS = 20
+DEFAULT_MAX_ATTEMPTS = int(Settings.model_fields[ENV_MAX_ATTEMPTS].default)
+MIN_MAX_ATTEMPTS, MAX_MAX_ATTEMPTS = MOBILE_HANDOFF_LIMITS[ENV_MAX_ATTEMPTS]
+
+# 终态记录保留期：默认 7 天；0 表示显式不保留（终态且满足删除条件即清理）。
+ENV_RETAIN_SECONDS = "MOBILE_HANDOFF_RETAIN_SECONDS"
+DEFAULT_RETAIN_SECONDS = int(Settings.model_fields[ENV_RETAIN_SECONDS].default)
+MIN_RETAIN_SECONDS, MAX_RETAIN_SECONDS = MOBILE_HANDOFF_LIMITS[ENV_RETAIN_SECONDS]
+
+DEFAULT_CLEANUP_BATCH_SIZE = 500
+MAX_CLEANUP_BATCH_SIZE = 5000
 
 METADATA_MAX_BYTES = 16 * 1024
 MAX_IMAGE_IDS = 50
@@ -88,44 +94,20 @@ def _not_found() -> HandoffError:
     return HandoffError(404, "HANDOFF_NOT_FOUND", "交接不存在")
 
 
-def _env_int(name: str, default: int, minimum: int, maximum: int) -> int:
-    raw = os.getenv(name)
-    if raw is None or not str(raw).strip():
-        return default
-    try:
-        value = int(str(raw).strip())
-    except (TypeError, ValueError):
-        logger.warning("[mobile-handoff] %s=%r 非法，使用默认值 %s", name, raw, default)
-        return default
-    if value < minimum or value > maximum:
-        logger.warning(
-            "[mobile-handoff] %s=%r 超出范围 [%s, %s]，使用默认值 %s",
-            name,
-            raw,
-            minimum,
-            maximum,
-            default,
-        )
-        return default
-    return value
-
-
 def ttl_seconds() -> int:
-    return _env_int(
-        ENV_TTL_SECONDS, DEFAULT_TTL_SECONDS, MIN_TTL_SECONDS, MAX_TTL_SECONDS
-    )
+    return mobile_handoff_env_int(ENV_TTL_SECONDS)
 
 
 def code_length() -> int:
-    return _env_int(
-        ENV_CODE_LENGTH, DEFAULT_CODE_LENGTH, MIN_CODE_LENGTH, MAX_CODE_LENGTH
-    )
+    return mobile_handoff_env_int(ENV_CODE_LENGTH)
 
 
 def max_attempts() -> int:
-    return _env_int(
-        ENV_MAX_ATTEMPTS, DEFAULT_MAX_ATTEMPTS, MIN_MAX_ATTEMPTS, MAX_MAX_ATTEMPTS
-    )
+    return mobile_handoff_env_int(ENV_MAX_ATTEMPTS)
+
+
+def retain_seconds() -> int:
+    return mobile_handoff_env_int(ENV_RETAIN_SECONDS)
 
 
 # ── 时间工具：数据库存 naive UTC，对外序列化为带时区的 ISO 8601 ──────────────
@@ -145,6 +127,114 @@ def _iso(value: Optional[datetime]) -> Optional[str]:
     if value is None:
         return None
     return _as_utc(value).isoformat()
+
+
+# ── 保留期清理：只物理删除终态且自终态时间起已超过保留期的记录 ────────────────
+def _terminal_cleanup_predicate(cutoff: datetime):
+    """终态且终态时间严格早于 cutoff 的过滤条件。
+
+    - 已领取：从 claimed_at 起算（领取后不可撤销，领取状态优先）；
+    - 已撤销（未领取）：从 revoked_at 起算；
+    - 已过期（未领取、未撤销）：从 expires_at 起算；
+    - 锁定但尚未过期不属于终态；仍有效未领取 / 未过期记录永不匹配。
+    """
+    return or_(
+        and_(
+            MobileHandoff.claimed_at.isnot(None),
+            MobileHandoff.claimed_at < cutoff,
+        ),
+        and_(
+            MobileHandoff.claimed_at.is_(None),
+            MobileHandoff.revoked_at.isnot(None),
+            MobileHandoff.revoked_at < cutoff,
+        ),
+        and_(
+            MobileHandoff.claimed_at.is_(None),
+            MobileHandoff.revoked_at.is_(None),
+            MobileHandoff.expires_at < cutoff,
+        ),
+    )
+
+
+def cleanup_terminal_handoffs(
+    db: Session,
+    *,
+    now: Optional[datetime] = None,
+    retention_seconds: Optional[int] = None,
+    batch_size: int = DEFAULT_CLEANUP_BATCH_SIZE,
+) -> Dict[str, Any]:
+    """物理删除已超过保留期的终态交接记录；重复执行幂等。
+
+    过期判断仍由列表/领取实时完成，不依赖本函数。这里只做保留期清理：
+    终态时间（claimed_at 优先，其次 revoked_at，再次 expires_at）严格早于
+    ``now - retention`` 才删除；恰好等于边界的记录保留。显式传入的
+    ``retention_seconds`` 越界会抛 ``ValueError``，不静默改变运维意图。
+    日志只记录删除数量、保留期与交接 ID，不记录码、哈希、摘要或 OCR。
+    """
+    current = _as_utc_naive(now) if now is not None else utcnow_naive()
+    if retention_seconds is None:
+        retain = retain_seconds()
+    else:
+        if isinstance(retention_seconds, bool):
+            raise ValueError("retention_seconds 必须是整数")
+        retain = int(retention_seconds)
+        if retain < MIN_RETAIN_SECONDS or retain > MAX_RETAIN_SECONDS:
+            raise ValueError(
+                f"retention_seconds 必须在 [{MIN_RETAIN_SECONDS}, {MAX_RETAIN_SECONDS}] 内"
+            )
+    size = max(1, min(int(batch_size), MAX_CLEANUP_BATCH_SIZE))
+    cutoff = current - timedelta(seconds=retain)
+    predicate = _terminal_cleanup_predicate(cutoff)
+
+    deleted_ids: List[str] = []
+    while True:
+        batch_ids = [
+            row[0]
+            for row in db.query(MobileHandoff.id)
+            .filter(predicate)
+            .order_by(MobileHandoff.expires_at.asc(), MobileHandoff.id.asc())
+            .limit(size)
+            .all()
+        ]
+        if not batch_ids:
+            break
+        result = db.execute(
+            delete(MobileHandoff)
+            .where(MobileHandoff.id.in_(batch_ids), predicate)
+            .execution_options(synchronize_session=False)
+        )
+        db.commit()
+        # 条件删除：并发下若某行刚被领取/撤销且不再满足终态条件，保留它。
+        if int(result.rowcount or 0) == len(batch_ids):
+            removed = batch_ids
+        else:
+            still_present = {
+                row[0]
+                for row in db.query(MobileHandoff.id)
+                .filter(MobileHandoff.id.in_(batch_ids))
+                .all()
+            }
+            removed = [item for item in batch_ids if item not in still_present]
+        deleted_ids.extend(removed)
+        logger.info(
+            "[mobile-handoff] 清理终态记录 deleted=%d ids=%s",
+            len(removed),
+            removed,
+        )
+        if not removed:
+            break
+    logger.info(
+        "[mobile-handoff] 清理完成 deleted=%d retention_seconds=%d cutoff=%s",
+        len(deleted_ids),
+        retain,
+        _iso(cutoff),
+    )
+    return {
+        "deleted": len(deleted_ids),
+        "deleted_ids": deleted_ids,
+        "retention_seconds": retain,
+        "cutoff": _iso(cutoff),
+    }
 
 
 # ── 一次性码：CSPRNG 生成 + 加盐慢哈希 ───────────────────────────────────────
@@ -601,6 +691,21 @@ class MobileHandoffService:
         return {"handoff": _handoff_view(fresh, utcnow_naive())}
 
     # ── 内部 ────────────────────────────────────────────────────────────
+    def cleanup_terminal(
+        self,
+        *,
+        now: Optional[datetime] = None,
+        retention_seconds: Optional[int] = None,
+        batch_size: int = DEFAULT_CLEANUP_BATCH_SIZE,
+    ) -> Dict[str, Any]:
+        """保留期清理入口，语义见 ``cleanup_terminal_handoffs``。"""
+        return cleanup_terminal_handoffs(
+            self.db,
+            now=now,
+            retention_seconds=retention_seconds,
+            batch_size=batch_size,
+        )
+
     def _get_owned(
         self, handoff_id: str, user_id: int
     ) -> Optional[MobileHandoff]:
@@ -620,9 +725,14 @@ __all__ = [
     "ENV_TTL_SECONDS",
     "ENV_CODE_LENGTH",
     "ENV_MAX_ATTEMPTS",
+    "ENV_RETAIN_SECONDS",
     "DEFAULT_TTL_SECONDS",
     "DEFAULT_CODE_LENGTH",
     "DEFAULT_MAX_ATTEMPTS",
+    "DEFAULT_RETAIN_SECONDS",
+    "MIN_RETAIN_SECONDS",
+    "MAX_RETAIN_SECONDS",
+    "DEFAULT_CLEANUP_BATCH_SIZE",
     "METADATA_MAX_BYTES",
     "generate_code",
     "hash_code",
@@ -630,4 +740,6 @@ __all__ = [
     "ttl_seconds",
     "code_length",
     "max_attempts",
+    "retain_seconds",
+    "cleanup_terminal_handoffs",
 ]

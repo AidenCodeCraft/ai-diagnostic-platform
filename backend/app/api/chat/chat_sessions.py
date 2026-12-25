@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_db_session, require_auth
 from app.services import ChatService
+from app.services.knowledge.provider_registry import ModelConfigurationError
 
 logger = logging.getLogger(__name__)
 
@@ -28,10 +29,13 @@ def create_session(
     user_id: int = Depends(require_auth),
 ):
     # 会话归属以 token 解析出的用户为准，忽略 body 中的 user_id
-    return ChatService(db).create_session(
-        title=body.get("title"), user_id=user_id,
-        log_id=body.get("log_id"), model=body.get("model"),
-    )
+    try:
+        return ChatService(db).create_session(
+            title=body.get("title"), user_id=user_id,
+            log_id=body.get("log_id"), model=body.get("model"),
+        )
+    except ModelConfigurationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("")
@@ -79,6 +83,8 @@ def update_session(
             user_id=user_id,
             model=model,
         )
+    except ModelConfigurationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except ValueError as exc:
         if str(exc).startswith("模型标识"):
             raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -272,6 +278,8 @@ def chat(
             log_analysis=body.get("log_analysis"),
             user_id=user_id,
         )
+    except ModelConfigurationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=404, detail="会话不存在") from exc
     finally:
@@ -316,6 +324,10 @@ def chat_stream(
                 log_analysis=body.get("log_analysis"),
                 user_id=user_id,
             )
+        except ModelConfigurationError as e:
+            logger.warning("[chat_stream] session_id=%s model config error: %s", session_id, e)
+            import json
+            yield f"data: {json.dumps({'error': str(e)}, ensure_ascii=False)}\n\n"
         except ValueError as e:
             # 会话不存在等可恢复错误 → 通过 SSE 返回错误
             logger.warning("[chat_stream] session_id=%s ValueError: %s", session_id, e)

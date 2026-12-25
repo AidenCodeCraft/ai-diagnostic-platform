@@ -1,9 +1,13 @@
-"""用户工作区：个人收藏、诊断任务中心与回答结论卡。
+"""用户工作区：个人收藏、诊断任务已读回执、历史任务表与回答结论卡。
 
 迁移约定：本模块只新增表（``user_favorites`` / ``diagnostic_tasks`` /
-``message_insights``），由 ``Base.metadata.create_all`` 自动创建。收藏与任务
-中的 ``session_id`` / ``message_id`` 仅作引用快照，不声明外键：原会话或消息被
-删除后，用户仍可保留收藏与任务记录。结论卡另由服务层校验消息归属。
+``task_read_receipts`` / ``message_insights``），由 ``Base.metadata.create_all``
+自动创建。收藏中的 ``session_id`` / ``message_id`` 仅作引用快照，不声明外键：
+原会话或消息被删除后，用户仍可保留收藏记录。
+
+诊断任务中心的真值来源是 ``analyses`` 表（后端 Analysis 生命周期）。
+``diagnostic_tasks`` 仅保留用于兼容历史数据，不再写入也不再作为任务状态来源；
+``task_read_receipts`` 只记录“用户已读某条 Analysis”，不改动已有表结构。
 """
 
 from __future__ import annotations
@@ -19,6 +23,7 @@ from sqlalchemy import (
     JSON,
     String,
     Text,
+    UniqueConstraint,
 )
 
 from app.database.base import Base
@@ -56,7 +61,7 @@ class UserFavorite(Base):
 
 
 class DiagnosticTask(Base):
-    """诊断任务中心的持久化任务记录（与对话流程解耦的轻量任务状态）。"""
+    """历史任务表（已废弃写入）：仅兼容旧数据，任务中心不再读取此表。"""
 
     __tablename__ = "diagnostic_tasks"
 
@@ -76,6 +81,22 @@ class DiagnosticTask(Base):
     created_at = Column(DateTime, default=_utcnow, nullable=False)
     updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow, nullable=False)
     completed_at = Column(DateTime, nullable=True)
+
+
+class TaskReadReceipt(Base):
+    """任务中心已读回执：每个用户对每条真实 Analysis 至多一条记录。"""
+
+    __tablename__ = "task_read_receipts"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    # 指向 analyses.id；不声明外键，Analysis 删除时由服务层清理回执。
+    analysis_id = Column(Integer, nullable=False, index=True)
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("user_id", "analysis_id", name="uq_task_read_receipts_user_analysis"),
+    )
 
 
 class MessageInsight(Base):

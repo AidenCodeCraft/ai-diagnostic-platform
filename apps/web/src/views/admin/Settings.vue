@@ -143,6 +143,7 @@ import { ref, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { adminApi } from '@/api/admin'
 import type { LLMProviderInfo } from '@/api/admin'
+import { filterPublicModels, filterPublicProviders, isMockModelValue } from '@/utils/publicModel'
 
 interface LLMModel {
   name: string
@@ -194,7 +195,9 @@ function providerInfo(provider: string): LLMProviderInfo | undefined {
 }
 
 function providerModels(provider: string): string[] {
-  return (providerInfo(provider)?.models || []).map((item) => item.value)
+  return (providerInfo(provider)?.models || [])
+    .map((item) => item.value)
+    .filter((value) => !isMockModelValue(value))
 }
 
 function providerBaseUrl(provider: string): string {
@@ -214,7 +217,8 @@ async function loadProviders() {
   try {
     const { data } = await adminApi.getLLMProviders()
     if (data && Array.isArray(data.providers) && data.providers.length > 0) {
-      providers.value = data.providers
+      const visible = filterPublicProviders(data.providers)
+      if (visible.length > 0) providers.value = visible
     }
   } catch (err) {
     console.error('[Settings] Failed to load LLM providers:', err)
@@ -378,8 +382,9 @@ function setDefault(index: number) {
 async function loadLLMConfig() {
   try {
     const { data } = await adminApi.getLLMConfig()
-    if (data && Array.isArray(data.models) && data.models.length > 0) {
-      llmModels.value = data.models
+    if (data && Array.isArray(data.models)) {
+      // 已下线 Mock/Demo 演示模型：历史配置中的这些条目不再展示，也不回写到未来保存的配置
+      llmModels.value = filterPublicModels(data.models)
     }
   } catch (err) {
     console.error('[Settings] Failed to load LLM config:', err)

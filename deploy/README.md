@@ -16,6 +16,7 @@ docker compose up -d --build
 | Frontend (Nginx) | 80 | Vue3 Web 应用 |
 | Backend (FastAPI) | 8000 | REST API + 日志文件 (`logs/app.log`) |
 | Worker | - | 异步任务处理器（当前为 keep-alive 占位，Celery 待接入；已禁用容器 healthcheck） |
+| Beat | - | Celery Beat 定时调度器（每小时投递手机交接终态记录保留期清理任务） |
 | PostgreSQL | 5432 | 主数据库 |
 | Redis | 6379 | 缓存 / Celery broker |
 | Milvus (standalone) | 19530 / 9091 | 向量数据库（内嵌 etcd + local storage，v2.4.0） |
@@ -136,9 +137,37 @@ docker compose up -d --build
 
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
-| `LLM_PROVIDER` | `mock` | 改为 `deepseek` 启用 AI |
+| `LLM_PROVIDER` | 空（须配置真实模型） | 优先使用管理后台保存的模型；也可设为 `deepseek` 并通过环境变量配置 |
 | `DEEPSEEK_API_KEY` | | 设置 DeepSeek API Key |
 | `DEEPSEEK_MODEL` | `deepseek-chat` | 模型名称 |
+
+### 手机交接草稿保留期清理（内部试点）
+
+移动交接仅做保留期清理与运维配置，不改变一次性领取码、领取、撤销的安全语义。
+`claimed` / `revoked` / `expired` 记录自终态时间（领取优先，其次撤销，最后过期）起
+**严格超过**保留期后，由 Celery Beat 每小时投递 `maintenance.mobile_handoff_cleanup`
+给 worker 物理删除；仍有效未领取、未过期或锁定但未过期的记录不会被删除。
+清理日志只含删除数量与交接 ID，不含码、哈希、摘要或 OCR；重复执行幂等。
+
+| 变量 | 默认值 | 范围 | 说明 |
+|------|--------|------|------|
+| `MOBILE_HANDOFF_TTL_SECONDS` | `900` | 1..86400 | 交接有效期（秒） |
+| `MOBILE_HANDOFF_CODE_LENGTH` | `6` | 6..12 | 一次性数字领取码长度 |
+| `MOBILE_HANDOFF_MAX_ATTEMPTS` | `5` | 1..20 | 最大错码次数，达到后锁死需撤销重发 |
+| `MOBILE_HANDOFF_RETAIN_SECONDS` | `604800`（7 天） | 0..31536000 | 终态记录保留期（秒），`0` 表示终态后立即允许清理；非法/越界值记 warning 并回落默认值 |
+
+在 `deploy/.env` 设置后重启 `worker`（API 的创建/领取参数同样按环境变量读取，修改后重启 `backend`）；
+Beat 只负责投递，需保持一个 worker 运行。手动触发一次：
+
+```bash
+docker compose exec worker celery -A app.worker.celery_app:celery_app call maintenance.mobile_handoff_cleanup
+```
+
+首次启用或更新调度代码后需重建并启动 `beat`（`docker compose up -d --build` 与 `deploy/rebuild.ps1`
+的 `all` 已包含）：`docker compose up -d --build beat`。
+
+也可在运维脚本中调用 `app.services.chat.mobile_handoff_service.cleanup_terminal_handoffs(db)`
+（默认按环境配置，可显式传 `now` / `retention_seconds` / `batch_size`）。
 
 ### 扩展
 

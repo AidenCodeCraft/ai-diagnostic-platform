@@ -5,7 +5,8 @@
  *  - GET /analyses/{id} 返回 { status, summary, error_message, ... }
  *  - 分析期间 summary 携带 "[进度] <阶段文案>"（后端流水线实时上报），
  *    前端用它驱动思维链展示 Agent 各阶段的真实进度；
- *  - status: pending | running | completed | failed
+ *  - status: pending/queued | running | completed | failed | cancelled
+ *    （pending/queued 为排队别名，继续轮询；cancelled 立即结束并抛取消错误）
  */
 
 export interface AnalysisPollApi {
@@ -24,13 +25,19 @@ export interface AnalysisPollOptions {
 
 export const PROGRESS_PREFIX = '[进度] '
 
+export const ANALYSIS_CANCELLED_CODE = 'ANALYSIS_CANCELLED'
+
+export function isAnalysisCancelledError(error: unknown): boolean {
+  return !!error && typeof error === 'object' && (error as any).code === ANALYSIS_CANCELLED_CODE
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
 /**
- * 轮询分析任务直到完成/失败/超时。
- * completed → 返回 /result 的完整结果；failed/超时 → 抛出带原因的 Error。
+ * 轮询分析任务直到完成/失败/取消/超时。
+ * completed → 返回 /result 的完整结果；failed/取消/超时 → 抛出带原因的 Error。
  */
 export async function pollAnalysis(
   api: AnalysisPollApi,
@@ -51,6 +58,11 @@ export async function pollAnalysis(
     }
     if (data.status === 'failed') {
       throw new Error(data.error_message || '分析失败')
+    }
+    if (data.status === 'cancelled' || data.status === 'canceled') {
+      const error: any = new Error(data.error_message || '分析已取消，可重新提交分析')
+      error.code = ANALYSIS_CANCELLED_CODE
+      throw error
     }
 
     // 优先使用后端上报的真实流水线进度（"[进度] …"），无进度时按耗时兜底

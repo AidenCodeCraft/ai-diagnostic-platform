@@ -1,8 +1,8 @@
-from app.models.auth import User, LoginAttempt, ApiKey
+from app.models.auth import User, LoginAttempt
 from app.models.chat import (
     ChatSession, ChatMessage, AgentTask, RetrievalTrace, ChatImageUpload, IMAGE_STATUSES,
     TokenUsage, SCENE_LABELS, SCENE_FALLBACK_LABEL,
-    UserFavorite, DiagnosticTask, MessageInsight,
+    UserFavorite, DiagnosticTask, TaskReadReceipt, MessageInsight,
     AnswerFeedback, FEEDBACK_TYPES, FEEDBACK_STATUSES, STATUS_LABELS,
     KIND_HELPFUL, KIND_NOT_HELPFUL,
     STATUS_PENDING, STATUS_APPROVED, STATUS_REJECTED, STATUS_WITHDRAWN,
@@ -25,18 +25,17 @@ from app.models.knowledge import (
 from app.models.system import ClientLogEntry, AdminAuditLog
 from app.models.quality import (
     GoldenSample, SampleReview, RegressionRun,
-    ModelExperiment, ModelExperimentVariant, ModelRoutingAdoption,
     RegressionFailureCase,
     SAMPLE_STATUSES, STATUS_TRANSITIONS, EXPECTED_CONCLUSIONS,
 )
 from app.models.mobile_handoff import MobileHandoff
 
 __all__ = [
-    "User", "LoginAttempt", "ApiKey",
+    "User", "LoginAttempt",
     "ChatSession", "ChatMessage", "AgentTask", "RetrievalTrace",
     "ChatImageUpload", "IMAGE_STATUSES",
     "TokenUsage", "SCENE_LABELS", "SCENE_FALLBACK_LABEL",
-    "UserFavorite", "DiagnosticTask", "MessageInsight",
+    "UserFavorite", "DiagnosticTask", "TaskReadReceipt", "MessageInsight",
     "AnswerFeedback", "FEEDBACK_TYPES", "FEEDBACK_STATUSES", "STATUS_LABELS",
     "KIND_HELPFUL", "KIND_NOT_HELPFUL",
     "STATUS_PENDING", "STATUS_APPROVED", "STATUS_REJECTED", "STATUS_WITHDRAWN",
@@ -55,7 +54,6 @@ __all__ = [
     "CANDIDATE_STATUSES", "CANDIDATE_STATUS_LABELS",
     "ClientLogEntry", "AdminAuditLog",
     "GoldenSample", "SampleReview", "RegressionRun",
-    "ModelExperiment", "ModelExperimentVariant", "ModelRoutingAdoption",
     "RegressionFailureCase",
     "SAMPLE_STATUSES", "STATUS_TRANSITIONS", "EXPECTED_CONCLUSIONS",
     "MobileHandoff",

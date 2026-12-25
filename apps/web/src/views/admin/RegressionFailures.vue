@@ -1,6 +1,6 @@
 <template>
-  <div class="admin-page failure-page">
-    <div class="page-head">
+  <div class="admin-page failure-page" :class="{ embedded: props.embedded }">
+    <div v-if="!props.embedded" class="page-head">
       <div>
         <h2 class="page-title">失败归因工作台</h2>
       </div>
@@ -188,6 +188,8 @@ import {
   type RegressionFailureDetail,
 } from '@/api/regressionFailures'
 import { diffText } from '@/utils/textDiff'
+
+const props = defineProps<{ embedded?: boolean }>()
 
 type RerunOutcome = RerunResponse & {
   total_samples?: number
@@ -459,6 +461,10 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+.failure-page.embedded {
+  padding: 0;
+}
+
 .failure-toolbar {
   display: flex;
   flex-wrap: wrap;

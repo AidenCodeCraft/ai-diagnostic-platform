@@ -6,7 +6,6 @@ from datetime import timedelta
 
 import pytest
 
-from app.core.config import settings
 from app.models import (
     AnswerFeedback,
     ChatMessage,
@@ -18,20 +17,12 @@ from app.models import (
     TokenUsage,
 )
 from app.services.system import model_pricing
-from app.services.knowledge import provider_registry as registry_module
 from app.services.system.operations_service import (
     OperationsService,
     candidate_doc_ids,
     message_doc_ids,
     utc_now,
 )
-
-
-@pytest.fixture(autouse=True)
-def _isolate_admin_model_config(monkeypatch):
-    """单测不读取开发机上的真实后台模型配置。"""
-
-    monkeypatch.setattr(registry_module, "_load_admin_config", lambda: {})
 
 
 def _session(db, model="deepseek-chat", *, deleted=False, created_at=None, title="会话"):
@@ -371,7 +362,8 @@ def test_overview_funnel_rates_mock_snapshot_and_model_filter(db_session):
 
     rates = data["rates"]
     assert rates["helpful_rate"] == pytest.approx(1 / 6, abs=1e-4)
-    assert rates["resolution_rate"] == pytest.approx(2 / 5, abs=1e-4)
+    # 仅 closed 算已解决；verify 中且仅关联黄金样本不算解决
+    assert rates["resolution_rate"] == pytest.approx(1 / 5, abs=1e-4)
     assert rates["golden_pass_rate"] == pytest.approx(4 / 5, abs=1e-4)
     assert rates["feedback_coverage"] == pytest.approx(6 / 2, abs=1e-4)
 
@@ -437,17 +429,12 @@ def test_overview_funnel_rates_mock_snapshot_and_model_filter(db_session):
     assert data["daily"][-1]["not_helpful"] == 5
     assert sum(day["sessions"] for day in data["daily"]) == 2
 
-    # ---- mock summary & alerts ----------------------------------------
-    mock = data["mock"]
-    assert mock["active"] is True
-    assert mock["models"] == 1
-    assert mock["sessions"] == 1
-    assert mock["token"] == 999
-    assert mock["cost"] == 0.0
-    assert mock["alert"]
+    # ---- 历史 Mock 数据从正式指标排除，且不再暴露演示汇总 ------------
+    assert "mock" not in data
 
     alerts = {item["key"]: item for item in data["alerts"]}
-    assert alerts["mock_mode"]["severity"] == "high"
+    assert "mock_mode" not in alerts
+    assert "mock_activity" not in alerts
     assert alerts["knowledge_zero_hit"]["severity"] == "high"
     assert alerts["model_negative:deepseek-chat"]["severity"] == "high"
     assert "model_negative:deepseek-reasoner" not in alerts
@@ -475,8 +462,8 @@ def test_overview_funnel_rates_mock_snapshot_and_model_filter(db_session):
     assert filtered["feedback"]["golden_converted"] == 1
     assert filtered["feedback"]["withdrawn"] == 0
     assert filtered["rates"]["helpful_rate"] == 0.0
-    # f3(closed) 与 f4(golden_sample_id) 两条都算已解决 → 2/2
-    assert filtered["rates"]["resolution_rate"] == pytest.approx(1.0, abs=1e-4)
+    # 仅 f3(closed) 算已解决；f4 仅关联黄金样本但仍在 verifying → 1/2
+    assert filtered["rates"]["resolution_rate"] == pytest.approx(0.5, abs=1e-4)
     assert filtered["rates"]["feedback_coverage"] == pytest.approx(2.0, abs=1e-4)
     assert [item["model"] for item in filtered["models"]] == ["deepseek-reasoner"]
     # 过滤后仅剩一条 reasoner 轨迹且零命中
@@ -562,84 +549,55 @@ def test_doc_id_extraction_helpers():
     assert message_doc_ids({"sources": [{"id": 11}, {"id": 11}]}) == {11}
 
 
-def test_runtime_mock_uses_admin_default_instead_of_stale_env(db_session, monkeypatch):
-    """后台已配置并默认使用真实模型时，环境里的 LLM_PROVIDER=mock 不应触发演示警报。"""
+def test_feedback_overview_only_counts_closed_as_resolved(db_session):
+    """ignored 不进待办/已解决，关联样本未关闭不算解决，人工 closed 无样本也算解决。"""
+    db = db_session
+    now = utc_now()
+    sample = GoldenSample(question="草稿样本", status="draft", source_type="feedback")
+    db.add(sample)
+    db.flush()
 
-    monkeypatch.setattr(
-        registry_module,
-        "_load_admin_config",
-        lambda: {
-            "llm": {
-                "models": [
-                    {
-                        "model": "deepseek-v4-flash",
-                        "provider": "deepseek",
-                        "api_key": "sk-test",
-                        "isDefault": True,
-                    }
-                ]
-            }
-        },
+    # 普通待办、超 3 天未关闭待办（用于验证 aging 告警口径）
+    _feedback(db, None, None, process_status="open")
+    _feedback(
+        db, None, None, process_status="open", created_at=now - timedelta(days=4),
     )
-    monkeypatch.setattr(settings, "LLM_PROVIDER", "mock")
+    # 仅关联草稿黄金样本但仍未关闭：golden_converted 计入、待办计入、解决不计
+    _feedback(
+        db, None, None, process_status="verifying", golden_sample_id=sample.id,
+    )
+    # 暂不处理：既不是 open/待办/老化，也不是 closed/已解决
+    _feedback(
+        db, None, None, process_status="ignored", created_at=now - timedelta(days=4),
+    )
+    # 人工关闭但无黄金样本：closed 且已解决，不要求样本或回归
+    _feedback(db, None, None, process_status="closed")
+    # 回归关闭且关联样本：closed + golden_converted，只计一次已解决
+    _feedback(
+        db, None, None, process_status="closed", golden_sample_id=sample.id,
+    )
+    db.commit()
 
-    data = OperationsService(db_session).overview(days=7)
-
-    assert data["mock"] == {
-        "active": False,
-        "models": 0,
-        "sessions": 0,
-        "cost": 0.0,
-        "token": 0,
-        "alert": None,
-        "provider": None,
-        "model": None,
-        "model_names": [],
-        "feedback": 0,
+    data = OperationsService(db).overview(days=7)
+    feedback = data["feedback"]
+    assert feedback == {
+        "helpful": 0,
+        "not_helpful": 6,
+        "total": 6,
+        "helpful_rate": 0.0,
+        "pending_review": 0,
+        "open": 3,
+        "closed": 2,
+        "golden_converted": 2,
+        "withdrawn": 0,
     }
-    assert "mock_mode" not in {item["key"] for item in data["alerts"]}
-    assert "mock_activity" not in {item["key"] for item in data["alerts"]}
+    # ignored 不计 open 也不并入 closed，因此三项之和小于 negative 总数。
+    assert feedback["open"] + feedback["closed"] == 5
+    assert "ignored_count" not in feedback
+    assert data["rates"]["resolution_rate"] == pytest.approx(2 / 6, abs=1e-4)
+    funnel = {item["key"]: item["count"] for item in data["funnel"]}
+    assert funnel["pending"] == feedback["open"] == 3
 
-
-def test_runtime_mock_follows_admin_default_when_it_is_actually_mock(db_session, monkeypatch):
-    """后台默认模型确实是 Mock 时仍保留高优先级模式提示。"""
-
-    monkeypatch.setattr(
-        registry_module,
-        "_load_admin_config",
-        lambda: {
-            "llm": {
-                "models": [
-                    {
-                        "model": "mock",
-                        "provider": "mock",
-                        "isDefault": True,
-                    }
-                ]
-            }
-        },
-    )
-    monkeypatch.setattr(settings, "LLM_PROVIDER", "deepseek")
-
-    data = OperationsService(db_session).overview(days=7)
-
-    assert data["mock"]["active"] is True
-    assert "Mock" in data["mock"]["alert"]
     alerts = {item["key"]: item for item in data["alerts"]}
-    assert alerts["mock_mode"]["severity"] == "high"
-
-
-def test_runtime_mock_supports_legacy_admin_llm_config(db_session, monkeypatch):
-    """兼容后台旧的 llm.provider/model 单模型配置。"""
-
-    monkeypatch.setattr(
-        registry_module,
-        "_load_admin_config",
-        lambda: {"llm": {"provider": "deepseek", "model": "deepseek-chat"}},
-    )
-    monkeypatch.setattr(settings, "LLM_PROVIDER", "mock")
-
-    data = OperationsService(db_session).overview(days=7)
-
-    assert data["mock"]["active"] is False
-    assert data["mock"]["alert"] is None
+    # 仅那条 4 天前且仍 open 的反馈计入老化；同时 4 天前的 ignored 被排除。
+    assert alerts["feedback_aging"]["count"] == 1

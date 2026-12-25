@@ -52,6 +52,66 @@ def _new_message(client, headers, session_id, content, role="assistant", **extra
     return resp.json()
 
 
+def _user_id(username):
+    from app.models.auth.user import User
+
+    db = _db()
+    try:
+        return db.query(User).filter(User.username == username).one().id
+    finally:
+        db.close()
+
+
+def _create_analysis(
+    user_id,
+    index=0,
+    *,
+    status="completed",
+    query=None,
+    summary=None,
+    error_message=None,
+    run_token=None,
+    filename=None,
+    **overrides,
+):
+    """直接落库一条真实 Analysis（模拟后端生命周期产物），返回 id。"""
+    from app.models.diagnostics.analysis import Analysis
+    from app.models.diagnostics.log import Log
+
+    db = _db()
+    try:
+        log = Log(
+            filename=filename or f"device-{index}.log",
+            file_path=f"logs/device-{index}.log",
+            size=1024,
+            status="uploaded",
+            upload_user_id=user_id,
+        )
+        db.add(log)
+        db.flush()
+        stamp = datetime(2026, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=index)
+        values = dict(
+            log_id=log.id,
+            owner_id=user_id,
+            status=status,
+            model="mock",
+            user_query=f"诊断任务{index}" if query is None else query,
+            summary=summary,
+            error_message=error_message,
+            run_token=run_token,
+            created_at=stamp,
+            updated_at=stamp,
+        )
+        values.update(overrides)
+        analysis = Analysis(**values)
+        db.add(analysis)
+        db.commit()
+        db.refresh(analysis)
+        return analysis.id
+    finally:
+        db.close()
+
+
 def test_workspace_endpoints_require_authentication(anon_client):
     cases = [
         ("GET", f"{WS}/favorites", None),
@@ -62,7 +122,6 @@ def test_workspace_endpoints_require_authentication(anon_client):
         ("PATCH", f"{WS}/favorites/1", {"title": "x"}),
         ("DELETE", f"{WS}/favorites/1", None),
         ("GET", f"{WS}/tasks", None),
-        ("POST", f"{WS}/tasks", {"title": "任务"}),
         ("GET", f"{WS}/tasks/1", None),
         ("PATCH", f"{WS}/tasks/1", {"is_read": True}),
         ("POST", f"{WS}/tasks/1/retry", None),
@@ -79,23 +138,35 @@ def test_workspace_endpoints_require_authentication(anon_client):
 
 
 def test_workspace_models_export_and_independent_references():
-    from app.models import DiagnosticTask, MessageInsight, UserFavorite
+    from app.models import DiagnosticTask, MessageInsight, TaskReadReceipt, UserFavorite
     from app.models.chat import (
         DiagnosticTask as ChatDiagnosticTask,
         MessageInsight as ChatMessageInsight,
+        TaskReadReceipt as ChatTaskReadReceipt,
         UserFavorite as ChatUserFavorite,
     )
 
     assert DiagnosticTask is ChatDiagnosticTask
+    assert TaskReadReceipt is ChatTaskReadReceipt
     assert MessageInsight is ChatMessageInsight
     assert UserFavorite is ChatUserFavorite
     assert UserFavorite.__tablename__ == "user_favorites"
     assert DiagnosticTask.__tablename__ == "diagnostic_tasks"
+    assert TaskReadReceipt.__tablename__ == "task_read_receipts"
     assert MessageInsight.__tablename__ == "message_insights"
     for model in (UserFavorite, DiagnosticTask):
         assert len(model.__table__.c.session_id.foreign_keys) == 0
         assert len(model.__table__.c.message_id.foreign_keys) == 0
     assert MessageInsight.__table__.c.message_id.unique is True
+    # 已读回执不改动旧表结构，只新增表；(user_id, analysis_id) 唯一。
+    assert TaskReadReceipt.__table__.c.user_id.foreign_keys
+    assert len(TaskReadReceipt.__table__.c.analysis_id.foreign_keys) == 0
+    unique_sets = {
+        tuple(sorted(column.name for column in constraint.columns))
+        for constraint in TaskReadReceipt.__table__.constraints
+        if constraint.__class__.__name__ == "UniqueConstraint"
+    }
+    assert unique_sets == {("analysis_id", "user_id")}
 
 
 def test_favorites_crud_search_persistence_and_isolation(
@@ -704,81 +775,184 @@ def test_favorite_citation_cross_user_cannot_read_or_reference(
 
 
 def test_tasks_lifecycle_unread_filters_retry_cancel_and_isolation(
-    client, admin_headers, engineer_headers
+    client, admin_headers, engineer_headers, monkeypatch
 ):
+    """任务中心只读真实 Analysis：状态/回执/重试/取消/隔离全部走后端真值。"""
+    from app.models.chat.chat_session import ChatMessage
+    from app.models.chat.user_workspace import DiagnosticTask, TaskReadReceipt
+    from app.models.diagnostics.analysis import Analysis
+    from app.services.diagnostics import analysis_task_service as task_module
+    from app.services.diagnostics.analysis_task_service import AnalysisTaskService  # noqa: F401
+
+    class _NoopExecutor:
+        def __init__(self):
+            self.calls = []
+
+        def submit(self, fn, *args, **kwargs):
+            self.calls.append((fn, args, kwargs))
+
+    executor = _NoopExecutor()
+    monkeypatch.setattr(task_module, "_EXECUTOR", executor)
+
+    admin_id = _user_id("admin")
+    engineer_id = _user_id("engineer")
     admin_session = _new_session(client, admin_headers, "任务来源会话")
     sid = admin_session["id"]
     mid = _new_message(client, admin_headers, sid, "诊断任务来源回答")["id"]
 
-    r = client.post(
-        f"{WS}/tasks",
-        json={
-            "title": "  诊断任务一  ",
-            "kind": "log",
-            "stage": "排队中",
-            "session_id": sid,
-            "message_id": mid,
-        },
-        headers=admin_headers,
+    # 旧表里的历史任务（以及没有 Analysis 的纯文本会话）不再产生任务中心条目。
+    db = _db()
+    db.add(
+        DiagnosticTask(
+            user_id=admin_id,
+            title="历史伪任务",
+            status="running",
+            progress=66,
+            stage="伪阶段",
+        )
     )
-    assert r.status_code == 201, r.text
-    task1 = r.json()
-    t1_id = task1["id"]
-    assert task1["title"] == "诊断任务一"
-    assert task1["status"] == "queued" and task1["progress"] == 0
-    assert task1["is_read"] is False and task1["completed_at"] is None
-    assert task1["kind"] == "log" and task1["stage"] == "排队中"
-    assert task1["session_id"] == sid and task1["message_id"] == mid
+    db.commit()
+    db.close()
+    empty = client.get(f"{WS}/tasks", headers=admin_headers)
+    assert empty.status_code == 200, empty.text
+    assert empty.json() == {"items": [], "total": 0, "unread_count": 0, "active_count": 0}
 
-    r = client.post(
-        f"{WS}/tasks",
-        json={
-            "title": "已完成任务",
-            "status": "completed",
-            "progress": 100,
-            "stage": "完成",
-            "result_summary": "诊断完成",
-        },
-        headers=admin_headers,
+    # 对外伪创建入口已移除。
+    fake_create = client.post(
+        f"{WS}/tasks", json={"title": "任务", "status": "running"}, headers=admin_headers
     )
-    assert r.status_code == 201, r.text
-    task2 = r.json()
-    t2_id = task2["id"]
-    assert task2["status"] == "completed" and task2["progress"] == 100
-    assert task2["completed_at"] is not None
+    assert fake_create.status_code == 405, fake_create.text
 
-    read = client.patch(
-        f"{WS}/tasks/{t2_id}", json={"is_read": True}, headers=admin_headers
+    t1 = _create_analysis(admin_id, 0, status="pending", query="诊断任务一")
+    t2 = _create_analysis(
+        admin_id,
+        1,
+        status="completed",
+        query="诊断任务二",
+        summary="根因：电源模块老化",
     )
-    assert read.status_code == 200, read.text
-    assert read.json()["is_read"] is True
-    assert read.json()["completed_at"] == task2["completed_at"]
+    t3 = _create_analysis(
+        admin_id,
+        2,
+        status="running",
+        query="诊断任务三",
+        summary="[进度] ④ 用知识库剧本校验日志证据…",
+    )
+    t4 = _create_analysis(
+        admin_id, 3, status="failed", query="诊断任务四", error_message="诊断超时"
+    )
+    t5 = _create_analysis(
+        admin_id, 4, status="cancelled", query="诊断任务五", error_message="用户已取消"
+    )
+    # 只有消息链能关联到会话/消息；Analysis 本身没有 session_id 列。
+    db = _db()
+    db.get(ChatMessage, mid).analysis_id = t1
+    db.commit()
+    db.close()
 
     data = client.get(f"{WS}/tasks", headers=admin_headers).json()
-    assert data["total"] == 2 and data["unread_count"] == 1
-    assert [item["id"] for item in data["items"]] == [t2_id, t1_id]
+    assert data["total"] == 5
+    assert data["unread_count"] == 5
+    assert data["active_count"] == 2  # pending + running；不受状态/已读筛选影响
+    assert [item["id"] for item in data["items"]] == [t5, t4, t3, t2, t1]
+    assert set(data.keys()) == {"items", "total", "unread_count", "active_count"}
 
-    unread = client.get(
-        f"{WS}/tasks", params={"unread": "true"}, headers=admin_headers
-    ).json()
-    assert unread["total"] == 1 and unread["unread_count"] == 1
-    assert [item["id"] for item in unread["items"]] == [t1_id]
-    read_only = client.get(
-        f"{WS}/tasks", params={"unread": "false"}, headers=admin_headers
-    ).json()
-    assert read_only["total"] == 1
-    # unread_count 是当前用户全部任务的未读角标，不随列表筛选被改写。
-    assert read_only["unread_count"] == 1
-    assert [item["id"] for item in read_only["items"]] == [t2_id]
+    expected_keys = {
+        "id", "analysis_id", "log_id", "session_id", "message_id", "title", "kind",
+        "status", "progress", "stage", "error_message", "result_summary", "is_read",
+        "created_at", "updated_at", "completed_at",
+    }
+    by_id = {item["id"]: item for item in data["items"]}
+    for item in data["items"]:
+        assert set(item.keys()) == expected_keys
+        assert item["id"] == item["analysis_id"]
+        assert item["kind"] == "analysis"
+        assert item["is_read"] is False
+
+    item1 = by_id[t1]
+    assert item1["title"] == "诊断任务一"
+    assert item1["status"] == "queued" and item1["progress"] == 0
+    assert item1["stage"] == "排队中"
+    assert item1["error_message"] is None and item1["result_summary"] is None
+    assert item1["completed_at"] is None
+    assert item1["session_id"] == sid and item1["message_id"] == mid
+    assert item1["log_id"] is not None
+    assert item1["updated_at"] == "2026-01-01T00:00:00+00:00"
+
+    item2 = by_id[t2]
+    assert item2["status"] == "completed" and item2["progress"] == 100
+    assert item2["stage"] == "已完成"
+    assert item2["result_summary"] == "根因：电源模块老化"
+    assert item2["completed_at"] == item2["updated_at"]
+    assert item2["error_message"] is None
+
+    item3 = by_id[t3]
+    assert item3["status"] == "running" and item3["progress"] is None
+    assert item3["stage"] == "④ 用知识库剧本校验日志证据…"
+    assert item3["result_summary"] is None and item3["completed_at"] is None
+
+    item4 = by_id[t4]
+    assert item4["status"] == "failed" and item4["progress"] is None
+    assert item4["stage"] == "失败" and item4["error_message"] == "诊断超时"
+    assert item4["completed_at"] is None
+
+    item5 = by_id[t5]
+    assert item5["status"] == "cancelled" and item5["progress"] is None
+    assert item5["stage"] == "已取消" and item5["error_message"] == "用户已取消"
+    assert item5["completed_at"] is None
+
+    # 已读：幂等 true，唯一回执；false 删除回执；不改 Analysis 生命周期字段。
+    read = client.patch(f"{WS}/tasks/{t2}", json={"is_read": True}, headers=admin_headers)
+    assert read.status_code == 200, read.text
+    assert read.json()["is_read"] is True
+    assert read.json()["completed_at"] == item2["completed_at"]
+    assert read.json()["status"] == "completed" and read.json()["result_summary"] == "根因：电源模块老化"
+    again = client.patch(f"{WS}/tasks/{t2}", json={"is_read": True}, headers=admin_headers)
+    assert again.status_code == 200 and again.json()["is_read"] is True
+    db = _db()
+    assert (
+        db.query(TaskReadReceipt)
+        .filter(TaskReadReceipt.user_id == admin_id, TaskReadReceipt.analysis_id == t2)
+        .count()
+        == 1
+    )
+    assert db.get(Analysis, t2).updated_at.strftime("%Y-%m-%d %H:%M:%S") == "2026-01-01 00:00:01"
+    db.close()
+
+    data = client.get(f"{WS}/tasks", headers=admin_headers).json()
+    assert data["total"] == 5 and data["unread_count"] == 4 and data["active_count"] == 2
+    assert [item["id"] for item in data["items"]] == [t5, t4, t3, t2, t1]
+
+    unread = client.get(f"{WS}/tasks", params={"unread": "true"}, headers=admin_headers).json()
+    assert unread["total"] == 4 and unread["unread_count"] == 4 and unread["active_count"] == 2
+    assert [item["id"] for item in unread["items"]] == [t5, t4, t3, t1]
+    read_only = client.get(f"{WS}/tasks", params={"unread": "false"}, headers=admin_headers).json()
+    assert read_only["total"] == 1 and read_only["unread_count"] == 4
+    assert read_only["active_count"] == 2
+    assert [item["id"] for item in read_only["items"]] == [t2]
+
+    queued_filter = client.get(f"{WS}/tasks", params={"status": "queued"}, headers=admin_headers).json()
+    assert [item["id"] for item in queued_filter["items"]] == [t1]
+    assert queued_filter["total"] == 1 and queued_filter["active_count"] == 2
+    assert queued_filter["unread_count"] == 4
     completed_filter = client.get(
         f"{WS}/tasks", params={"status": "completed"}, headers=admin_headers
     ).json()
-    assert completed_filter["total"] == 1
-    assert [item["id"] for item in completed_filter["items"]] == [t2_id]
-    failed_filter = client.get(
-        f"{WS}/tasks", params={"status": "failed"}, headers=admin_headers
+    assert [item["id"] for item in completed_filter["items"]] == [t2]
+    assert completed_filter["active_count"] == 2 and completed_filter["unread_count"] == 4
+    running_filter = client.get(f"{WS}/tasks", params={"status": "running"}, headers=admin_headers).json()
+    assert [item["id"] for item in running_filter["items"]] == [t3]
+    failed_filter = client.get(f"{WS}/tasks", params={"status": "failed"}, headers=admin_headers).json()
+    assert [item["id"] for item in failed_filter["items"]] == [t4]
+    cancelled_filter = client.get(
+        f"{WS}/tasks", params={"status": "cancelled"}, headers=admin_headers
     ).json()
-    assert failed_filter["total"] == 0 and failed_filter["items"] == []
+    assert [item["id"] for item in cancelled_filter["items"]] == [t5]
+    for status_value in ("failed", "cancelled"):
+        assert (
+            client.get(f"{WS}/tasks", params={"status": status_value}, headers=admin_headers).json()["total"]
+            == 1
+        )
     for bad_params in (
         {"status": "unknown"},
         {"unread": "maybe"},
@@ -786,131 +960,140 @@ def test_tasks_lifecycle_unread_filters_retry_cancel_and_isolation(
         {"offset": -1},
     ):
         assert (
-            client.get(f"{WS}/tasks", params=bad_params, headers=admin_headers).status_code
-            == 422
+            client.get(f"{WS}/tasks", params=bad_params, headers=admin_headers).status_code == 422
         ), bad_params
 
-    running = client.patch(
-        f"{WS}/tasks/{t1_id}",
-        json={
-            "status": "running",
-            "progress": 40,
-            "stage": "解析日志",
-            "error_message": "暂时告警",
-            "result_summary": "部分结果",
-        },
-        headers=admin_headers,
-    )
-    assert running.status_code == 200, running.text
-    assert running.json()["status"] == "running"
-    assert running.json()["progress"] == 40 and running.json()["stage"] == "解析日志"
-    assert running.json()["completed_at"] is None
-
-    # 参数边界与状态机非法值。
+    # PATCH 只允许 is_read；其余字段（哪怕以前可写）一律 422，且任务保持原样。
     for bad_body in (
-        {"progress": 101},
-        {"progress": -1},
-        {"progress": "40"},
-        {"status": "queued"},
-        {"status": "bogus"},
-        {"is_read": "yes"},
-    ):
-        resp = client.patch(f"{WS}/tasks/{t1_id}", json=bad_body, headers=admin_headers)
-        assert resp.status_code == 422, (bad_body, resp.text)
-    for bad_create in (
         {},
-        {"title": "   "},
-        {"title": "x", "status": "bogus"},
-        {"title": "x", "progress": 101},
+        {"status": "running"},
+        {"status": "cancelled"},
+        {"progress": 40},
+        {"progress": 101},
+        {"stage": "伪造阶段"},
+        {"title": "改标题"},
+        {"error_message": "伪造错误"},
+        {"result_summary": "伪造结果"},
+        {"kind": "analysis"},
+        {"unknown": 1},
+        {"is_read": True, "progress": 40},
+        {"is_read": True, "status": "completed"},
+        {"is_read": "yes"},
+        {"is_read": 1},
+        {"is_read": None},
     ):
-        resp = client.post(f"{WS}/tasks", json=bad_create, headers=admin_headers)
-        assert resp.status_code == 422, (bad_create, resp.text)
+        resp = client.patch(f"{WS}/tasks/{t1}", json=bad_body, headers=admin_headers)
+        assert resp.status_code == 422, (bad_body, resp.status_code, resp.text)
 
-    done = client.patch(
-        f"{WS}/tasks/{t1_id}",
-        json={
-            "status": "completed",
-            "progress": 100,
-            "stage": "完成",
-            "result_summary": "根因已定位",
-        },
-        headers=admin_headers,
-    )
-    assert done.status_code == 200, done.text
-    assert done.json()["status"] == "completed"
-    completed_at = done.json()["completed_at"]
-    assert completed_at is not None
-    marked = client.patch(
-        f"{WS}/tasks/{t1_id}", json={"is_read": True}, headers=admin_headers
-    )
-    assert marked.status_code == 200
-    assert marked.json()["completed_at"] == completed_at
-    assert marked.json()["is_read"] is True
+    unchanged = client.get(f"{WS}/tasks/{t1}", headers=admin_headers).json()
+    assert unchanged["title"] == "诊断任务一"
+    assert unchanged["status"] == "queued" and unchanged["progress"] == 0
+    assert unchanged["stage"] == "排队中" and unchanged["is_read"] is False
+    assert unchanged["error_message"] is None and unchanged["result_summary"] is None
+
+    # is_read true -> false 幂等切换，回执可删可重建。
+    marked = client.patch(f"{WS}/tasks/{t1}", json={"is_read": True}, headers=admin_headers)
+    assert marked.status_code == 200 and marked.json()["is_read"] is True
+    assert client.get(f"{WS}/tasks", headers=admin_headers).json()["unread_count"] == 3
+    unmarked = client.patch(f"{WS}/tasks/{t1}", json={"is_read": False}, headers=admin_headers)
+    assert unmarked.status_code == 200 and unmarked.json()["is_read"] is False
+    assert client.get(f"{WS}/tasks", headers=admin_headers).json()["unread_count"] == 4
+    db = _db()
     assert (
-        client.get(
-            f"{WS}/tasks", params={"unread": "true"}, headers=admin_headers
-        ).json()["total"]
+        db.query(TaskReadReceipt)
+        .filter(TaskReadReceipt.user_id == admin_id, TaskReadReceipt.analysis_id == t1)
+        .count()
         == 0
     )
-    assert (
-        client.post(f"{WS}/tasks/{t1_id}/retry", headers=admin_headers).status_code == 409
-    )
-    assert (
-        client.post(f"{WS}/tasks/{t1_id}/cancel", headers=admin_headers).status_code == 409
-    )
+    db.close()
 
-    # 取消/重试：queued -> cancelled -> queued；failed -> queued；running -> cancelled。
-    r = client.post(f"{WS}/tasks", json={"title": "可重试任务"}, headers=admin_headers)
-    t3_id = r.json()["id"]
-    cancelled = client.post(f"{WS}/tasks/{t3_id}/cancel", headers=admin_headers)
-    assert cancelled.status_code == 200 and cancelled.json()["status"] == "cancelled"
-    assert cancelled.json()["error_message"] is None
-    assert (
-        client.post(f"{WS}/tasks/{t3_id}/cancel", headers=admin_headers).status_code == 409
-    )
-    retried = client.post(f"{WS}/tasks/{t3_id}/retry", headers=admin_headers)
+    # 真实取消 running：Analysis 落库为 cancelled、令牌清空；随后取消/重试边界正确。
+    cancelled = client.post(f"{WS}/tasks/{t3}/cancel", headers=admin_headers)
+    assert cancelled.status_code == 200, cancelled.text
+    cancelled_body = cancelled.json()
+    assert cancelled_body["status"] == "cancelled"
+    assert cancelled_body["progress"] is None and cancelled_body["stage"] == "已取消"
+    assert cancelled_body["error_message"] == "用户已取消"
+    assert cancelled_body["result_summary"] is None and cancelled_body["completed_at"] is None
+    assert executor.calls == []
+    db = _db()
+    row3 = db.get(Analysis, t3)
+    assert row3.status == "cancelled" and row3.run_token is None and row3.error_message == "用户已取消"
+    db.close()
+    assert client.post(f"{WS}/tasks/{t3}/cancel", headers=admin_headers).status_code == 409
+    assert client.post(f"{WS}/tasks/{t2}/cancel", headers=admin_headers).status_code == 409
+    assert client.post(f"{WS}/tasks/{t4}/cancel", headers=admin_headers).status_code == 409
+    assert client.post(f"{WS}/tasks/{t1}/retry", headers=admin_headers).status_code == 409
+
+    # 重试已取消任务：真正走 AnalysisTaskService 提交后台执行并重置为未读。
+    client.patch(f"{WS}/tasks/{t3}", json={"is_read": True}, headers=admin_headers)
+    assert client.get(f"{WS}/tasks/{t1}", headers=admin_headers).json()["is_read"] is False
+    retried = client.post(f"{WS}/tasks/{t3}/retry", headers=admin_headers)
     assert retried.status_code == 200, retried.text
     reset = retried.json()
-    assert reset["status"] == "queued" and reset["progress"] == 0
+    assert reset["status"] == "queued" and reset["progress"] == 0 and reset["stage"] == "排队中"
     assert reset["error_message"] is None and reset["result_summary"] is None
     assert reset["is_read"] is False and reset["completed_at"] is None
+    assert len(executor.calls) == 1
+    fn, args, kwargs = executor.calls[0]
+    assert fn.__name__ == "_execute_async" and kwargs == {}
+    assert args[0] == t3 and args[1] == "诊断任务三"
+    token3 = args[2]
+    assert isinstance(token3, str) and len(token3) == 32
+    db = _db()
+    row3 = db.get(Analysis, t3)
+    assert row3.status == "pending" and row3.run_token == token3
+    assert row3.error_message is None
+    db.close()
+    assert client.post(f"{WS}/tasks/{t3}/retry", headers=admin_headers).status_code == 409
+    assert client.post(f"{WS}/tasks/{t3}/cancel", headers=admin_headers).json()["status"] == "cancelled"
+    retried2 = client.post(f"{WS}/tasks/{t3}/retry", headers=admin_headers)
+    assert retried2.status_code == 200 and retried2.json()["status"] == "queued"
+    assert len(executor.calls) == 2
+    token3b = executor.calls[1][1][2]
+    assert token3b != token3
 
-    failed = client.patch(
-        f"{WS}/tasks/{t3_id}",
-        json={
-            "status": "failed",
-            "progress": 70,
-            "stage": "失败",
-            "error_message": "诊断超时",
-            "result_summary": "旧结果",
-            "is_read": True,
-        },
-        headers=admin_headers,
+    # 重试 failed：错误清空、结果摘要清空、已读回执重置、提交新令牌。
+    client.patch(f"{WS}/tasks/{t4}", json={"is_read": True}, headers=admin_headers)
+    retried_failed = client.post(f"{WS}/tasks/{t4}/retry", headers=admin_headers)
+    assert retried_failed.status_code == 200, retried_failed.text
+    reset4 = retried_failed.json()
+    assert reset4["status"] == "queued" and reset4["progress"] == 0
+    assert reset4["error_message"] is None and reset4["result_summary"] is None
+    assert reset4["is_read"] is False and reset4["completed_at"] is None
+    assert len(executor.calls) == 3 and executor.calls[2][1][0] == t4
+    token4 = executor.calls[2][1][2]
+    db = _db()
+    assert db.get(Analysis, t4).status == "pending"
+    assert db.get(Analysis, t4).run_token == token4
+    assert db.get(Analysis, t4).error_message is None
+    db.close()
+
+    # 重试 completed：同样回到 pending，旧结果不再出现在任务中心，回执被清。
+    retried_done = client.post(f"{WS}/tasks/{t2}/retry", headers=admin_headers)
+    assert retried_done.status_code == 200, retried_done.text
+    reset2 = retried_done.json()
+    assert reset2["status"] == "queued" and reset2["progress"] == 0 and reset2["stage"] == "排队中"
+    assert reset2["result_summary"] is None and reset2["completed_at"] is None
+    assert reset2["is_read"] is False
+    assert len(executor.calls) == 4 and executor.calls[3][1][0] == t2
+    db = _db()
+    assert db.get(Analysis, t2).status == "pending" and db.get(Analysis, t2).run_token is not None
+    assert (
+        db.query(TaskReadReceipt)
+        .filter(TaskReadReceipt.user_id == admin_id, TaskReadReceipt.analysis_id == t2)
+        .count()
+        == 0
     )
-    assert failed.status_code == 200 and failed.json()["status"] == "failed"
-    assert failed.json()["error_message"] == "诊断超时"
-    retried = client.post(f"{WS}/tasks/{t3_id}/retry", headers=admin_headers)
-    assert retried.status_code == 200, retried.text
-    reset = retried.json()
-    assert reset["status"] == "queued" and reset["progress"] == 0
-    assert reset["error_message"] is None and reset["result_summary"] is None
-    assert reset["is_read"] is False and reset["completed_at"] is None
+    db.close()
 
-    r = client.patch(
-        f"{WS}/tasks/{t3_id}",
-        json={"status": "running", "progress": 10},
-        headers=admin_headers,
-    )
-    assert r.status_code == 200 and r.json()["status"] == "running"
-    r = client.post(f"{WS}/tasks/{t3_id}/cancel", headers=admin_headers)
-    assert r.status_code == 200 and r.json()["status"] == "cancelled"
-
-    # 隔离：列表互不可见，读/改/删/重试/取消他人任务均 404，不能绑定他人会话。
+    # 隔离：他人看不到、读/改/删/重试/取消均 404，且不会改到本人 Analysis 或回执。
     eng_list = client.get(f"{WS}/tasks", headers=engineer_headers)
     assert eng_list.status_code == 200
-    assert eng_list.json() == {"items": [], "total": 0, "unread_count": 0}
+    assert eng_list.json() == {"items": [], "total": 0, "unread_count": 0, "active_count": 0}
     for method, path_suffix, payload in [
         ("GET", "", None),
+        ("PATCH", "", {"is_read": True}),
         ("PATCH", "", {"title": "篡改"}),
         ("POST", "/retry", None),
         ("POST", "/cancel", None),
@@ -918,39 +1101,65 @@ def test_tasks_lifecycle_unread_filters_retry_cancel_and_isolation(
     ]:
         resp = client.request(
             method,
-            f"{WS}/tasks/{t1_id}{path_suffix}",
+            f"{WS}/tasks/{t1}{path_suffix}",
             json=payload,
             headers=engineer_headers,
         )
         assert resp.status_code == 404, (method, path_suffix, resp.text)
+    admin_view = client.get(f"{WS}/tasks/{t1}", headers=admin_headers).json()
+    assert admin_view["title"] == "诊断任务一" and admin_view["is_read"] is False
+    assert admin_view["status"] == "queued"
+    db = _db()
+    assert db.get(Analysis, t1).status == "pending"
     assert (
-        client.get(f"{WS}/tasks/{t1_id}", headers=admin_headers).json()["title"]
-        == "诊断任务一"
+        db.query(TaskReadReceipt)
+        .filter(TaskReadReceipt.user_id == engineer_id, TaskReadReceipt.analysis_id == t1)
+        .count()
+        == 0
     )
-    cross_task = client.post(
-        f"{WS}/tasks",
-        json={"title": "越权任务", "session_id": sid, "message_id": mid},
-        headers=engineer_headers,
-    )
-    assert cross_task.status_code == 404
+    db.close()
 
-    own = client.post(
-        f"{WS}/tasks", json={"title": "工程师任务"}, headers=engineer_headers
-    )
-    assert own.status_code == 201
-    own_id = own.json()["id"]
+    own_id = _create_analysis(engineer_id, 0, status="completed", query="工程师任务")
     eng_data = client.get(f"{WS}/tasks", headers=engineer_headers).json()
-    assert eng_data["total"] == 1 and eng_data["items"][0]["id"] == own_id
-    admin_ids = [
-        item["id"]
-        for item in client.get(f"{WS}/tasks", headers=admin_headers).json()["items"]
-    ]
+    assert eng_data["total"] == 1 and eng_data["unread_count"] == 1 and eng_data["active_count"] == 0
+    assert eng_data["items"][0]["id"] == own_id
+    assert eng_data["items"][0]["title"] == "工程师任务"
+    admin_ids = [item["id"] for item in client.get(f"{WS}/tasks", headers=admin_headers).json()["items"]]
     assert own_id not in admin_ids
     assert client.get(f"{WS}/tasks/{own_id}", headers=admin_headers).status_code == 404
+    assert (
+        client.patch(f"{WS}/tasks/{own_id}", json={"is_read": True}, headers=admin_headers).status_code
+        == 404
+    )
+    assert (
+        client.post(f"{WS}/tasks/{own_id}/retry", headers=admin_headers).status_code == 404
+    )
+    assert (
+        client.post(f"{WS}/tasks/{own_id}/cancel", headers=admin_headers).status_code == 404
+    )
+    assert client.delete(f"{WS}/tasks/{own_id}", headers=admin_headers).status_code == 404
+    # 工程师标记自己的任务已读不影响管理员未读数，也不影响管理员任务的回执。
+    eng_read = client.patch(f"{WS}/tasks/{own_id}", json={"is_read": True}, headers=engineer_headers)
+    assert eng_read.status_code == 200 and eng_read.json()["is_read"] is True
+    assert client.get(f"{WS}/tasks", headers=engineer_headers).json()["unread_count"] == 0
+    admin_after = client.get(f"{WS}/tasks", headers=admin_headers).json()
+    assert admin_after["unread_count"] == 5  # t1..t5 全部回到未读
+    assert admin_after["active_count"] == 4  # t1/t2/t3/t4 已回到 pending，t5 仍 cancelled
+    db = _db()
+    assert db.get(Analysis, own_id).status == "completed"
+    db.close()
 
-    assert client.delete(f"{WS}/tasks/{t1_id}", headers=admin_headers).status_code == 204
-    assert client.get(f"{WS}/tasks/{t1_id}", headers=admin_headers).status_code == 404
-    assert client.delete(f"{WS}/tasks/{t1_id}", headers=admin_headers).status_code == 404
+    # 删除：真实删除 Analysis 并清理回执；再次访问 404。
+    client.patch(f"{WS}/tasks/{t1}", json={"is_read": True}, headers=admin_headers)
+    assert client.delete(f"{WS}/tasks/{t1}", headers=admin_headers).status_code == 204
+    assert client.get(f"{WS}/tasks/{t1}", headers=admin_headers).status_code == 404
+    assert client.delete(f"{WS}/tasks/{t1}", headers=admin_headers).status_code == 404
+    db = _db()
+    assert db.get(Analysis, t1) is None
+    assert db.query(TaskReadReceipt).filter(TaskReadReceipt.analysis_id == t1).count() == 0
+    legacy = db.query(DiagnosticTask).filter(DiagnosticTask.user_id == admin_id).one()
+    assert legacy.title == "历史伪任务" and legacy.status == "running" and legacy.progress == 66
+    db.close()
 
 
 def test_conclusion_generation_strips_markdown_and_paths():
@@ -1242,13 +1451,7 @@ def test_quick_actions_sanitized_flags_and_read_only(client, admin_headers, engi
         r"\]\(",
     ]
     results = {}
-    for action in (
-        "checklist",
-        "followup",
-        "customer_reply",
-        "knowledge_draft",
-        "ticket_draft",
-    ):
+    for action in ("checklist", "customer_reply", "knowledge_draft"):
         resp = client.post(
             url,
             json={"action": action, "question": "设备无法启动"},
@@ -1282,8 +1485,6 @@ def test_quick_actions_sanitized_flags_and_read_only(client, admin_headers, engi
     assert any("更换电源模块" in line for line in checklist)
     assert any("电源模块老化" in line for line in checklist)
 
-    followup = results["followup"]["content"]
-    assert "设备无法启动" in followup and "？" in followup
     customer = results["customer_reply"]["content"]
     assert "电源模块老化" in customer and "更换电源模块" in customer
     assert "建议您按以下步骤处理" in customer
@@ -1292,17 +1493,6 @@ def test_quick_actions_sanitized_flags_and_read_only(client, admin_headers, engi
     for heading in ("## 问题现象", "## 可能原因", "## 处理步骤", "## 审核状态"):
         assert heading in knowledge
     assert "待管理员审核后入库" in knowledge
-    ticket = results["ticket_draft"]["content"]
-    assert results["ticket_draft"]["title"] == "复制诊断摘要"
-    assert ticket.startswith("# 诊断摘要")
-    for heading in ("**摘要标题**", "**可能原因**", "**建议处理步骤**", "**当前状态**"):
-        assert heading in ticket
-    assert "当前未接入工单系统，不会创建或提交工单" in ticket
-    assert "工单草稿" not in ticket
-    assert "生成工单" not in ticket
-    assert "尚未提交工单系统" not in ticket
-    assert "内部推理" not in ticket and "工具日志" not in ticket
-
     # 动作不落库（含不写 MessageInsight 缓存）、不改写/删除原消息。
     db = _db()
     assert (
@@ -1321,9 +1511,17 @@ def test_quick_actions_sanitized_flags_and_read_only(client, admin_headers, engi
         == 422
     )
     assert client.post(url, json={}, headers=admin_headers).status_code == 422
+    # 已下线的快捷动作不再被后端接受。
+    for retired in ("followup", "ticket_draft"):
+        assert (
+            client.post(
+                url, json={"action": retired, "question": "设备无法启动"}, headers=admin_headers
+            ).status_code
+            == 422
+        )
     assert (
         client.post(
-            url, json={"action": "followup", "question": 123}, headers=admin_headers
+            url, json={"action": "checklist", "question": 123}, headers=admin_headers
         ).status_code
         == 422
     )
@@ -1770,7 +1968,11 @@ def test_conclusion_boundaries_and_all_actions_strip_sensitive_text():
         "TokenUsage",
         "[本地日志]",
     )
-    for action in ("checklist", "followup", "customer_reply", "knowledge_draft", "ticket_draft"):
+    import pytest
+
+    from app.services.chat.workspace_service import WorkspaceValidationError
+
+    for action in ("checklist", "customer_reply", "knowledge_draft"):
         result = build_quick_action(
             action,
             dirty,
@@ -1782,5 +1984,8 @@ def test_conclusion_boundaries_and_all_actions_strip_sensitive_text():
         assert result["content"].strip()
         for token in banned:
             assert token not in result["content"], (action, token, result["content"])
+    for retired in ("followup", "ticket_draft"):
+        with pytest.raises(WorkspaceValidationError):
+            build_quick_action(retired, dirty)
     checklist = build_quick_action("checklist", base)
     assert "- [ ] " in checklist["content"]

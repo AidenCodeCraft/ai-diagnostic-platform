@@ -1,1 +1,1 @@
-"""Chat API — AI conversation, agent, and task endpoints."""
+"""Chat API — conversation, image, and feedback endpoints."""

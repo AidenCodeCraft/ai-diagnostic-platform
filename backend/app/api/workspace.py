@@ -185,18 +185,6 @@ def list_tasks(
         raise _http(exc, db) from exc
 
 
-@router.post("/tasks", status_code=201)
-def create_task(
-    body: Dict[str, Any],
-    db: Session = Depends(get_db_session),
-    user_id: int = Depends(require_auth),
-):
-    try:
-        return WorkspaceService(db).create_task(user_id, body)
-    except WorkspaceError as exc:
-        raise _http(exc, db) from exc
-
-
 @router.get("/tasks/{task_id}")
 def get_task(
     task_id: int,

@@ -83,20 +83,17 @@ const icons: Record<string, string> = {
   users: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
   logs: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="16" y2="17"/>',
   audit: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>',
+  inbox: '<polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
   quality: '<path d="M3 3v18h18"/><path d="M7 15l4-6 4 4 4-7"/>',
-  stats: '<path d="M3 3v18h18"/><rect x="7" y="11" width="3" height="6"/><rect x="12" y="7" width="3" height="10"/><rect x="17" y="13" width="3" height="4"/>',
   pipeline: '<path d="M3 12h4l3 8 4-16 3 8h4"/>',
   operationLogs: '<path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
   costs: '<circle cx="12" cy="12" r="9"/><path d="M8.5 8.5l3.5 4.5 3.5-4.5"/><line x1="12" y1="13" x2="12" y2="17"/><line x1="9" y1="14.5" x2="15" y2="14.5"/>',
-  experiment: '<path d="M9 3h6"/><path d="M10 3v6l-5 8a2 2 0 0 0 1.7 3h10.6a2 2 0 0 0 1.7-3l-5-8V3"/><line x1="7" y1="15" x2="17" y2="15"/>',
-  triage: '<path d="M10.3 3.6a2 2 0 0 1 3.4 0l.8 1.4H19a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-11a2 2 0 0 1 2-2h4.5z"/><line x1="12" y1="10" x2="12" y2="14"/><circle cx="12" cy="17" r="0.6"/>',
-  candidate: '<path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9"/>',
   about: '<circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>',
 }
 
-/** 待办角标来源：logs=失败回答消息，audit=待审核的用户反馈，quality=待我审核样本 */
-type BadgeKey = 'logs' | 'audit' | 'quality'
+/** 待办角标来源：logs=失败回答消息，audit=待审核的用户反馈，quality=待我审核样本，inbox=待审核条目+索引失败项 */
+type BadgeKey = 'logs' | 'audit' | 'quality' | 'inbox'
 
 interface MenuItem {
   title: string
@@ -125,12 +122,9 @@ const groups: MenuGroup[] = [
     key: 'quality',
     title: '内容与质量',
     items: [
+      { title: '知识收件箱', to: '/admin/knowledge-inbox', icon: 'inbox', badge: 'inbox' },
       { title: '用户反馈', to: '/admin/audit', icon: 'audit', badge: 'audit' },
-      { title: '知识候选审核', to: '/admin/knowledge-candidates', icon: 'candidate' },
-      { title: '回答质量', to: '/admin/stats', icon: 'stats' },
-      { title: '黄金集回归', to: '/admin/quality', icon: 'quality', badge: 'quality' },
-      { title: '失败归因', to: '/admin/regression-failures', icon: 'triage' },
-      { title: '模型实验', to: '/admin/experiments', icon: 'experiment' },
+      { title: '黄金集', to: '/admin/quality', icon: 'quality', badge: 'quality' },
     ],
   },
   {
@@ -170,26 +164,44 @@ watch(
 )
 
 // ── 待办角标：只取总数，失败静默（角标是辅助信息，不该打扰使用） ──
-const badges = ref<Record<BadgeKey, number>>({ logs: 0, audit: 0, quality: 0 })
+const badges = ref<Record<BadgeKey, number>>({ logs: 0, audit: 0, quality: 0, inbox: 0 })
+/** 收件箱角标拆成两口径，悬停说明里分别展示待审核与索引失败，避免数字对不上。 */
+const inboxBadgeCounts = ref({ pending: 0, failedIndex: 0 })
 let badgeTimer: number | undefined
 
 async function fetchBadges(): Promise<void> {
-  const [failed, drafts, pending] = await Promise.allSettled([
+  const [failed, drafts, pending, inbox] = await Promise.allSettled([
     // 「对话内容」角标统计的是失败回答消息（列表里点开对应会话即可看到并处理），
     // 不是 analyses 里失败的预处理任务 —— 后者属于「运行监控」口径，接在这里会
     // 出现「有 1 条提示但列表里没有任何待处理内容」的错位。
     client.get('/admin/conversations/failed-count'),
     client.get('/admin/feedbacks', { params: { status: 'pending', page_size: 1 } }),
     client.get('/quality/golden-samples/pending', { params: { page_size: 1 } }),
+    // 统一收件箱：只取全量 counts（不受筛选影响），不拉列表正文。
+    client.get('/admin/knowledge-inbox', { params: { page: 1, page_size: 1 } }),
   ])
   const countOf = (result: PromiseSettledResult<any>, pick: (data: any) => number): number => {
     if (result.status !== 'fulfilled') return 0
     try { return pick(result.value?.data) } catch { return 0 }
   }
+  let inboxCounts = { pending: 0, failedIndex: 0 }
+  if (inbox.status === 'fulfilled') {
+    try {
+      const rawCounts = inbox.value?.data?.counts
+      if (rawCounts && typeof rawCounts === 'object') {
+        inboxCounts = {
+          pending: Number(rawCounts.pending) || 0,
+          failedIndex: Number(rawCounts.failed_index) || 0,
+        }
+      }
+    } catch { /* 角标失败静默 */ }
+  }
+  inboxBadgeCounts.value = inboxCounts
   badges.value = {
     logs: countOf(failed, data => Number(data?.total) || 0),
     audit: countOf(drafts, data => Number(data?.total) || 0),
     quality: countOf(pending, data => Number(data?.total) || 0),
+    inbox: inboxCounts.pending + inboxCounts.failedIndex,
   }
 }
 
@@ -215,6 +227,13 @@ function badgeTitle(key?: BadgeKey): string {
   }
   if (key === 'audit') {
     return `${count} 条用户反馈待审核`
+  }
+  if (key === 'inbox') {
+    const parts: string[] = []
+    if (inboxBadgeCounts.value.pending > 0) parts.push(`${inboxBadgeCounts.value.pending} 条待审核`)
+    if (inboxBadgeCounts.value.failedIndex > 0) parts.push(`${inboxBadgeCounts.value.failedIndex} 条索引失败`)
+    const detail = parts.length > 0 ? `（${parts.join('，')}）` : ''
+    return `${count} 条知识收件箱待办${detail}，在「知识收件箱」中查看并处理`
   }
   return `${count} 条黄金集样本待你审核`
 }

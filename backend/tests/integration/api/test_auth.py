@@ -173,7 +173,7 @@ def test_seed_users_is_disabled_outside_debug(monkeypatch):
 
 
 # ------------------------------------------------------------------
-# 认证与对象属主边界（chat / function-calling / vector / api-keys）
+# 认证与向量接口边界（vector）
 # ------------------------------------------------------------------
 
 def _register_user(client, username: str):
@@ -189,14 +189,6 @@ def _register_user(client, username: str):
 @pytest.mark.parametrize(
     ("method", "path", "payload"),
     [
-        ("post", "/api/v1/api-keys", {"user_id": 1}),
-        ("get", "/api/v1/api-keys", None),
-        ("post", "/api/v1/agents/run/1", None),
-        ("get", "/api/v1/agents/tasks", None),
-        ("get", "/api/v1/agents/tasks/missing", None),
-        ("delete", "/api/v1/agents/tasks/missing", None),
-        ("post", "/api/v1/function-calling/chat", {"messages": [{"role": "user", "content": "hi"}]}),
-        ("get", "/api/v1/function-calling/tools", None),
         ("post", "/api/v1/vector/search", {"query": "anything"}),
         ("get", "/api/v1/vector/status", None),
         ("post", "/api/v1/vector/reindex-all", None),
@@ -206,78 +198,6 @@ def test_chat_management_and_vector_routes_require_authentication(anon_client, m
     kwargs = {"json": payload} if payload is not None else {}
     resp = getattr(anon_client, method)(path, **kwargs)
     assert resp.status_code == 401, f"{method.upper()} {path}: {resp.status_code} {resp.text}"
-
-
-def test_api_keys_are_bound_to_the_authenticated_account(client):
-    alice_id, alice_headers = _register_user(client, "key_alice")
-    bob_id, bob_headers = _register_user(client, "key_bob")
-
-    forbidden = client.post(
-        "/api/v1/api-keys",
-        headers=alice_headers,
-        json={"user_id": bob_id, "name": "not-mine"},
-    )
-    assert forbidden.status_code == 403
-    assert forbidden.json()["detail"].endswith("API Key")
-
-    created = client.post("/api/v1/api-keys", headers=alice_headers, json={"name": "mine"})
-    assert created.status_code == 201
-    key_id = created.json()["id"]
-    assert created.json()["api_key"].startswith("ak-")
-
-    assert client.get("/api/v1/api-keys", headers=bob_headers).json() == []
-    assert client.get(
-        f"/api/v1/api-keys?user_id={alice_id}", headers=bob_headers
-    ).status_code == 403
-    # 冒用 user_id 也不能吊销其他账号的 Key。
-    assert client.delete(
-        f"/api/v1/api-keys/{key_id}?user_id={alice_id}", headers=bob_headers
-    ).status_code == 404
-    assert client.delete(f"/api/v1/api-keys/{key_id}", headers=alice_headers).status_code == 204
-
-
-def test_agent_objects_are_scoped_to_owner(client):
-    alice_id, alice_headers = _register_user(client, "agent_alice")
-    _, bob_headers = _register_user(client, "agent_bob")
-
-    upload = client.post(
-        "/api/v1/logs/upload",
-        headers=alice_headers,
-        files={"file": ("kernel.log", b"kernel: [ 123.456789] usb 1-1: timeout\n", "text/plain")},
-        data={"description": "owner isolation"},
-    )
-    assert upload.status_code == 200, upload.text
-    log_id = upload.json()["id"]
-
-    bob_run = client.post(f"/api/v1/agents/run/{log_id}", headers=bob_headers)
-    assert bob_run.status_code == 200, bob_run.text
-    bob_task_id = bob_run.json()["task_id"]
-    bob_items = client.get("/api/v1/agents/tasks", headers=bob_headers).json()["items"]
-    assert [task["task_id"] for task in bob_items] == [bob_task_id]
-
-    alice_run = client.post(f"/api/v1/agents/run/{log_id}", headers=alice_headers)
-    assert alice_run.status_code == 200, alice_run.text
-    alice_task_id = alice_run.json()["task_id"]
-
-    alice_items = client.get("/api/v1/agents/tasks", headers=alice_headers).json()["items"]
-    assert [task["task_id"] for task in alice_items] == [alice_task_id]
-    assert alice_items[0]["log_id"] == log_id
-    # Bob 的列表仍只有自己的任务；直接按 id 取/删 Alice 的任务必须不可见。
-    assert [
-        task["task_id"]
-        for task in client.get("/api/v1/agents/tasks", headers=bob_headers).json()["items"]
-    ] == [bob_task_id]
-    assert client.get(f"/api/v1/agents/tasks/{alice_task_id}", headers=bob_headers).status_code == 404
-    assert client.delete(f"/api/v1/agents/tasks/{alice_task_id}", headers=bob_headers).status_code == 404
-
-    # 管理侧仍可查看全量任务（含历史 owner_id 为空的任务）。
-    admin_items = client.get("/api/v1/agents/tasks").json()["items"]
-    assert {alice_task_id, bob_task_id} <= {task["task_id"] for task in admin_items}
-    # 只删除自己的任务。
-    assert client.delete(f"/api/v1/agents/tasks/{alice_task_id}", headers=alice_headers).status_code == 204
-    assert client.get(f"/api/v1/agents/tasks/{alice_task_id}", headers=alice_headers).status_code == 404
-    assert client.get(f"/api/v1/agents/tasks/{bob_task_id}", headers=bob_headers).status_code == 200
-    assert alice_id > 0
 
 
 def test_vector_reads_are_authenticated_and_writes_require_admin(client):
@@ -291,25 +211,3 @@ def test_vector_reads_are_authenticated_and_writes_require_admin(client):
     assert client.post(
         "/api/v1/vector/embed", headers=user_headers, json={"text": "spend guard"}
     ).status_code == 403
-
-
-def test_function_calling_validates_messages_and_iteration_budget(client):
-    _, user_headers = _register_user(client, "tool_user")
-    too_many_messages = [
-        {"role": "user", "content": "x"} for _ in range(21)
-    ]
-    assert client.post(
-        "/api/v1/function-calling/chat",
-        headers=user_headers,
-        json={"messages": too_many_messages},
-    ).status_code == 422
-    assert client.post(
-        "/api/v1/function-calling/chat",
-        headers=user_headers,
-        json={"messages": [{"role": "user", "content": "hi"}], "max_iterations": 11},
-    ).status_code == 422
-    assert client.post(
-        "/api/v1/function-calling/chat",
-        headers=user_headers,
-        json={"messages": [], "max_iterations": 1},
-    ).status_code == 422

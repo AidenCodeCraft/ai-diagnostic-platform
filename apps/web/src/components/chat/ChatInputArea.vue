@@ -1,9 +1,5 @@
 <template>
   <div class="input-container">
-    <!-- PM-M3 演示模式：选择/使用 Mock 模型时持续显著提示 -->
-    <div v-if="isMockSelected" class="demo-mode-banner" role="status" data-testid="demo-mode-banner">
-      <strong>演示模式：</strong>Mock 回答仅用于体验，不作为真实诊断结论，也不计入正式质量/费用统计
-    </div>
     <!-- 附件列表 -->
     <div v-if="files.length > 0" class="upload-area">
       <div v-for="fa in files" :key="fa.id" class="upload-file-card">
@@ -103,7 +99,7 @@ import { useFormat } from '@/composables/useFormat'
 import { adminApi, type ModelOption } from '@/api/admin'
 import type { FileAttachment, ImageAttachment } from './types'
 import { stageLabel } from '@/utils/ingestProgress'
-import { isMockOption } from '@/utils/feedbackReceipt'
+import { filterPublicModels, isMockModelValue } from '@/utils/publicModel'
 
 const { formatFileSize } = useFormat()
 
@@ -147,14 +143,18 @@ const availableModels = ref<ModelOption[]>([])
 /** 模型列表为空/加载失败：禁用下拉但保留当前值继续可发送（兼容无模型目录的部署与测试） */
 const modelsEmpty = ref(false)
 const modelsError = ref(false)
-const currentSelected = ref(props.selectedModel || '')
+// 旧版本可能把 Mock 持久化为选中项；初值就不回显它，待模型目录加载后切到可用默认模型
+const currentSelected = ref(isMockModelValue(props.selectedModel) ? '' : (props.selectedModel || ''))
 
-watch(() => props.selectedModel, (v) => { currentSelected.value = v || '' })
+watch(() => props.selectedModel, (v) => {
+  currentSelected.value = isMockModelValue(v) ? '' : (v || '')
+})
 
 const modelOptions = computed<ModelOption[]>(() => {
   if (availableModels.value.length) return availableModels.value
   const value = currentSelected.value || props.selectedModel || ''
-  return value ? [{ label: value, value, isDefault: false }] : []
+  if (!value || isMockModelValue(value)) return []
+  return [{ label: value, value, isDefault: false }]
 })
 const modelSelectDisabled = computed(() => modelsLoading.value || modelsError.value || modelsEmpty.value || availableModels.value.length === 0)
 const modelNotice = computed(() => {
@@ -162,15 +162,8 @@ const modelNotice = computed(() => {
   if (modelsEmpty.value) return '暂无可用模型，沿用当前模型'
   return ''
 })
-const isMockSelected = computed(() => {
-  const value = currentSelected.value || props.selectedModel
-  const option = availableModels.value.find(m => m.value === value)
-  return isMockOption(option || { value }) || isMockOption({ value })
-})
-
 function optionLabel(m: ModelOption): string {
-  const base = m.label || m.value
-  return (m as any).is_mock ? `${base}（演示模式）` : base
+  return m.label || m.value
 }
 
 function onSelectModel(value: string) {
@@ -244,14 +237,14 @@ async function loadAvailableModels() {
   try {
     const { data } = await adminApi.getAvailableModels()
     const raw: any = Array.isArray(data) ? data : ((data as any)?.models || (data as any)?.items || [])
-    const list: ModelOption[] = (Array.isArray(raw) ? raw : [])
+    const list: ModelOption[] = filterPublicModels((Array.isArray(raw) ? raw : [])
       .filter((m: any) => m && typeof m.value === 'string' && m.value.trim())
       .map((m: any) => ({
         ...m,
         value: m.value,
         label: m.label || m.value,
         isDefault: !!m.isDefault,
-      }))
+      })))
     if (!list.length) {
       // 不硬编码深层默认，也不覆盖用户当前选择；仅禁用下拉并保留当前值发送
       availableModels.value = []
@@ -589,17 +582,6 @@ defineExpose({ openFilePicker })
   color: var(--chat-source-link, #2563eb);
   font-size: 11px;
   cursor: pointer;
-}
-
-.demo-mode-banner {
-  margin: 0 0 8px;
-  padding: 8px 12px;
-  border: 1px solid #f59e0b;
-  border-radius: 8px;
-  background: #fffbeb;
-  color: #92400e;
-  font-size: 13px;
-  line-height: 1.5;
 }
 
 /* Element Plus 2.7+ 的 el-select 使用 .el-select__wrapper（旧版为 .el-input__wrapper），

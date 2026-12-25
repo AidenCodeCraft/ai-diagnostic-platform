@@ -28,6 +28,7 @@ from app.services.knowledge.knowledge_service import KnowledgeService
 from app.services.knowledge.profile_service import KnowledgeProfileService
 from app.services.knowledge.document_meta_service import KnowledgeSectionService
 from app.services.infrastructure.llm_service import LLMService
+from app.services.inference import ScopedResultMemo, normalize_search_query
 from app.services.diagnostics.parser_service import LogParserService
 from app.services.diagnostics.knowledge_log_locator import KnowledgeLogLocator
 from app.services.diagnostics.keyword_context_locator import KeywordContextLocator
@@ -72,6 +73,7 @@ class DiagnosisPipeline:
         self.profile_service = KnowledgeProfileService(db)
         self.section_service = KnowledgeSectionService(db)
         self.locator = KnowledgeLogLocator()
+        self._knowledge_search_memo = ScopedResultMemo()
 
     # ==================================================================
     # Public API
@@ -94,6 +96,9 @@ class DiagnosisPipeline:
                   trimmed_log (裁剪后的日志), pipeline_stages (阶段信息)
         """
         filename = Path(file_path).name
+        # Each run is one request scope: reuse successful knowledge searches
+        # within this run only, never across requests on a reused instance.
+        self._knowledge_search_memo = ScopedResultMemo()
         logger.info(
             "[Pipeline] Stage 0 — 开始: file=%s query=%s",
             filename, user_query[:80] if user_query else "(无)",
@@ -262,7 +267,7 @@ class DiagnosisPipeline:
         if len(query) < 2:
             return None
         try:
-            items = self.knowledge.search(query, page_size=5).get("items", [])
+            items = self._cached_knowledge_search(query, page_size=5).get("items", [])
         except Exception as exc:  # noqa: BLE001 - 检索失败时回退旧流程
             logger.warning("[Pipeline] 知识检索失败，回退全量流程: %s", exc)
             return None
@@ -805,10 +810,32 @@ class DiagnosisPipeline:
         if not combined.strip():
             return []
         try:
-            result = self.knowledge.search(combined, page_size=5)
+            result = self._cached_knowledge_search(combined, page_size=5)
             return result.get("items", [])
         except Exception:
             return []
+
+    def _get_knowledge_search_memo(self) -> ScopedResultMemo:
+        """Return this instance's current request-scoped retrieval memo."""
+        memo = getattr(self, "_knowledge_search_memo", None)
+        if memo is None:
+            # Tests may construct the pipeline via object.__new__.
+            memo = ScopedResultMemo()
+            self._knowledge_search_memo = memo
+        return memo
+
+    def _cached_knowledge_search(self, query: str, page_size: int = 5):
+        """Knowledge search memoized by normalized query + page_size.
+
+        Failed lookups raise through ScopedResultMemo without being stored, so
+        callers may retry after a transient retrieval error.
+        """
+        memo = self._get_knowledge_search_memo()
+        key = (normalize_search_query(query), int(page_size))
+        return memo.get_or_load(
+            key,
+            lambda: self.knowledge.search(query, page_size=page_size),
+        )
 
     # ==================================================================
     # Stage 3.5: 知识驱动日志定位

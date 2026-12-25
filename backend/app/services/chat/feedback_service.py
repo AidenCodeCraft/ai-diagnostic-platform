@@ -1141,7 +1141,12 @@ class FeedbackService:
         operator: Optional[User] = None,
         request: Any = None,
     ) -> Dict[str, Any]:
-        """更新反馈处理流程。关闭前必须已转黄金样本且回归通过。"""
+        """更新反馈处理流程。
+
+        人工关闭只需选择非 ``regression_passed`` 的处置类型并填写说明；
+        ``regression_passed`` 仍须绑定真实通过的逐样本全量回归证据。
+        旧数据中已关闭的记录允许继续维护、重新打开或补充关联样本，不追溯校验。
+        """
         _, raw_id = self._parse_item_id(item_id)
         record = self._get_feedback(raw_id)
         if not record.is_active or record.status == STATUS_WITHDRAWN:
@@ -1166,7 +1171,9 @@ class FeedbackService:
         if "assigned_to" in data:
             assigned_to = self._resolve_assignable_user(data.get("assigned_to"))
 
-        resolution_type = record.resolution_type
+        previous_resolution_type = record.resolution_type
+        resolution_type = previous_resolution_type
+        resolution_type_explicit = "resolution_type" in data
         if "resolution_type" in data:
             raw_resolution = data.get("resolution_type")
             if raw_resolution is None or raw_resolution == "":
@@ -1184,18 +1191,57 @@ class FeedbackService:
         if "resolution_note" in data:
             resolution_note = _truncate(data.get("resolution_note"), 4000)
 
+        entering_closed = new_status == "closed" and old_status != "closed"
+        resolution_type_changed = (
+            resolution_type_explicit and resolution_type != previous_resolution_type
+        )
+        if entering_closed and not (resolution_type_explicit and resolution_type):
+            raise FeedbackValidationError(
+                "关闭反馈必须显式选择有效的 resolution_type"
+            )
+        if (
+            new_status == "closed"
+            and resolution_type_explicit
+            and not resolution_type
+            and previous_resolution_type
+        ):
+            # 旧 closed 本就没有类型时，空值是与存量一致的 no-op，允许负责人/
+            # 备注的旧客户端整包回传；已有最终类型则禁止清空。
+            raise FeedbackValidationError("已关闭反馈的 resolution_type 不能为空")
+
         if new_status == "ignored":
             # 前端显式置为 ignored 时必须同时给出处理说明
             if "process_status" in data and not (resolution_note or "").strip():
                 raise FeedbackValidationError("ignored（暂不处理）必须填写 resolution_note")
             if not (resolution_note or "").strip():
                 raise FeedbackValidationError("ignored（暂不处理）必须填写 resolution_note")
-        if new_status == "closed":
-            if not record.golden_sample_id or resolution_type != "regression_passed":
-                raise ReviewConflict(
-                    "关闭前必须已转黄金样本且回归验证通过（resolution_type=regression_passed）"
-                )
-        if resolution_type == "regression_passed" and not self._regression_passed_evidence(record):
+
+        has_resolution_note = bool((resolution_note or "").strip())
+        had_resolution_note = bool((record.resolution_note or "").strip())
+        asserting_manual_close = (
+            new_status == "closed"
+            and resolution_type not in (None, "regression_passed")
+            and (
+                entering_closed
+                or resolution_type_changed
+                or (had_resolution_note and not has_resolution_note)
+            )
+        )
+        if asserting_manual_close and not has_resolution_note:
+            raise FeedbackValidationError(
+                "人工关闭反馈必须填写 resolution_note（处置说明）"
+            )
+
+        # 仅对“新宣称回归通过”的请求做证据门禁：
+        # - 新进入 closed 且本次显式提交 regression_passed；
+        # - 或把处置类型新改为 regression_passed（含非 closed 状态）。
+        # 已保存的 regression_passed、旧 closed 的备注/负责人维护和 reopen
+        # 不因历史证据失效而被追溯阻断；再次从非 closed 关闭仍会重新强校验。
+        asserting_regression_pass = (
+            resolution_type == "regression_passed"
+            and (entering_closed or resolution_type_changed)
+        )
+        if asserting_regression_pass and not self._regression_passed_evidence(record):
             raise ReviewConflict(
                 "缺少逐样本回归证据：关联黄金样本须已通过审核，最新回归须整体通过，"
                 "且该样本在记录的运行/版本/配置下确实通过"
@@ -1235,15 +1281,7 @@ class FeedbackService:
             )
         except Exception as exc:  # noqa: BLE001 - 审计失败不阻断业务
             logger.warning("[FeedbackService] audit workflow failed: %s", exc)
-        result = self._feedback_detail(record)
-        if resolution_type == "regression_passed":
-            evidence = self._verified_regression_evidence(record)
-            result["regression_evidence"] = (
-                self._regression_evidence_summary(evidence, record.golden_sample_id)
-                if evidence is not None
-                else None
-            )
-        return result
+        return self._feedback_detail(record)
 
     def _regression_passed_evidence(self, record: AnswerFeedback) -> bool:
         """校验关联黄金样本在最新一次通过的回归中有逐样本强证据。
@@ -1409,9 +1447,15 @@ class FeedbackService:
         sample.source_feedback_id = record.id
         self.db.flush()
 
+        already_finally_resolved = (
+            record.process_status == "closed"
+            and bool((record.resolution_type or "").strip())
+        )
         if record.process_status not in ("verifying", "closed"):
             record.process_status = "planned"
-        record.resolution_type = "golden_sample_created"
+        # 已关闭且已有最终处置类型时，转样本只补充证据关联，不重写人工闭环结论。
+        if not already_finally_resolved:
+            record.resolution_type = "golden_sample_created"
         record.golden_sample_id = sample.id
         record.updated_at = _utcnow()
         self.db.commit()
@@ -1719,7 +1763,9 @@ class FeedbackService:
             )
             trace_id = trace[0] if trace else None
         regression_evidence = None
-        if record.resolution_type == "regression_passed" and record.golden_sample_id:
+        # 回归证据是可选佐证：无论人工处置类型为何，只要关联样本的有效证据
+        # 仍通过强校验就如实返回；无效/过期/缺失时一律为 None。
+        if record.golden_sample_id and self._regression_passed_evidence(record):
             evidence = self._verified_regression_evidence(record)
             if evidence is not None:
                 regression_evidence = self._regression_evidence_summary(

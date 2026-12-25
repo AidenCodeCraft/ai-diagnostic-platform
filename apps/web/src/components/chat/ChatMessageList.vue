@@ -49,15 +49,8 @@
           </div>
           <!-- PM-M1 实际模型 / 版本标注（每条回答独立，不用会话创建模型替代） -->
           <div v-if="msg.role === 'assistant' && msg.content" class="msg-model-row">
-            <span class="msg-model-label" :class="{ mock: isMockModel(currentModel(msg)) }">
-              {{ currentModel(msg) }}
-              <span v-if="isMockModel(currentModel(msg))" class="msg-mock-badge">演示模式</span>
-            </span>
+            <span class="msg-model-label">{{ currentModel(msg) }}</span>
             <span class="msg-model-version">v{{ versionIndex(msg) + 1 }}/{{ versionTotal(msg) }}</span>
-          </div>
-          <div v-if="msg.role === 'assistant' && msg.content && isMockModel(currentModel(msg))"
-            class="msg-mock-watermark" data-testid="mock-answer-watermark">
-            演示模式：Mock 回答仅用于体验，不作为真实诊断结论，也不计入正式质量/费用统计
           </div>
           <ConclusionCard v-if="canShowConclusion(msg)"
             :session-id="props.chatId as number" :message-id="conclusionMessageId(msg)"
@@ -119,13 +112,6 @@
                 </svg>
               </button>
             </el-tooltip>
-            <el-tooltip v-if="canAnnotateAsSample" content="标注为回归样本" placement="bottom" popper-class="chat-action-tooltip" :show-after="0">
-              <button class="action-btn" @click="emit('annotate', msg)">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
-                </svg>
-              </button>
-            </el-tooltip>
             <el-tooltip content="有帮助" placement="bottom" popper-class="chat-action-tooltip" :show-after="0">
               <button class="action-btn like-btn" :class="{ active: isLiked(msg) }" :disabled="isFeedbackBusy(msg)"
                 data-testid="answer-action-like" :aria-pressed="isLiked(msg)" @click="likeMessage(msg)">
@@ -145,16 +131,34 @@
               </button>
             </el-tooltip>
             <button type="button" class="action-btn ux-label-btn" title="打开引用证据" @click="emit('openEvidence', msg)">引用证据</button>
-            <QuickActionsDialog :session-id="props.chatId" :message-id="msg._dbId ?? null"
-              :question="questionFor(msg)" :version-count="versionTotal(msg)"
-              @fill="emit('fillInput', $event)" @send="emit('sendAction', $event)" @compare="openVersionCompare(msg)" />
-            <button type="button" class="action-btn ux-label-btn favorite-btn" :class="{ active: isFavorited(msg) }"
-              :title="isFavorited(msg) ? '取消收藏' : '收藏回答'" :aria-pressed="isFavorited(msg)" @click="onFavoriteClick(msg)">
-              {{ isFavorited(msg) ? '★ 已收藏' : '☆ 收藏' }}
-            </button>
-            <button v-if="versionTotal(msg) > 1" type="button" class="action-btn ux-label-btn compare-version-btn"
-              title="对比版本" @click="openVersionCompare(msg)">对比版本</button>
-            <button type="button" class="action-btn ux-label-btn export-msg-btn" title="导出交付…" @click="emit('openExport', msg)">导出…</button>
+            <!-- 低频/场景型动作收进“更多”；场景型快捷动作嵌在同一菜单内直接渲染三项。 -->
+            <div class="more-actions">
+              <button type="button" class="action-btn ux-label-btn more-actions-trigger" title="更多回答操作"
+                aria-haspopup="menu" :aria-expanded="isMoreOpen(msg)" :aria-controls="moreMenuId(msg)"
+                :id="moreTriggerId(msg)" data-testid="answer-action-more" @click="toggleMoreMenu(msg)"
+                @keydown.arrow-down.prevent="openMoreMenu(msg, 'first')"
+                @keydown.arrow-up.prevent="openMoreMenu(msg, 'last')">
+                更多<span class="more-actions-caret" aria-hidden="true">▾</span>
+              </button>
+              <div v-if="isMoreOpen(msg)" :id="moreMenuId(msg)" class="message-actions-menu" role="menu"
+                aria-label="更多回答操作" data-testid="answer-actions-more-menu" @keydown="onMoreMenuKeydown($event, msg)">
+                <button v-if="canAnnotateAsSample" type="button" role="menuitem" class="more-action-item annotate-btn"
+                  data-testid="answer-action-annotate" @click="annotateFromMore(msg)">标注为回归样本</button>
+                <button type="button" role="menuitem" class="more-action-item favorite-btn"
+                  :class="{ active: isFavorited(msg) }" :title="isFavorited(msg) ? '取消收藏' : '收藏回答'"
+                  :aria-pressed="isFavorited(msg)" data-testid="answer-action-favorite" @click="toggleFavoriteFromMore(msg)">
+                  {{ isFavorited(msg) ? '★ 取消收藏' : '☆ 收藏' }}
+                </button>
+                <button v-if="versionTotal(msg) > 1" type="button" role="menuitem"
+                  class="more-action-item compare-version-btn" title="对比版本" data-testid="answer-action-compare"
+                  @click="compareFromMore(msg)">对比版本</button>
+                <button type="button" role="menuitem" class="more-action-item export-msg-btn" title="导出交付…"
+                  data-testid="answer-action-export" @click="exportFromMore(msg)">导出…</button>
+                <QuickActionsDialog embedded :session-id="props.chatId" :message-id="msg._dbId ?? null"
+                  :question="questionFor(msg)" @fill="emit('fillInput', $event)" @send="emit('sendAction', $event)"
+                  @done="closeMoreMenu" />
+              </div>
+            </div>
           </div>
           <div v-else-if="msg.role === 'user' && msg.content && editingId !== msg.id" class="message-actions">
             <el-tooltip content="编辑" placement="bottom" popper-class="chat-action-tooltip" :show-after="0">
@@ -311,7 +315,7 @@ import { knowledgeApi } from '@/api/knowledge'
 import { workspaceApi, type WorkspaceFavorite } from '@/api/workspace'
 import { ElMessage } from 'element-plus'
 import {
-  isMockModel, versionIndex, versionTotal, receiptIdentifier, isReceiptActive,
+  versionIndex, versionTotal, receiptIdentifier, isReceiptActive,
   receiptStatusLabel, receiptStatusClass, receiptGolden, normalizeSubmitReceipt, receiptVersionIndex,
 } from '@/utils/feedbackReceipt'
 import KnowledgeImageGallery from './KnowledgeImageGallery.vue'
@@ -410,7 +414,95 @@ function questionFor(msg: any): string {
 const versionCompareVisible = ref(false)
 const versionCompareMsg = ref<any>(null)
 const versionCompareUserMsg = computed(() => versionCompareMsg.value ? questionFor(versionCompareMsg.value) : '')
+
+// ── 回答操作“更多”菜单：同一时刻只展开一条回答的菜单 ──
+const openMoreKey = ref<string | null>(null)
+/** 消息稳定标识（用于菜单 id 与开关匹配）；仅保留 id 安全字符。 */
+function moreKey(msg: any): string {
+  return String(msg?.id ?? msg?._dbId ?? '').replace(/[^a-zA-Z0-9_-]/g, '_')
+}
+function moreMenuId(msg: any): string { return `message-more-menu-${moreKey(msg)}` }
+function moreTriggerId(msg: any): string { return `message-more-trigger-${moreKey(msg)}` }
+function isMoreOpen(msg: any): boolean {
+  const key = moreKey(msg)
+  return !!key && openMoreKey.value === key
+}
+function focusMoreMenuItem(key: string, which: 'first' | 'last' | number = 'first') {
+  const menu = document.getElementById(`message-more-menu-${key}`)
+  if (!menu) return
+  const items = Array.from(menu.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)'))
+  if (!items.length) return
+  const target = which === 'first' ? items[0] : which === 'last' ? items[items.length - 1] : items[which]
+  target?.focus({ preventScroll: true })
+}
+function openMoreMenu(msg: any, placement: 'first' | 'last' = 'first') {
+  const key = moreKey(msg)
+  if (!key) return
+  openMoreKey.value = key
+  nextTick(() => focusMoreMenuItem(key, placement))
+}
+function closeMoreMenu(restoreFocus = false) {
+  const prev = openMoreKey.value
+  if (prev === null) return
+  openMoreKey.value = null
+  if (restoreFocus) nextTick(() => document.getElementById(`message-more-trigger-${prev}`)?.focus())
+}
+function toggleMoreMenu(msg: any) {
+  const key = moreKey(msg)
+  if (!key) return
+  if (openMoreKey.value === key) closeMoreMenu()
+  else openMoreMenu(msg, 'first')
+}
+function onMoreMenuKeydown(e: KeyboardEvent, msg: any) {
+  if (!isMoreOpen(msg)) return
+  if (e.key === 'Escape') {
+    e.preventDefault()
+    closeMoreMenu(true)
+    return
+  }
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return
+  const menu = e.currentTarget as HTMLElement
+  const items = Array.from(menu.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)'))
+  if (!items.length) return
+  e.preventDefault()
+  const active = items.indexOf(document.activeElement as HTMLElement)
+  let next = active
+  if (e.key === 'Home') next = 0
+  else if (e.key === 'End') next = items.length - 1
+  else if (e.key === 'ArrowDown') next = active < 0 ? 0 : (active + 1) % items.length
+  else next = active <= 0 ? items.length - 1 : active - 1
+  items[next]?.focus({ preventScroll: true })
+}
+function onDocumentPointerDown(e: Event) {
+  if (openMoreKey.value === null) return
+  const target = e.target as HTMLElement | null
+  if (target && typeof target.closest === 'function' && target.closest('.more-actions')) return
+  closeMoreMenu()
+}
+function onDocumentKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape' && openMoreKey.value !== null) {
+    e.preventDefault()
+    closeMoreMenu(true)
+  }
+}
+function annotateFromMore(msg: any) {
+  closeMoreMenu()
+  emit('annotate', msg)
+}
+function toggleFavoriteFromMore(msg: any) {
+  closeMoreMenu()
+  onFavoriteClick(msg)
+}
+function compareFromMore(msg: any) {
+  closeMoreMenu()
+  openVersionCompare(msg)
+}
+function exportFromMore(msg: any) {
+  closeMoreMenu()
+  emit('openExport', msg)
+}
 function openVersionCompare(msg: any) {
+  closeMoreMenu()
   versionCompareMsg.value = msg
   versionCompareVisible.value = true
 }
@@ -750,11 +842,15 @@ function handleRefMouseLeaveFor() {
 
 onMounted(() => {
   document.addEventListener('error', onImageError, true)
+  document.addEventListener('pointerdown', onDocumentPointerDown, true)
+  document.addEventListener('keydown', onDocumentKeydown)
 })
 
 onBeforeUnmount(() => {
   cancelTooltipHide()
   document.removeEventListener('error', onImageError, true)
+  document.removeEventListener('pointerdown', onDocumentPointerDown, true)
+  document.removeEventListener('keydown', onDocumentKeydown)
 })
 
 // ── 消息排序 ─────────────────────────────────────────────────
@@ -2841,41 +2937,9 @@ function scrollToBottom() {
   max-width: 100%;
 }
 
-.msg-model-label.mock {
-  color: #b45309;
-}
-
-.msg-mock-badge {
-  display: inline-block;
-  margin-left: 4px;
-  padding: 0 5px;
-  border-radius: 4px;
-  background: #fef3c7;
-  border: 1px solid #f59e0b;
-  color: #92400e;
-  font-size: 10px;
-  line-height: 16px;
-}
-
 .msg-model-version {
   flex: none;
   opacity: 0.8;
-}
-
-.msg-mock-watermark {
-  margin: 0 0 6px;
-  padding: 5px 10px;
-  border: 1px dashed #f59e0b;
-  border-radius: 6px;
-  background: #fffbeb;
-  color: #92400e;
-  font-size: 11px;
-  line-height: 1.5;
-}
-
-[data-theme='dark'] .msg-mock-watermark {
-  background: rgba(245, 158, 11, 0.12);
-  color: #fcd34d;
 }
 
 /* ── PM-M3 反馈回执 ─────────────────────────────────────────── */
@@ -2963,9 +3027,53 @@ function scrollToBottom() {
   white-space: nowrap;
   line-height: 26px;
 }
+.more-actions { position: relative; display: inline-flex; align-items: center; }
+.more-actions-trigger { gap: 2px; }
+.more-actions-caret { font-size: 10px; line-height: 1; }
+.message-actions .more-actions-trigger[aria-expanded='true'] {
+  background: var(--chat-copy-hover-bg);
+  color: var(--chat-copy-hover-text);
+}
+.message-actions-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+  min-width: 184px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  background: var(--chat-popup-bg, #fff);
+  border: 1px solid var(--chat-popup-border, #e5e7eb);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+  color: var(--chat-popup-text, #374151);
+  text-align: left;
+}
+.more-action-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.more-action-item:hover,
+.more-action-item:focus-visible { background: var(--chat-popup-hover, #f3f4f6); outline: none; }
+.more-action-item:focus-visible { box-shadow: inset 0 0 0 2px rgba(37, 99, 235, 0.45); }
+.more-action-item.favorite-btn.active { color: #d97706; }
+.more-action-item.compare-version-btn { color: var(--chat-source-link, #2563eb); }
 .message-actions .ux-label-btn.active,
 .message-actions .favorite-btn.active { color: #d97706; border-color: #f59e0b; }
-.message-actions .compare-version-btn { color: #2563eb; }
 .fb-quick-reasons { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 8px; }
 .fb-quick-reason {
   border: 1px solid #d1d5db;

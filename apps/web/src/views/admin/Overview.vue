@@ -39,36 +39,12 @@
         快照时间：{{ formatUtcDateTime(overview.generated_at) }}
       </p>
 
-      <!-- Mock 演示流量提示 -->
-      <div v-if="mockActive" class="mock-banner" :class="{ danger: !!mockAlertText }" role="alert">
-        <div class="mock-main">
-          <span class="mock-badge">Mock 演示</span>
-          <span>当前存在 Mock 演示模型流量：不计入正式质量与费用统计</span>
-        </div>
-        <div v-if="mockAlertText" class="mock-alert">{{ mockAlertText }}</div>
-        <div v-if="mockDetail" class="mock-detail">{{ mockDetail }}</div>
-      </div>
-
-      <!-- 闭环漏斗：每个环节可点击、可键盘操作 -->
-      <section class="ops-panel funnel-panel" aria-label="运营闭环漏斗">
-        <div class="panel-head">
-          <h3 class="panel-title">运营闭环漏斗</h3>
-        </div>
-        <div v-if="!funnelSteps.length" class="panel-empty small">暂无漏斗数据</div>
-        <div v-else class="funnel-grid">
-          <button v-for="(step, idx) in funnelSteps" :key="step.key || idx" type="button" class="funnel-step"
-            :class="{ clickable: !!step.route }" :disabled="!step.route" :aria-label="stepAria(step)"
-            @click="go(step.route)">
-            <span class="funnel-top">
-              <span class="funnel-label">{{ step.label }}</span>
-              <span v-if="step.route" class="funnel-arrow" aria-hidden="true">→</span>
-            </span>
-            <span class="funnel-count">{{ formatNumber(step.count) }}</span>
-            <span v-if="!step.isStart" class="funnel-rate">
-              转化 {{ step.rateText }}<span v-if="step.baseLabel" class="funnel-base"> / {{ step.baseLabel }}</span>
-            </span>
-            <span v-else class="funnel-rate start">流程起点</span>
-          </button>
+      <!-- 核心经营指标：四张只读展示卡 -->
+      <section class="metric-grid core-metrics" aria-label="核心经营指标">
+        <div v-for="m in coreMetrics" :key="m.key" class="metric-item" :data-metric="m.key">
+          <div class="metric-label">{{ m.label }}</div>
+          <div class="metric-value" :class="m.tone">{{ m.value }}</div>
+          <div class="metric-def">{{ m.def }}</div>
         </div>
       </section>
 
@@ -94,135 +70,6 @@
           </li>
         </ul>
       </section>
-
-      <!-- 四个口径分区 -->
-      <div class="sections-grid">
-        <section class="ops-panel section-panel" data-section="quality" aria-label="回答质量">
-          <div class="panel-head">
-            <h3 class="panel-title">回答质量</h3>
-          </div>
-          <div class="metric-grid">
-            <div v-for="m in qualityMetrics" :key="m.label" class="metric-item">
-              <div class="metric-label">{{ m.label }}</div>
-              <div class="metric-value" :class="[m.tone, { small: m.small }]">{{ m.value }}</div>
-              <div class="metric-def">{{ m.def }}</div>
-            </div>
-          </div>
-        </section>
-
-        <section class="ops-panel section-panel" data-section="feedback" aria-label="反馈闭环">
-          <div class="panel-head">
-            <h3 class="panel-title">反馈闭环</h3>
-          </div>
-          <div class="metric-grid">
-            <div v-for="m in feedbackMetrics" :key="m.label" class="metric-item">
-              <div class="metric-label">{{ m.label }}</div>
-              <div class="metric-value" :class="[m.tone, { small: m.small }]">{{ m.value }}</div>
-              <div class="metric-def">{{ m.def }}</div>
-            </div>
-          </div>
-        </section>
-
-        <section class="ops-panel section-panel" data-section="knowledge" aria-label="知识运营">
-          <div class="panel-head">
-            <h3 class="panel-title">知识运营</h3>
-          </div>
-          <div class="metric-grid">
-            <div v-for="m in knowledgeMetrics" :key="m.label" class="metric-item">
-              <div class="metric-label">{{ m.label }}</div>
-              <div class="metric-value" :class="[m.tone, { small: m.small }]">{{ m.value }}</div>
-              <div class="metric-def">{{ m.def }}</div>
-            </div>
-          </div>
-        </section>
-
-        <section class="ops-panel section-panel" data-section="golden" aria-label="黄金集与回归">
-          <div class="panel-head">
-            <h3 class="panel-title">黄金集与回归</h3>
-          </div>
-          <div class="metric-grid">
-            <div v-for="m in goldenMetrics" :key="m.label" class="metric-item">
-              <div class="metric-label">{{ m.label }}</div>
-              <div class="metric-value" :class="[m.tone, { small: m.small }]">{{ m.value }}</div>
-              <div class="metric-def">{{ m.def }}</div>
-            </div>
-          </div>
-        </section>
-      </div>
-
-      <!-- 模型表现 -->
-      <section class="ops-panel" aria-label="模型表现">
-        <div class="panel-head">
-          <h3 class="panel-title">模型表现</h3>
-        </div>
-        <div v-if="!modelRows.length" class="panel-empty small">暂无模型调用数据</div>
-        <div v-else class="table-scroll">
-          <table class="ops-table model-table">
-            <thead>
-              <tr>
-                <th>模型</th>
-                <th>会话</th>
-                <th>回答</th>
-                <th>有帮助 / 无帮助</th>
-                <th>有帮助率</th>
-                <th>Token</th>
-                <th>估算费用</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="(m, idx) in modelRows" :key="(m.model || 'model') + '-' + idx">
-                <td class="model-name">
-                  <span v-if="m.is_mock" class="mock-tag">演示</span>{{ m.model || '未知模型' }}
-                </td>
-                <td>{{ formatNumber(m.sessions) }}</td>
-                <td>{{ formatNumber(m.answers) }}</td>
-                <td>{{ formatNumber(m.helpful) }} / {{ formatNumber(m.not_helpful) }}</td>
-                <td>{{ formatPercent(m.helpful_rate) }}</td>
-                <td>{{ formatNumber(m.tokens) }}</td>
-                <td>{{ formatEstimatedCost(m.estimated_cost) }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <!-- 每日趋势：简单 CSS 迷你条 + 表格，窄屏横向滚动 -->
-      <section class="ops-panel" aria-label="每日趋势">
-        <div class="panel-head">
-          <h3 class="panel-title">每日趋势</h3>
-        </div>
-        <div v-if="!dailyRows.length" class="panel-empty small">暂无每日趋势数据</div>
-        <div v-else class="table-scroll daily-scroll">
-          <table class="ops-table daily-table">
-            <thead>
-              <tr>
-                <th>日期</th>
-                <th>对话会话</th>
-                <th>回答消息</th>
-                <th>有帮助</th>
-                <th>无帮助</th>
-                <th class="bar-col">回答反馈对比</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="(row, idx) in dailyRows" :key="row.date || idx">
-                <td class="nowrap">{{ row.date || '—' }}</td>
-                <td>{{ formatNumber(row.sessions) }}</td>
-                <td>{{ formatNumber(row.answers) }}</td>
-                <td>{{ formatNumber(row.helpful) }}</td>
-                <td>{{ formatNumber(row.not_helpful) }}</td>
-                <td class="bar-cell">
-                  <div class="mini-bars"
-                    :title="`${row.date || ''}：有帮助 ${formatNumber(row.helpful)}，无帮助 ${formatNumber(row.not_helpful)}`">
-                    <div class="mini-bar helpful" :style="{ width: dailyBarWidth(row.helpful) }"></div>
-                    <div class="mini-bar not-helpful" :style="{ width: dailyBarWidth(row.not_helpful) }"></div>
-                  </div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
     </template>
   </div>
 </template>
@@ -231,15 +78,9 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import * as operationsModule from '@/api/operations'
-import type {
-  OperationsAlert,
-  OperationsDailyRow,
-  OperationsFunnelItem,
-  OperationsMockInfo,
-  OperationsModelRow,
-  OperationsOverview,
-} from '@/api/operations'
+import type { OperationsAlert, OperationsOverview } from '@/api/operations'
 import { formatNumber, formatUtcDateTime } from '@/utils/format'
+import { isHiddenMockModel } from '@/utils/publicModel'
 
 const RANGE_OPTIONS = [
   { value: 1, label: '近 1 天' },
@@ -248,52 +89,41 @@ const RANGE_OPTIONS = [
   { value: 90, label: '近 90 天' },
 ] as const
 
-const days = ref<number>(30)
-const overview = ref<OperationsOverview | null>(null)
-const loading = ref(true)
-const loadError = ref(false)
-const router = useRouter()
-
-// ── 漏斗环节：label / 目标路由 / 转化率分母（上一步；黄金样本相对回答消息） ──
-interface StepMeta {
-  label: string
-  route: string
-  base?: string
-}
-
-const STEP_META: Record<string, StepMeta> = {
-  sessions: { label: '对话会话', route: '/admin/logs' },
-  answers: { label: '回答消息', route: '/admin/logs', base: 'sessions' },
-  feedback: { label: '已评价', route: '/admin/stats', base: 'answers' },
-  negative: { label: '无帮助', route: '/admin/audit', base: 'feedback' },
-  pending: { label: '待处理反馈', route: '/admin/audit', base: 'negative' },
-  golden: { label: '黄金样本', route: '/admin/quality', base: 'answers' },
-  regression: { label: '最近回归通过', route: '/admin/quality', base: 'golden' },
-}
-
-interface RawStep {
-  key: string
-  label?: string
-  count: number | null
-}
-
-interface FunnelStepView {
-  key: string
-  label: string
-  count: number | null
-  baseLabel: string
-  rateText: string
-  route: string
-  isStart: boolean
-}
-
-interface MetricItem {
+interface CoreMetric {
+  key: 'sessions' | 'answers' | 'helpful_rate' | 'golden_pass_rate'
   label: string
   value: string
   def: string
   tone?: string
-  small?: boolean
 }
+
+interface UsageRow {
+  sessions: number
+  answers: number
+}
+
+interface FunnelItem {
+  key: string
+  count: number | null
+}
+
+interface NormalizedOverview {
+  generated_at: string | null
+  window_days: number
+  sessions: number | null
+  answers: number | null
+  rates: {
+    helpful_rate: number | null
+    golden_pass_rate: number | null
+  }
+  alerts: OperationsAlert[]
+}
+
+const days = ref<number>(30)
+const overview = ref<NormalizedOverview | null>(null)
+const loading = ref(true)
+const loadError = ref(false)
+const router = useRouter()
 
 // ── 格式化：0 是真实数值，null / undefined 才显示 — ──
 function formatPercent(value: number | null | undefined): string {
@@ -301,39 +131,6 @@ function formatPercent(value: number | null | undefined): string {
   const n = Number(value)
   if (!Number.isFinite(n)) return '—'
   return `${(n * 100).toFixed(1)}%`
-}
-
-function formatCostNumber(value: number | null | undefined): string {
-  if (value == null) return '—'
-  const n = Number(value)
-  if (!Number.isFinite(n)) return '—'
-  const fixed = n.toFixed(6).replace(/\.?0+$/, '')
-  return fixed === '-0' ? '0' : fixed
-}
-
-/** 币种未约定：以「估算 + 数值」展示，不臆造货币符号；空值显示 — */
-function formatEstimatedCost(value: number | null | undefined): string {
-  if (value == null || !Number.isFinite(Number(value))) return '—'
-  return `估算 ${formatCostNumber(value)}`
-}
-
-const RUN_STATUS_LABELS: Record<string, string> = {
-  passed: '通过',
-  pass: '通过',
-  success: '通过',
-  ok: '通过',
-  failed: '未通过',
-  fail: '未通过',
-  error: '执行失败',
-  running: '执行中',
-  pending: '排队中',
-  skipped: '已跳过',
-  never: '尚未运行',
-}
-
-function lastRunStatusLabel(status: string | null | undefined): string {
-  if (!status) return '—'
-  return RUN_STATUS_LABELS[status] ?? status
 }
 
 // ── 响应归一化：字段缺失时给安全默认值；整体缺字段时返回 null 走空态 ──
@@ -359,17 +156,24 @@ function asNullableNumber(value: unknown): number | null {
 /**
  * 后端告警 route 的别名 → 前端真实路由。
  * 知识库页面在前端的实际路径是 /knowledge，后端历史/接口里可能仍给 /admin/knowledge；
- * 若不改写会被 router 的 catch-all 吞到 /chat。仅映射确实存在的页面。
+ * 第二批精简后旧独立页面已合并：回答质量 → 反馈页的满意度 tab，失败归因 → 黄金集页的归因 tab；
+ * 第三批起知识候选队列与负向反馈人工审核统一为「知识收件箱」，旧知识候选地址指向新页面。
+ * 若不改写，这些旧路径会被 router 的 catch-all 吞到 /chat。
  */
 const ROUTE_ALIASES: Record<string, string> = {
   '/admin/knowledge': '/knowledge',
   '/admin': '/admin/overview',
+  '/admin/stats': '/admin/audit?tab=satisfaction',
+  '/admin/regression-failures': '/admin/quality?tab=attribution',
+  '/admin/knowledge-candidates': '/admin/knowledge-inbox',
 }
 
 /**
  * 允许跳转的站内路由白名单，必须与 apps/web/src/router/index.ts 中真实注册的路由保持一致。
  * 不用 startsWith('/admin') 之类的宽松判断：不存在的路径会被 catch-all 重定向到 /chat，
  * 未知/外链/协议路由一律返回 ''（对应按钮禁用，不发起跳转）。
+ * 已移除的旧独立页面（stats / regression-failures）不再放行，仅能通过上面的别名映射到合并后的新地址；
+ * knowledge-inbox 是知识收件箱的真实路由，旧 knowledge-candidates 仅作为其别名。
  */
 const INTERNAL_ROUTE_PATHS = new Set([
   '/chat',
@@ -378,10 +182,8 @@ const INTERNAL_ROUTE_PATHS = new Set([
   '/admin/users',
   '/admin/logs',
   '/admin/audit',
-  '/admin/stats',
+  '/admin/knowledge-inbox',
   '/admin/quality',
-  '/admin/regression-failures',
-  '/admin/experiments',
   '/admin/pipeline',
   '/admin/costs',
   '/admin/audit-logs',
@@ -394,62 +196,85 @@ function safeAdminRoute(route: unknown): string {
   if (typeof route !== 'string') return ''
   const value = route.trim()
   if (!value || !value.startsWith('/') || value.startsWith('//') || value.includes('\\')) return ''
-  // 解析 pathname 与查询串/hash；只对 pathname 做白名单校验，后缀原样保留（如 /admin/quality?tab=golden）
+  // 解析 pathname 与查询串/hash；只对 pathname 做白名单校验，后缀保留或按别名合并
   const suffixIndex = value.search(/[?#]/)
   const rawPath = suffixIndex === -1 ? value : value.slice(0, suffixIndex)
   const suffix = suffixIndex === -1 ? '' : value.slice(suffixIndex)
   // 去掉末尾多余斜杠后匹配；逐段字面量匹配，不做前缀放行
   const pathname = rawPath.replace(/\/+$/, '') || '/'
   const mapped = ROUTE_ALIASES[pathname] ?? pathname
-  if (!INTERNAL_ROUTE_PATHS.has(mapped)) return ''
-  return `${mapped}${suffix}`
+  const mappedQueryIndex = mapped.indexOf('?')
+  const mappedPath = mappedQueryIndex === -1 ? mapped : mapped.slice(0, mappedQueryIndex)
+  if (!INTERNAL_ROUTE_PATHS.has(mappedPath)) return ''
+
+  // 别名自身不带 query：保留调用方原有 query/hash（如 /admin/quality?tab=golden）
+  if (mappedQueryIndex === -1) return `${mapped}${suffix}`
+
+  // 别名带固定 query（旧页面 → 新 tab）：固定 tab 优先，其余 query/hash 谨慎合并保留
+  const incomingQueryIndex = suffix.indexOf('?')
+  const hashIndex = suffix.indexOf('#')
+  const hash = hashIndex === -1 ? '' : suffix.slice(hashIndex)
+  const incomingQuery = incomingQueryIndex !== -1 && (hashIndex === -1 || incomingQueryIndex < hashIndex)
+    ? suffix.slice(incomingQueryIndex + 1, hashIndex === -1 ? undefined : hashIndex)
+    : ''
+  const params = new URLSearchParams(mapped.slice(mappedQueryIndex + 1))
+  for (const [key, val] of new URLSearchParams(incomingQuery)) {
+    if (!params.has(key)) params.set(key, val)
+  }
+  const query = params.toString()
+  return `${mappedPath}${query ? `?${query}` : ''}${hash}`
 }
 
-function normalizeOverview(raw: unknown, fallbackDays: number): OperationsOverview | null {
+function normalizeOverview(raw: unknown, fallbackDays: number): NormalizedOverview | null {
   if (!isRecord(raw)) return null
-  const dataKeys = ['funnel', 'rates', 'feedback', 'knowledge', 'golden', 'models', 'daily', 'alerts', 'mock']
+  const dataKeys = ['funnel', 'rates', 'feedback', 'knowledge', 'golden', 'models', 'daily', 'alerts']
   if (!dataKeys.some(key => key in raw && raw[key] != null)) return null
 
   const ratesRaw = isRecord(raw.rates) ? raw.rates : {}
   const feedbackRaw = isRecord(raw.feedback) ? raw.feedback : {}
-  const knowledgeRaw = isRecord(raw.knowledge) ? raw.knowledge : {}
-  const goldenRaw = isRecord(raw.golden) ? raw.golden : {}
 
-  const helpful = asNumber(feedbackRaw.helpful)
-  const notHelpful = asNumber(feedbackRaw.not_helpful)
-  const feedbackRate = asNullableNumber(feedbackRaw.helpful_rate)
-
-  const funnel: OperationsFunnelItem[] = Array.isArray(raw.funnel)
+  const funnel: FunnelItem[] = Array.isArray(raw.funnel)
     ? raw.funnel.filter(isRecord).map((item: Record<string, any>) => ({
       key: String(item.key ?? ''),
-      label: typeof item.label === 'string' ? item.label : undefined,
       count: asNullableNumber(item.count),
     }))
     : []
 
-  const models: OperationsModelRow[] = Array.isArray(raw.models)
-    ? raw.models.filter(isRecord).map((item: Record<string, any>) => ({
-      model: typeof item.model === 'string' && item.model ? item.model : '未知模型',
+  // 内部 Mock 模型不属于真实经营数据：归一化时即剔除，fallback 汇总不会混入演示流量
+  const models: UsageRow[] = Array.isArray(raw.models)
+    ? raw.models.filter(isRecord).filter((item: Record<string, any>) => !isHiddenMockModel(item)).map((item: Record<string, any>) => ({
       sessions: asNumber(item.sessions),
       answers: asNumber(item.answers),
-      helpful: asNumber(item.helpful),
-      not_helpful: asNumber(item.not_helpful),
-      helpful_rate: asNullableNumber(item.helpful_rate),
-      tokens: asNumber(item.tokens),
-      estimated_cost: asNullableNumber(item.estimated_cost),
-      is_mock: item.is_mock === true,
     }))
     : []
 
-  const daily: OperationsDailyRow[] = Array.isArray(raw.daily)
+  const daily: UsageRow[] = Array.isArray(raw.daily)
     ? raw.daily.filter(isRecord).map((item: Record<string, any>) => ({
-      date: String(item.date ?? ''),
       sessions: asNumber(item.sessions),
       answers: asNumber(item.answers),
-      helpful: asNumber(item.helpful),
-      not_helpful: asNumber(item.not_helpful),
     }))
     : []
+
+  // 对话会话/回答消息：优先取 funnel（旧闭环同源口径）；整段 funnel 缺失时沿用旧降级：
+  // 先汇总过滤 Mock 后的 models，models 为空再汇总 daily。均为空时返回 null（展示 —）。
+  let sessions: number | null
+  let answers: number | null
+  if (funnel.length) {
+    sessions = funnel.find(item => item.key === 'sessions')?.count ?? null
+    answers = funnel.find(item => item.key === 'answers')?.count ?? null
+  } else {
+    const sumField = (rows: UsageRow[], field: 'sessions' | 'answers'): number | null => {
+      if (!rows.length) return null
+      return rows.reduce((sum, row) => sum + (Number.isFinite(row[field]) ? row[field] : 0), 0)
+    }
+    sessions = sumField(models, 'sessions') ?? sumField(daily, 'sessions')
+    answers = sumField(models, 'answers') ?? sumField(daily, 'answers')
+  }
+
+  // 有帮助率：仅有效回答反馈，优先 rates.helpful_rate，缺失/空值时才回退 feedback.helpful_rate；0 不回退
+  const helpfulRate = asNullableNumber(ratesRaw.helpful_rate) ?? asNullableNumber(feedbackRaw.helpful_rate)
+  // 最近回归通过率：只取 rates.golden_pass_rate，不拿黄金集审核通过率（golden.pass_rate）顶替
+  const goldenPassRate = asNullableNumber(ratesRaw.golden_pass_rate)
 
   const alerts: OperationsAlert[] = Array.isArray(raw.alerts)
     ? raw.alerts.filter(isRecord).map((item: Record<string, any>) => ({
@@ -462,65 +287,16 @@ function normalizeOverview(raw: unknown, fallbackDays: number): OperationsOvervi
     }))
     : []
 
-  const mock: OperationsMockInfo | null = isRecord(raw.mock)
-    ? {
-      active: raw.mock.active === true,
-      provider: typeof raw.mock.provider === 'string' ? raw.mock.provider : null,
-      model: typeof raw.mock.model === 'string' ? raw.mock.model : null,
-      sessions: asNullableNumber(raw.mock.sessions) ?? undefined,
-      cost: asNullableNumber(raw.mock.cost),
-      token: asNullableNumber(raw.mock.token),
-      alert: typeof raw.mock.alert === 'string' && raw.mock.alert.trim() ? raw.mock.alert.trim() : null,
-    }
-    : null
-
   return {
     generated_at: typeof raw.generated_at === 'string' ? raw.generated_at : null,
     window_days: asNumber(raw.window_days, fallbackDays),
-    funnel,
+    sessions,
+    answers,
     rates: {
-      helpful_rate: asNullableNumber(ratesRaw.helpful_rate) ?? feedbackRate,
-      resolution_rate: asNullableNumber(ratesRaw.resolution_rate),
-      golden_pass_rate: asNullableNumber(ratesRaw.golden_pass_rate),
-      feedback_coverage: asNullableNumber(ratesRaw.feedback_coverage),
+      helpful_rate: helpfulRate,
+      golden_pass_rate: goldenPassRate,
     },
-    feedback: {
-      helpful,
-      not_helpful: notHelpful,
-      total: asNumber(feedbackRaw.total, helpful + notHelpful),
-      helpful_rate: feedbackRate,
-      pending_review: asNumber(feedbackRaw.pending_review),
-      open: asNumber(feedbackRaw.open),
-      closed: asNumber(feedbackRaw.closed),
-      golden_converted: asNumber(feedbackRaw.golden_converted),
-      withdrawn: asNumber(feedbackRaw.withdrawn),
-    },
-    knowledge: {
-      total: asNumber(knowledgeRaw.total),
-      active: asNumber(knowledgeRaw.active),
-      cited_docs: asNumber(knowledgeRaw.cited_docs),
-      uncited_docs: asNumber(knowledgeRaw.uncited_docs),
-      zero_hit_questions: asNumber(knowledgeRaw.zero_hit_questions),
-      zero_hit_rate: asNullableNumber(knowledgeRaw.zero_hit_rate),
-      needs_recheck: asNumber(knowledgeRaw.needs_recheck),
-      verified: asNumber(knowledgeRaw.verified),
-      unverified: asNumber(knowledgeRaw.unverified),
-      stale_unverified: asNumber(knowledgeRaw.stale_unverified),
-    },
-    golden: {
-      total: asNumber(goldenRaw.total),
-      approved: asNumber(goldenRaw.approved),
-      draft: asNumber(goldenRaw.draft),
-      in_review: asNumber(goldenRaw.in_review),
-      needs_recheck: asNumber(goldenRaw.needs_recheck),
-      pass_rate: asNullableNumber(goldenRaw.pass_rate),
-      last_run_at: typeof goldenRaw.last_run_at === 'string' ? goldenRaw.last_run_at : null,
-      last_run_status: typeof goldenRaw.last_run_status === 'string' ? goldenRaw.last_run_status : null,
-    },
-    models,
-    daily,
     alerts,
-    mock,
   }
 }
 
@@ -583,252 +359,42 @@ function go(route: string | undefined) {
   void router.push(route)
 }
 
-// ── 漏斗计算 ──
-function fallbackRawSteps(ov: OperationsOverview): RawStep[] {
-  const sumModels = (field: 'sessions' | 'answers'): number | null => {
-    if (!ov.models.length) return null
-    return ov.models.reduce((sum, m) => sum + (Number.isFinite(m[field]) ? m[field] : 0), 0)
-  }
-  const sumDaily = (field: 'sessions' | 'answers'): number | null => {
-    if (!ov.daily.length) return null
-    return ov.daily.reduce((sum, d) => sum + (Number.isFinite(d[field]) ? d[field] : 0), 0)
-  }
-  return [
-    { key: 'sessions', count: sumModels('sessions') ?? sumDaily('sessions') },
-    { key: 'answers', count: sumModels('answers') ?? sumDaily('answers') },
-    { key: 'feedback', count: ov.feedback.total },
-    { key: 'negative', count: ov.feedback.not_helpful },
-    { key: 'pending', count: ov.feedback.pending_review },
-    { key: 'golden', count: ov.golden.total },
-    { key: 'regression', count: null },
-  ]
-}
-
-const funnelSteps = computed<FunnelStepView[]>(() => {
-  const ov = overview.value
-  if (!ov) return []
-  const list: RawStep[] = ov.funnel.length
-    ? ov.funnel.map(item => ({ key: String(item.key ?? ''), label: item.label, count: asNullableNumber(item.count) }))
-    : fallbackRawSteps(ov)
-
-  const labelOf = (key: string, given?: string) => given || STEP_META[key]?.label || key || '未命名环节'
-  const countOf = (key: string): number | null => {
-    const hit = list.find(item => item.key === key)
-    return hit ? hit.count : null
-  }
-
-  return list.map((item, index) => {
-    const meta = STEP_META[item.key]
-    let baseKey: string | undefined
-    let baseLabel = ''
-    if (meta?.base) {
-      baseKey = meta.base
-      const baseItem = list.find(entry => entry.key === meta.base)
-      baseLabel = labelOf(meta.base, baseItem?.label)
-    } else if (!meta && index > 0) {
-      baseKey = list[index - 1].key
-      baseLabel = labelOf(baseKey, list[index - 1].label)
-    }
-
-    let rateText = '—'
-    let isStart = false
-    if (!baseKey) {
-      isStart = item.key === 'sessions' || index === 0
-    } else if (item.count != null) {
-      const baseCount = countOf(baseKey)
-      if (baseCount != null && baseCount > 0) rateText = formatPercent(item.count / baseCount)
-    }
-
-    return {
-      key: item.key || `step-${index}`,
-      label: labelOf(item.key, item.label),
-      count: item.count,
-      baseLabel,
-      rateText,
-      route: safeAdminRoute(meta?.route),
-      isStart,
-    }
-  })
-})
-
-function stepCount(key: string): number | null {
-  const step = funnelSteps.value.find(item => item.key === key)
-  return step ? step.count : null
-}
-
-function stepAria(step: FunnelStepView): string {
-  const rate = step.isStart
-    ? '流程起点'
-    : `转化率 ${step.rateText}${step.baseLabel ? `（相对${step.baseLabel}）` : ''}`
-  const action = step.route ? '，点击查看明细' : ''
-  return `${step.label}：${formatNumber(step.count)}，${rate}${action}`
-}
-
-// ── 四个口径分区 ──
-// 指标卡只保留关键 KPI、待处理与风险项；可从漏斗、模型表或指标定义直接得到的
-// 明细（回答消息数、有帮助率副本、已通过/草稿/审核中、生效/核验计数等）不再单独占卡。
-const qualityMetrics = computed<MetricItem[]>(() => {
+// ── 核心经营指标：四张只读卡，口径定义落在卡片说明上 ──
+const coreMetrics = computed<CoreMetric[]>(() => {
   const ov = overview.value
   if (!ov) return []
   return [
     {
+      key: 'sessions',
+      label: '对话会话',
+      value: formatNumber(ov.sessions),
+      def: '窗口内真实模型对话会话',
+    },
+    {
+      key: 'answers',
+      label: '回答消息',
+      value: formatNumber(ov.answers),
+      def: '窗口内真实模型回答消息数',
+    },
+    {
+      key: 'helpful_rate',
       label: '有帮助率',
       value: formatPercent(ov.rates.helpful_rate),
       def: '有帮助 ÷（有帮助 + 无帮助），仅有效回答反馈',
       tone: 'ok',
     },
     {
-      label: '反馈覆盖率',
-      value: formatPercent(ov.rates.feedback_coverage),
-      def: '已评价回答 ÷ 回答消息',
-    },
-    {
-      label: '解决率',
-      value: formatPercent(ov.rates.resolution_rate),
-      def: '已解决会话 ÷ 对话会话（以业务判定为准）',
-      tone: 'accent',
-    },
-  ]
-})
-
-const feedbackMetrics = computed<MetricItem[]>(() => {
-  const ov = overview.value
-  if (!ov) return []
-  const f = ov.feedback
-  return [
-    {
-      label: '反馈总数',
-      value: formatNumber(f.total),
-      def: `有帮助 ${formatNumber(f.helpful)} · 无帮助 ${formatNumber(f.not_helpful)}（有效回答反馈）`,
-    },
-    {
-      label: '待审核',
-      value: formatNumber(f.pending_review),
-      def: '待审核处理的无帮助反馈',
-      tone: f.pending_review > 0 ? 'warn' : '',
-    },
-    {
-      label: '未关闭',
-      value: formatNumber(f.open),
-      def: `当前开启（未关闭）的反馈；已关闭 ${formatNumber(f.closed)} 条`,
-    },
-    {
-      label: '转黄金样本',
-      value: formatNumber(f.golden_converted),
-      def: `已采纳并转为黄金样本的反馈；用户已撤回 ${formatNumber(f.withdrawn)} 条`,
-      tone: 'accent',
-    },
-  ]
-})
-
-const knowledgeMetrics = computed<MetricItem[]>(() => {
-  const ov = overview.value
-  if (!ov) return []
-  const k = ov.knowledge
-  return [
-    {
-      label: '知识文档',
-      value: formatNumber(k.total),
-      def: `文档总数；生效 ${formatNumber(k.active)} · 已核验 ${formatNumber(k.verified)} · 未核验 ${formatNumber(k.unverified)}`,
-    },
-    { label: '被引用文档', value: formatNumber(k.cited_docs), def: '窗口内被回答引用过的文档', tone: 'ok' },
-    { label: '未被引用文档', value: formatNumber(k.uncited_docs), def: '窗口内未被回答引用的文档' },
-    { label: '零命中提问', value: formatNumber(k.zero_hit_questions), def: '知识检索未命中的提问数' },
-    {
-      label: '零命中率',
-      value: formatPercent(k.zero_hit_rate),
-      def: '零命中提问 ÷ 全部提问（0-1 口径）',
-      tone: k.zero_hit_rate != null && k.zero_hit_rate > 0 ? 'warn' : '',
-    },
-    {
-      label: '需复核',
-      value: formatNumber(k.needs_recheck),
-      def: '需要人工复核的文档',
-      tone: k.needs_recheck > 0 ? 'warn' : '',
-    },
-    {
-      label: '过期未核验',
-      value: formatNumber(k.stale_unverified),
-      def: '已过期且未核验的文档',
-      tone: k.stale_unverified > 0 ? 'danger' : '',
-    },
-  ]
-})
-
-const goldenMetrics = computed<MetricItem[]>(() => {
-  const ov = overview.value
-  if (!ov) return []
-  const g = ov.golden
-  const status = g.last_run_status
-  const statusTone = status && ['passed', 'pass', 'success', 'ok'].includes(status)
-    ? 'ok'
-    : status && ['failed', 'fail', 'error'].includes(status)
-      ? 'danger'
-      : ''
-  return [
-    {
-      label: '黄金样本',
-      value: formatNumber(g.total),
-      def: `样本总数；已通过 ${formatNumber(g.approved)} · 草稿 ${formatNumber(g.draft)} · 审核中 ${formatNumber(g.in_review)}`,
-    },
-    {
-      label: '黄金集通过率',
-      value: formatPercent(g.pass_rate),
-      def: '审核通过的样本 ÷ 黄金样本总数',
-      tone: 'ok',
-    },
-    {
+      key: 'golden_pass_rate',
       label: '最近回归通过率',
       value: formatPercent(ov.rates.golden_pass_rate),
       def: '最近一次回归的通过率，独立于用户评价',
       tone: 'accent',
     },
-    {
-      label: '需复核',
-      value: formatNumber(g.needs_recheck),
-      def: '需要重新复核的黄金样本',
-      tone: g.needs_recheck > 0 ? 'warn' : '',
-    },
-    {
-      label: '最近回归结果',
-      value: lastRunStatusLabel(status),
-      def: '最近一次回归执行状态',
-      tone: statusTone,
-      small: true,
-    },
-    {
-      label: '最近回归时间',
-      value: formatUtcDateTime(g.last_run_at),
-      def: '最近一次回归执行时间',
-      small: true,
-    },
   ]
 })
 
-// ── Mock 演示提示 ──
-const mockInfo = computed<OperationsMockInfo | null>(() => overview.value?.mock ?? null)
-const mockActive = computed(() => {
-  const m = mockInfo.value
-  if (!m) return false
-  return m.active === true || !!m.alert || (m.sessions != null && m.sessions > 0)
-})
-const mockAlertText = computed(() => mockInfo.value?.alert || '')
-const mockDetail = computed(() => {
-  const m = mockInfo.value
-  if (!m) return ''
-  const parts: string[] = []
-  const source = [m.provider, m.model].filter(Boolean).join(' / ')
-  if (source) parts.push(source)
-  if (m.sessions != null) parts.push(`Mock 会话 ${formatNumber(m.sessions)}`)
-  if (m.token != null) parts.push(`Mock Token ${formatNumber(m.token)}`)
-  if (m.cost != null) parts.push(`Mock 估算费用 ${formatCostNumber(m.cost)}`)
-  return parts.join(' · ')
-})
-
-// ── 模型表 / 异动提醒 / 每日趋势 ──
-const modelRows = computed(() => overview.value?.models ?? [])
-const alerts = computed(() => overview.value?.alerts ?? [])
-const dailyRows = computed(() => overview.value?.daily ?? [])
+// ── 异动提醒 ──
+const alerts = computed<OperationsAlert[]>(() => overview.value?.alerts ?? [])
 
 function severityLabel(severity: string): string {
   if (severity === 'high') return '高'
@@ -839,20 +405,6 @@ function severityLabel(severity: string): string {
 
 function severityClass(severity: string): string {
   return ['high', 'medium', 'low'].includes(severity) ? severity : 'low'
-}
-
-const dailyMaxFeedback = computed(() => {
-  let max = 0
-  for (const row of dailyRows.value) {
-    max = Math.max(max, row.helpful, row.not_helpful)
-  }
-  return Math.max(1, max)
-})
-
-function dailyBarWidth(value: number): string {
-  const n = Number(value)
-  if (!Number.isFinite(n) || n <= 0) return '0%'
-  return `${Math.max(2, Math.round((n / dailyMaxFeedback.value) * 100))}%`
 }
 
 onMounted(() => {
@@ -878,14 +430,6 @@ onMounted(() => {
   --adm-accent: #6688fa;
   --adm-soft: #23252b;
   --adm-soft-border: #34363d;
-}
-
-.page-desc {
-  margin: 6px 0 12px;
-  max-width: 920px;
-  font-size: 13px;
-  line-height: 1.6;
-  color: var(--chat-source-muted);
 }
 
 /* ── 工具栏 ── */
@@ -954,7 +498,6 @@ onMounted(() => {
 
 .range-btn:focus-visible,
 .refresh-btn:focus-visible,
-.funnel-step:focus-visible,
 .alert-item:focus-visible,
 .retry-btn:focus-visible {
   outline: 2px solid var(--adm-accent);
@@ -965,6 +508,52 @@ onMounted(() => {
   margin: 0 0 12px;
   font-size: 12px;
   color: var(--chat-source-muted);
+}
+
+/* ── 核心经营指标卡 ── */
+.metric-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.metric-item {
+  min-width: 0;
+  padding: 16px 18px;
+  border-radius: 10px;
+  border: 1px solid var(--chat-popup-border);
+  background: var(--chat-popup-bg);
+}
+
+.metric-label {
+  font-size: 12px;
+  color: var(--chat-source-muted);
+  line-height: 1.4;
+}
+
+.metric-value {
+  margin: 4px 0;
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--chat-layout-text);
+  overflow-wrap: anywhere;
+}
+
+.metric-value.ok {
+  color: var(--adm-ok);
+}
+
+.metric-value.accent {
+  color: var(--adm-accent);
+}
+
+.metric-def {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--chat-source-muted);
+  overflow-wrap: anywhere;
 }
 
 /* ── 通用面板 ── */
@@ -1010,13 +599,6 @@ onMounted(() => {
   padding: 12px 0;
 }
 
-.panel-foot {
-  margin: 10px 0 0;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--chat-source-muted);
-}
-
 .error-state {
   display: flex;
   flex-direction: column;
@@ -1033,134 +615,6 @@ onMounted(() => {
   color: var(--adm-accent);
   font-size: 13px;
   cursor: pointer;
-}
-
-/* ── Mock 演示提示 ── */
-.mock-banner {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 12px 16px;
-  margin-bottom: 14px;
-  border-radius: 10px;
-  border: 1px solid var(--adm-warn);
-  background: rgba(245, 158, 11, 0.12);
-  color: var(--chat-popup-text);
-  font-size: 13px;
-  line-height: 1.5;
-}
-
-.mock-banner.danger {
-  border-color: var(--adm-danger);
-  background: rgba(220, 38, 38, 0.1);
-}
-
-.mock-main {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  font-weight: 600;
-  color: var(--chat-layout-text);
-}
-
-.mock-badge {
-  display: inline-block;
-  padding: 0 8px;
-  border-radius: 4px;
-  font-size: 12px;
-  line-height: 20px;
-  color: var(--adm-warn);
-  border: 1px solid var(--adm-warn);
-}
-
-.mock-alert {
-  font-weight: 600;
-  color: var(--adm-danger);
-  overflow-wrap: anywhere;
-}
-
-.mock-detail {
-  font-size: 12px;
-  color: var(--chat-source-muted);
-  overflow-wrap: anywhere;
-}
-
-/* ── 漏斗 ── */
-.funnel-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 10px;
-}
-
-.funnel-step {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  min-width: 0;
-  padding: 14px;
-  border-radius: 10px;
-  border: 1px solid var(--adm-soft-border);
-  background: var(--adm-soft);
-  color: var(--chat-popup-text);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: border-color 0.15s ease, transform 0.15s ease;
-}
-
-.funnel-step.clickable:hover {
-  border-color: var(--adm-accent);
-  transform: translateY(-1px);
-}
-
-.funnel-step:disabled {
-  cursor: default;
-  opacity: 1;
-}
-
-.funnel-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  width: 100%;
-}
-
-.funnel-label {
-  font-size: 13px;
-  color: var(--chat-source-muted);
-  line-height: 1.4;
-}
-
-.funnel-arrow {
-  font-size: 14px;
-  color: var(--adm-accent);
-  flex-shrink: 0;
-}
-
-.funnel-count {
-  font-size: 26px;
-  font-weight: 700;
-  line-height: 1.2;
-  color: var(--chat-layout-text);
-  overflow-wrap: anywhere;
-}
-
-.funnel-rate {
-  font-size: 12px;
-  line-height: 1.45;
-  color: var(--adm-accent);
-  overflow-wrap: anywhere;
-}
-
-.funnel-base {
-  color: var(--chat-source-muted);
-}
-
-.funnel-rate.start {
-  color: var(--chat-source-muted);
 }
 
 /* ── 异动提醒 ── */
@@ -1261,189 +715,9 @@ onMounted(() => {
   white-space: nowrap;
 }
 
-/* ── 四个口径分区 ── */
-.sections-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
-  margin-bottom: 14px;
-}
-
-.sections-grid .ops-panel {
-  margin-bottom: 0;
-}
-
-.metric-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(125px, 1fr));
-  gap: 10px;
-}
-
-.metric-item {
-  min-width: 0;
-  padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--adm-soft-border);
-  background: var(--adm-soft);
-}
-
-.metric-label {
-  font-size: 12px;
-  color: var(--chat-source-muted);
-  line-height: 1.4;
-}
-
-.metric-value {
-  margin: 2px 0;
-  font-size: 22px;
-  font-weight: 700;
-  line-height: 1.3;
-  color: var(--chat-layout-text);
-  overflow-wrap: anywhere;
-}
-
-.metric-value.small {
-  font-size: 15px;
-  line-height: 1.4;
-}
-
-.metric-value.ok {
-  color: var(--adm-ok);
-}
-
-.metric-value.danger {
-  color: var(--adm-danger);
-}
-
-.metric-value.accent {
-  color: var(--adm-accent);
-}
-
-.metric-value.warn {
-  color: var(--adm-warn);
-}
-
-.metric-def {
-  font-size: 12px;
-  line-height: 1.45;
-  color: var(--chat-source-muted);
-  overflow-wrap: anywhere;
-}
-
-/* ── 表格 ── */
-.table-scroll {
-  width: 100%;
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
-}
-
-.ops-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 13px;
-  color: var(--chat-popup-text);
-}
-
-.ops-table th,
-.ops-table td {
-  padding: 9px 12px;
-  border-bottom: 1px solid var(--chat-popup-border);
-  text-align: right;
-  white-space: nowrap;
-}
-
-.ops-table th {
-  font-weight: 500;
-  color: var(--chat-source-muted);
-  background: var(--adm-soft);
-}
-
-.ops-table th:first-child,
-.ops-table td:first-child {
-  text-align: left;
-}
-
-.ops-table tbody tr:last-child td {
-  border-bottom: none;
-}
-
-.ops-table tbody tr:hover td {
-  background: var(--adm-soft);
-}
-
-.ops-table .nowrap {
-  white-space: nowrap;
-}
-
-.model-name {
-  min-width: 140px;
-  max-width: 280px;
-  font-weight: 600;
-  white-space: normal !important;
-  overflow-wrap: anywhere;
-}
-
-.mock-tag {
-  display: inline-block;
-  margin-right: 6px;
-  padding: 0 6px;
-  border-radius: 4px;
-  border: 1px solid rgba(245, 158, 11, 0.5);
-  background: rgba(245, 158, 11, 0.18);
-  color: #b45309;
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 18px;
-}
-
-[data-theme='dark'] .mock-tag {
-  color: #fbbf24;
-}
-
-/* ── 每日趋势 ── */
-.daily-scroll {
-  max-height: 340px;
-  overflow-y: auto;
-}
-
-.daily-table th {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-}
-
-.bar-col {
-  width: 150px;
-  min-width: 130px;
-}
-
-.bar-cell {
-  width: 150px;
-  min-width: 130px;
-}
-
-.mini-bars {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.mini-bar {
-  height: 5px;
-  border-radius: 2px;
-}
-
-.mini-bar.helpful {
-  background: var(--chart-helpful);
-}
-
-.mini-bar.not-helpful {
-  background: var(--chart-not-helpful);
-}
-
 @media (max-width: 960px) {
-  .sections-grid {
-    grid-template-columns: 1fr;
+  .metric-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -1452,12 +726,8 @@ onMounted(() => {
     padding: 14px;
   }
 
-  .funnel-grid {
-    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
-  }
-
-  .page-desc {
-    font-size: 12px;
+  .metric-grid {
+    grid-template-columns: 1fr;
   }
 }
 </style>

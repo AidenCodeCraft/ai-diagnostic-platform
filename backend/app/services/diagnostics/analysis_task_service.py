@@ -11,7 +11,15 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.logging_config import get_logger
-from app.models import Analysis, Log
+from app.models import Analysis, ChatMessage, Log, TaskReadReceipt
+from app.services.knowledge.provider_registry import (
+    ModelConfigurationError,
+    is_mock_model_identifier,
+    resolve_user_chat_model,
+)
+from app.services.inference import resolve_model_target
+from app.services.providers.usage import normalize_usage, usage_scope
+from app.services.system.token_usage_service import record_usage
 
 logger = get_logger(__name__)
 
@@ -47,13 +55,14 @@ class AnalysisTaskService:
     ) -> Analysis:
         """Create a new analysis task for a given log."""
         log = self._get_log(log_id)
-        logger.info("Creating analysis: log_id=%d model=%s", log_id, model or "mock")
+        resolved_model = resolve_user_chat_model(model)
+        logger.info("Creating analysis: log_id=%d model=%s", log_id, resolved_model)
 
         analysis = Analysis(
             log_id=log.id,
             owner_id=int(user_id) if user_id is not None else None,
             status="pending",
-            model=model or "mock",
+            model=resolved_model,
         )
         self.db.add(analysis)
         self.db.commit()
@@ -74,6 +83,9 @@ class AnalysisTaskService:
             model: LLM 模型名
             user_query: 用户的问题描述，用于引导分析方向
         """
+        requested_model = (
+            resolve_user_chat_model(model) if model is not None and str(model).strip() else None
+        )
         # Create or reuse existing analysis
         analysis = self._scoped(
             self.db.query(Analysis).filter(Analysis.log_id == log_id),
@@ -81,7 +93,11 @@ class AnalysisTaskService:
         ).order_by(Analysis.created_at.desc()).first()
 
         if analysis is None:
-            analysis = self.create_analysis(log_id, model, user_id=user_id)
+            analysis = self.create_analysis(log_id, requested_model, user_id=user_id)
+        else:
+            chosen_model = requested_model or self._resolve_stored_model(analysis.model)
+            if analysis.model != chosen_model:
+                setattr(analysis, "model", chosen_model)
 
         # Set status to running
         setattr(analysis, 'status', "running")
@@ -114,6 +130,7 @@ class AnalysisTaskService:
         request_id 为客户端幂等键：同一次「上传 → 分析」重试时复用，
         已存在则直接返回原任务，不会重复创建。
         """
+        resolved_model = resolve_user_chat_model(model)
         binding_session = self._get_binding_session(session_id, user_id)
         if request_id:
             existing = self.db.query(Analysis).filter(
@@ -121,6 +138,7 @@ class AnalysisTaskService:
                 self._owner_key(user_id),
             ).first()
             if existing is not None:
+                self._require_real_existing_model(existing)
                 self._bind_session(
                     session_id, existing.log_id, user_id, session=binding_session,
                 )
@@ -132,7 +150,7 @@ class AnalysisTaskService:
                     "id": int(existing.id),
                     "log_id": int(existing.log_id),
                     "status": existing.status,
-                    "model": existing.model,
+                    "model": existing.model or resolved_model,
                     "request_id": request_id,
                 }
 
@@ -142,7 +160,7 @@ class AnalysisTaskService:
             log_id=log.id,
             owner_id=int(user_id) if user_id is not None else None,
             status="pending",
-            model=model or "mock",
+            model=resolved_model,
             request_id=request_id,
             run_token=run_token,
             user_query=user_query or "",
@@ -159,6 +177,7 @@ class AnalysisTaskService:
             ).first()
             if existing is None:
                 raise
+            self._require_real_existing_model(existing)
             self._bind_session(
                 session_id, existing.log_id, user_id, session=binding_session,
             )
@@ -166,7 +185,7 @@ class AnalysisTaskService:
                 "id": int(existing.id),
                 "log_id": int(existing.log_id),
                 "status": existing.status,
-                "model": existing.model,
+                "model": existing.model or resolved_model,
                 "request_id": request_id,
             }
         self.db.refresh(analysis)
@@ -186,7 +205,7 @@ class AnalysisTaskService:
             "id": analysis_id,
             "log_id": log_id,
             "status": "pending",
-            "model": model or "mock",
+            "model": resolved_model,
             "request_id": request_id,
         }
 
@@ -271,10 +290,11 @@ class AnalysisTaskService:
     def retry_analysis(
         self, analysis_id: int, user_id: Optional[int] = None,
     ) -> Dict[str, Any]:
-        """重试失败/已完成的分析任务（重新提交后台执行）。"""
+        """重试失败/已完成/已取消的分析任务（重新提交后台执行）。"""
         analysis = self.get_analysis(analysis_id, user_id=user_id)
-        if analysis.status not in ("failed", "completed"):
-            raise ValueError("只有失败或已完成的任务可以重试")
+        if analysis.status not in ("failed", "completed", "cancelled"):
+            raise ValueError("只有失败、已完成或已取消的任务可以重试")
+        resolved_model = self._resolve_stored_model(analysis.model)
         run_token = uuid.uuid4().hex
         old_status = analysis.status
         count = (
@@ -289,6 +309,7 @@ class AnalysisTaskService:
                     Analysis.status: "pending",
                     Analysis.error_message: None,
                     Analysis.run_token: run_token,
+                    Analysis.model: resolved_model,
                 },
                 synchronize_session=False,
             )
@@ -302,6 +323,41 @@ class AnalysisTaskService:
             self._execute_async, int(analysis.id), query, run_token,
         )
         return {"id": int(analysis.id), "status": "pending"}
+
+    def cancel_analysis(
+        self, analysis_id: int, user_id: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        """取消排队中/运行中的分析任务。
+
+        仅当任务仍处于 pending/running 时通过 CAS 置为 cancelled，并清空
+        run_token 与错误信息；已在执行的旧线程因令牌不匹配无法再写回进度、
+        结果或状态。取消是协作式的，不会强制终止已经发出的流水线/LLM 调用。
+        """
+        analysis = self.get_analysis(analysis_id, user_id=user_id)
+        if analysis.status not in ("pending", "running"):
+            raise ValueError("只有排队中或运行中的任务可以取消")
+        count = (
+            self.db.query(Analysis)
+            .filter(
+                Analysis.id == int(analysis.id),
+                Analysis.status.in_(("pending", "running")),
+                self._owner_key(user_id),
+            )
+            .update(
+                {
+                    Analysis.status: "cancelled",
+                    Analysis.run_token: None,
+                    Analysis.error_message: "用户已取消",
+                },
+                synchronize_session=False,
+            )
+        )
+        if count != 1:
+            self.db.rollback()
+            raise ValueError("任务状态已变化，无法取消")
+        self.db.commit()
+        self.db.expire_all()
+        return {"id": int(analysis.id), "status": "cancelled"}
 
     @staticmethod
     def _execute_async(
@@ -545,8 +601,45 @@ class AnalysisTaskService:
 
         # Run full diagnostic pipeline (Rule Engine + RAG + LLM)
         from app.services.diagnostics.diagnosis_pipeline import DiagnosisPipeline
-        pipeline = DiagnosisPipeline(self.db, model=str(analysis.model or "mock"))
-        result = pipeline.run(str(file_path), user_query=user_query or "", on_stage=on_progress)
+        pipeline_model = self._resolve_stored_model(analysis.model)
+        pipeline = DiagnosisPipeline(self.db, model=pipeline_model)
+        analysis_usage: List[Dict[str, Any]] = []
+        with usage_scope(analysis_usage.append):
+            result = pipeline.run(str(file_path), user_query=user_query or "", on_stage=on_progress)
+
+        # 只记录流水线内 provider 真实上报的 usage；pipeline 未产生真实用量
+        # （例如确定性答案或 mock provider）时不估算，避免虚增与重复计费。
+        # provider 内部重试（如 DeepSeek/OpenAI）可能对同一次 run 上报多次真实
+        # 消耗；归一后合并成一条记录，避免丢量，也避免把同一次上报重复落行。
+        merged_usage: Optional[Dict[str, Any]] = None
+        for raw_usage in analysis_usage:
+            normalized = normalize_usage(raw_usage)
+            if normalized is None:
+                continue
+            if merged_usage is None:
+                merged_usage = {
+                    "prompt_tokens": 0,
+                    "completion_tokens": 0,
+                    "total_tokens": 0,
+                    "prompt_tokens_details": {"cached_tokens": 0},
+                }
+            for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
+                merged_usage[key] += normalized[key]
+            merged_usage["prompt_tokens_details"]["cached_tokens"] += normalized["cached_tokens"]
+        if merged_usage is not None:
+            try:
+                provider_label, model_label, _ = resolve_model_target(pipeline_model)
+            except Exception:  # noqa: BLE001 - usage 落库不得破坏分析结果
+                provider_label, model_label = pipeline_model, pipeline_model
+            record_usage(
+                self.db,
+                user_id=analysis.owner_id,
+                session_id=None,
+                provider=provider_label,
+                model=model_label,
+                scene="analysis",
+                usage=merged_usage,
+            )
 
         # 无证据时，若缺少关键槽位则改为「反问引导」而非直接无结论
         if result.get("support_missing"):
@@ -572,7 +665,7 @@ class AnalysisTaskService:
             "root_cause": result.get("root_cause", ""),
             "confidence": float(_confidence if _confidence is not None else 0.5),
             "next_steps": json.dumps(self._normalize_next_steps(next_steps)),
-            "model": str(analysis.model or "diagnosis-pipeline"),
+            "model": pipeline_model,
         }
         if run_token is not None:
             # 带令牌的 CAS 写入：即使流水线刚刚返回，已超时/被重试的旧线程也不能改结果
@@ -767,7 +860,7 @@ class AnalysisTaskService:
             "log_facts": log_facts,
             "needs_clarification": needs_clarification,
             "questions": questions,
-            "model": analysis.model or "mock",
+            "model": analysis.model or "",
             "error_message": analysis.error_message,
             "created_at": created_at_raw.isoformat() if created_at_raw is not None else None,
             "updated_at": updated_at_raw.isoformat() if updated_at_raw is not None else None,
@@ -781,12 +874,44 @@ class AnalysisTaskService:
         self, analysis_id: int, user_id: Optional[int] = None,
     ) -> None:
         analysis = self.get_analysis(analysis_id, user_id=user_id)
-        self.db.delete(analysis)
-        self.db.commit()
+        try:
+            # chat_messages.analysis_id / task_read_receipts.analysis_id 是逻辑引用
+            # （模型与数据库均无 FK）：保留消息与会话，在同一事务里先清空引用，
+            # 再删除 Analysis，最后统一提交，避免 PostgreSQL 下残留悬空引用。
+            self.db.query(ChatMessage).filter(
+                ChatMessage.analysis_id == analysis_id,
+            ).update({ChatMessage.analysis_id: None}, synchronize_session=False)
+            self.db.query(TaskReadReceipt).filter(
+                TaskReadReceipt.analysis_id == analysis_id,
+            ).delete(synchronize_session=False)
+            self.db.delete(analysis)
+            self.db.commit()
+        except Exception:
+            self.db.rollback()
+            raise
 
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
+
+    @staticmethod
+    def _resolve_stored_model(stored_model: Optional[str]) -> str:
+        """历史 Mock/空值任务在非测试运行时迁移到真实默认模型。"""
+        if is_mock_model_identifier(stored_model):
+            return resolve_user_chat_model(None)
+        return resolve_user_chat_model(stored_model)
+
+    @staticmethod
+    def _require_real_existing_model(analysis: Analysis) -> None:
+        """幂等命中历史 Mock 任务时拒绝冒充已有真实分析结果。"""
+        if not is_mock_model_identifier(analysis.model):
+            return
+        try:
+            resolve_user_chat_model(analysis.model)
+        except ModelConfigurationError as exc:
+            raise ModelConfigurationError(
+                "该任务使用已下线的 Mock 演示模型，请重新发起分析。"
+            ) from exc
 
     @staticmethod
     def _owner_key(user_id: Optional[int]) -> Any:

@@ -14,6 +14,7 @@
 #   - backend    FastAPI 后端
 #   - frontend   Nginx + Vue3 前端
 #   - worker     异步任务处理器 (Celery)
+#   - beat       定时任务调度 (Celery Beat：手机交接终态记录保留期清理)
 #   - prometheus 监控采集
 #   - grafana    监控可视化
 # ============================================================================
@@ -189,8 +190,14 @@ services:
       MAX_UPLOAD_MB: "200"
       LARGE_LOG_MB: "32"
       MAX_PARSE_LINES: "200000"
+      # ── 手机交接（内部试点；仅保留期清理，不改变一次性领取码语义） ──
+      MOBILE_HANDOFF_TTL_SECONDS: "${MOBILE_HANDOFF_TTL_SECONDS:-900}"
+      MOBILE_HANDOFF_CODE_LENGTH: "${MOBILE_HANDOFF_CODE_LENGTH:-6}"
+      MOBILE_HANDOFF_MAX_ATTEMPTS: "${MOBILE_HANDOFF_MAX_ATTEMPTS:-5}"
+      MOBILE_HANDOFF_RETAIN_SECONDS: "${MOBILE_HANDOFF_RETAIN_SECONDS:-604800}"
       # ── LLM ────────────────────────────────────────
-      LLM_PROVIDER: mock
+      # 真实模型优先读取后台配置；仅部署时显式指定的真实 provider 作为空配置回退
+      LLM_PROVIDER: "${LLM_PROVIDER:-}"
       DEEPSEEK_API_KEY: "${DEEPSEEK_API_KEY:-}"
       DEEPSEEK_BASE_URL: https://api.deepseek.com/v1/chat/completions
       DEEPSEEK_MODEL: deepseek-chat
@@ -291,7 +298,12 @@ services:
       CELERY_BROKER_URL: redis://redis:6379/1
       CELERY_RESULT_BACKEND: redis://redis:6379/2
       UPLOAD_DIR: /app/data/raw
-      LLM_PROVIDER: mock
+      # ── 手机交接（worker 读取保留期配置并执行终态清理任务） ──
+      MOBILE_HANDOFF_TTL_SECONDS: "${MOBILE_HANDOFF_TTL_SECONDS:-900}"
+      MOBILE_HANDOFF_CODE_LENGTH: "${MOBILE_HANDOFF_CODE_LENGTH:-6}"
+      MOBILE_HANDOFF_MAX_ATTEMPTS: "${MOBILE_HANDOFF_MAX_ATTEMPTS:-5}"
+      MOBILE_HANDOFF_RETAIN_SECONDS: "${MOBILE_HANDOFF_RETAIN_SECONDS:-604800}"
+      LLM_PROVIDER: "${LLM_PROVIDER:-}"
       MILVUS_ENABLED: "true"
       MILVUS_HOST: milvus
       MILVUS_PORT: "19530"
@@ -320,6 +332,31 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - ai-diagnostic-net
+
+  # ═══════════════════════════════════════════════════════════
+  # Beat — Celery 定时调度器（仅投递任务，不执行清理）
+  # 当前承载：mobile-handoff-terminal-cleanup（每小时清理终态手机交接记录）
+  # ═══════════════════════════════════════════════════════════
+  beat:
+    build:
+      context: ..
+      dockerfile: backend/Dockerfile
+      args:
+        INSTALL_ML: "${INSTALL_ML:-false}"
+    container_name: ai-diagnostic-beat
+    restart: always
+    command: celery -A app.worker.celery_app:celery_app beat -l INFO --schedule /tmp/celerybeat-schedule
+    healthcheck:
+      disable: true
+    environment:
+      CELERY_BROKER_URL: redis://redis:6379/1
+      CELERY_RESULT_BACKEND: redis://redis:6379/2
+      TZ: "${TZ:-Asia/Shanghai}"
+    depends_on:
       redis:
         condition: service_healthy
     networks:

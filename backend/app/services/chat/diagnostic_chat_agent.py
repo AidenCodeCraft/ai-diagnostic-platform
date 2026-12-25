@@ -28,8 +28,8 @@ from app.services.rag.rag_prompt import (
     RAG_STRICT_SYSTEM_PROMPT,
 )
 from app.services.chat.proactive_questioning import (
-    check_and_generate_proactive_questions,
     analyze_and_ask_with_llm,
+    check_and_generate_proactive_questions,
     ProactiveQuestioning,
     UserExpertiseLevel,
 )
@@ -142,10 +142,14 @@ class DiagnosticChatAgent:
     )
 
     def __init__(
-        self, db: Session, provider_name: str = "mock",
+        self, db: Session, provider_name: Optional[str] = None,
         log_context: Optional[Dict[str, Any]] = None,
     ):
         self.db = db
+        if provider_name is None:
+            from app.services.knowledge import resolve_user_chat_model
+
+            provider_name = resolve_user_chat_model(None)
         self.provider_name = provider_name
         self.knowledge = KnowledgeService(db)
         self.references: List[Dict[str, Any]] = []
@@ -232,20 +236,7 @@ class DiagnosticChatAgent:
                 except Exception:
                     logger.debug("[enrich_messages] slot clarification skipped", exc_info=True)
 
-                # 知识库无匹配 → 可以追问（收集更多信息）
-                try:
-                    proactive_llm = analyze_and_ask_with_llm(cleaned, existing_messages)
-                    if proactive_llm.get("should_ask") and proactive_llm.get("response"):
-                        self.conclusion = CONCLUSION_ASK_SLOT
-                        return (
-                            existing_messages + [
-                                {"role": "assistant", "content": proactive_llm["response"]}
-                            ],
-                            proactive_llm["response"],  # 直接回复，不调 LLM
-                        )
-                except Exception:
-                    logger.warning("[enrich_messages] analyze_and_ask_with_llm failed, falling back to rule-based", exc_info=True)
-
+                # 知识库无匹配 → 只使用确定性追问规则；主链不再额外调用模型。
                 proactive_response = check_and_generate_proactive_questions(
                     cleaned,
                     existing_messages,
@@ -470,15 +461,6 @@ class DiagnosticChatAgent:
             "sub_questions": sub_questions,
             "confidence": keyword_confidence,
         }
-
-        # DeepSeek 推理增强（仅在置信度低且为诊断问题时触发）
-        if is_diagnostic and keyword_confidence < 0.6:
-            try:
-                from app.services.chat.deepseek_analysis import DeepSeekQuestionAnalyzer
-                analyzer = DeepSeekQuestionAnalyzer(model=self._provider_name)
-                rule_result = analyzer.analyze(text, rule_result)
-            except Exception:
-                logger.debug("[_analyze_question] DeepSeek enhancement skipped", exc_info=True)
 
         return rule_result
 

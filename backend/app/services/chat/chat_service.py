@@ -22,11 +22,26 @@ from app.models import (
 from app.services.chat.diagnostic_chat_agent import DiagnosticChatAgent
 from app.services.chat.context_manager import ContextManager
 from app.services.chat.title_generator import should_generate_title
-from app.services.knowledge.provider_registry import ProviderRegistry
+from app.services.knowledge.provider_registry import (
+    ProviderRegistry,
+    is_mock_model_identifier,
+    resolve_user_chat_model,
+)
 from app.services.providers.usage import usage_scope
+from app.services.inference import resolve_model_target
 from app.services.system.token_usage_service import record_usage
 
 logger = logging.getLogger(__name__)
+
+
+def _resolve_session_model(session_model: Optional[str], explicit_model: Optional[str]) -> str:
+    """显式选择优先；历史 Mock 会话自动迁移到当前配置的真实默认模型。"""
+    requested = str(explicit_model).strip() if explicit_model is not None else ""
+    if requested:
+        return resolve_user_chat_model(requested)
+    if is_mock_model_identifier(session_model):
+        return resolve_user_chat_model(None)
+    return resolve_user_chat_model(session_model)
 
 
 class ChatService:
@@ -43,9 +58,10 @@ class ChatService:
         self, title: Optional[str] = None, user_id: Optional[int] = None,
         log_id: Optional[int] = None, model: Optional[str] = None,
     ) -> ChatSession:
+        resolved_model = resolve_user_chat_model(model)
         session = ChatSession(
             title=title, user_id=user_id, log_id=log_id,
-            model=model or "mock",
+            model=resolved_model,
         )
         self.db.add(session)
         self.db.commit()
@@ -102,6 +118,7 @@ class ChatService:
             normalized_model = model.strip()
             if len(normalized_model) > 50:
                 raise ValueError("模型标识长度不能超过50个字符")
+            normalized_model = resolve_user_chat_model(normalized_model)
             setattr(s, 'model', normalized_model)
         if context is not None:
             # 必须赋新 dict：SQLAlchemy 的 JSON 列不追踪原地修改，直接 update 会丢更新
@@ -418,7 +435,13 @@ class ChatService:
         messages.extend(history_messages)
         return messages
 
-    def _auto_title(self, session_id: int, content: str = "") -> None:
+    def _auto_title(
+        self,
+        session_id: int,
+        content: str = "",
+        model: Optional[str] = None,
+        provider: Any = None,
+    ) -> None:
         """智能生成对话标题（基于 LLM 而非简单截取）。"""
         session = self.get_session(session_id)
         messages = self.get_messages(session_id)
@@ -433,13 +456,17 @@ class ChatService:
             for m in messages:
                 history_messages.append({"role": m.role, "content": m.content})
             
-            # 使用同步方式生成标题
-            provider_name_raw = str(session.model or "deepseek")
+            # 使用本次主回答实际解析的模型/provider；没有显式传入时由统一路由解析，
+            # 不把历史 mock 会话模型当成真实模型使用。
+            title_model = str(model or "").strip() or None
+            if not title_model and session.model and not is_mock_model_identifier(session.model):
+                title_model = str(session.model).strip() or None
             title = self._generate_title_sync(
                 history_messages,
-                provider_name=provider_name_raw,
+                provider_name=title_model,
                 session_id=session_id,
                 user_id=getattr(session, "user_id", None),
+                provider=provider,
             )
             
             setattr(session, 'title', title)
@@ -457,9 +484,11 @@ class ChatService:
     def _generate_title_sync(
         self,
         messages: List[Dict[str, str]],
-        provider_name: str,
+        provider_name: Optional[str] = None,
         session_id: Optional[int] = None,
         user_id: Optional[int] = None,
+        provider: Any = None,
+        model: Optional[str] = None,
     ) -> str:
         """同步版本的标题生成。"""
         from app.services.chat.title_generator import generate_title_prompt
@@ -481,15 +510,25 @@ class ChatService:
             # 构建 prompt
             prompt = generate_title_prompt(messages)
             
-            # 调用 LLM
-            provider = self._get_provider(provider_name)
+            # 复用主回答已解析的真实 provider；否则按统一路由解析实际模型。
+            requested_model = str(model or provider_name or "").strip() or None
+            if not requested_model and provider is not None:
+                requested_model = str(getattr(provider, "model", "") or "").strip() or None
+            if requested_model and is_mock_model_identifier(requested_model):
+                requested_model = None
+            resolved_model = resolve_user_chat_model(requested_model)
+            if provider is None:
+                provider = self._get_provider(resolved_model)
+            provider_label, model_label, provider = resolve_model_target(
+                resolved_model, provider=provider,
+            )
             collected: List[Dict[str, Any]] = []
             title_messages = [{"role": "user", "content": prompt}]
             with usage_scope(collected.append):
                 title = provider.chat(title_messages)
             self._record_token_usage(
                 collected, session_id=session_id, user_id=user_id,
-                provider=provider_name, model=provider_name, scene="title",
+                provider=provider_label, model=model_label, scene="title",
                 messages=title_messages, reply=title,
             )
             
@@ -552,7 +591,10 @@ class ChatService:
     ) -> Dict[str, Any]:
         """Send a user message and get an AI reply (non-streaming, with diagnostic context)."""
         session = self.get_session(session_id, user_id)
-        base_model = str(model or session.model or "mock")
+        base_model = _resolve_session_model(session.model, model)
+        if is_mock_model_identifier(session.model):
+            setattr(session, "model", base_model)
+            self.db.commit()
         provider_name = base_model
         self.add_message(session_id, "user", content, user_id=user_id)
         messages = self._build_messages(session_id)
@@ -580,17 +622,8 @@ class ChatService:
                     "time_options": mismatch.get("options") or [],
                 }
 
-        route = self._resolve_experiment_route(
-            session, base_model, user_id, "log_diagnosis" if resolved_analysis else "knowledge_qa",
-        )
-        provider_name = str(route.get("model") or base_model)
-        is_routed = bool(route.get("experiment_id") or route.get("adoption_id"))
-        provider_key = str(route.get("provider") or base_model) if is_routed else base_model
-        explicit_provider = (
-            str(route["provider"])
-            if is_routed and route.get("provider")
-            else None
-        )
+        provider_name = base_model
+        provider_key = provider_name
 
         # Enrich with diagnostic context（按会话所属项目过滤知识）
         agent = DiagnosticChatAgent(
@@ -602,11 +635,14 @@ class ChatService:
 
         if direct_reply is not None:
             reply = direct_reply
+            provider = None
         else:
             collected: List[Dict[str, Any]] = []
+            provider = None
             try:
+                provider = self._get_provider(provider_name)
                 with usage_scope(collected.append):
-                    reply = self._get_provider(provider_name, explicit_provider).chat(messages)
+                    reply = provider.chat(messages)
             except Exception as e:
                 reply = f"[AI 服务暂时不可用: {e}]"
             self._record_token_usage(
@@ -618,11 +654,9 @@ class ChatService:
         self.add_message(
             session_id, "assistant", reply, user_id=user_id, model=provider_name,
         )
-        self._auto_title(session_id, content)
+        self._auto_title(session_id, content, model=provider_name, provider=provider)
         return {
             "reply": reply, "model": provider_name,
-            "experiment_id": route.get("experiment_id"),
-            "traffic_route": route.get("reason"),
         }
 
     def send_message_stream(
@@ -639,7 +673,10 @@ class ChatService:
         Subsequent messages in the same session will auto-inherit via session.context.last_analysis.
         """
         session = self.get_session(session_id, user_id)
-        base_model = str(model or session.model or "mock")
+        base_model = _resolve_session_model(session.model, model)
+        if is_mock_model_identifier(session.model):
+            setattr(session, "model", base_model)
+            self.db.commit()
         provider_name = base_model
         # 用户消息由前端 saveMessage 统一持久化，后端不再重复保存
         messages = self._build_messages(session_id)
@@ -669,17 +706,8 @@ class ChatService:
                 yield f"data: {json.dumps({'done': True, 'model': provider_name})}\n\n"
                 return
 
-        route = self._resolve_experiment_route(
-            session, base_model, user_id, "log_diagnosis" if resolved_analysis else "knowledge_qa",
-        )
-        provider_name = str(route.get("model") or base_model)
-        is_routed = bool(route.get("experiment_id") or route.get("adoption_id"))
-        provider_key = str(route.get("provider") or base_model) if is_routed else base_model
-        explicit_provider = (
-            str(route["provider"])
-            if is_routed and route.get("provider")
-            else None
-        )
+        provider_name = base_model
+        provider_key = provider_name
 
         # Enrich with diagnostic context (knowledge search + analysis)
         try:
@@ -704,7 +732,7 @@ class ChatService:
                 for char in direct_reply:
                     yield f"data: {json.dumps({'token': char}, ensure_ascii=False)}\n\n"
                 try:
-                    self._auto_title(session_id, content)
+                    self._auto_title(session_id, content, model=provider_name)
                 except Exception as e:
                     logger.warning("[send_message_stream] session_id=%s auto_title failed: %s", session_id, e)
                 yield f"data: {json.dumps({'done': True, 'model': provider_name})}\n\n"
@@ -719,11 +747,12 @@ class ChatService:
 
         full_reply = ""
         stream_iter = None
+        provider = None
         collected_usage: List[Dict[str, Any]] = []
         scope = usage_scope(collected_usage.append)
         scope.__enter__()
         try:
-            provider = self._get_provider(provider_name, explicit_provider)
+            provider = self._get_provider(provider_name)
             stream_iter = provider.chat_stream(messages)
             for chunk in stream_iter:
                 if isinstance(chunk, dict):
@@ -763,39 +792,17 @@ class ChatService:
             )
 
         try:
-            self._auto_title(session_id, content)
+            self._auto_title(session_id, content, model=provider_name, provider=provider)
         except Exception as e:
             logger.warning("[send_message_stream] session_id=%s auto_title failed: %s", session_id, e)
 
         # 注意：assistant 消息由前端 saveMessage 统一持久化（含 thinking/sources），
         # 后端不再重复保存，避免 message 重复。
-        yield f"data: {json.dumps({'done': True, 'model': provider_name, 'experiment_id': route.get('experiment_id'), 'traffic_route': route.get('reason')}, ensure_ascii=False)}\n\n"
+        yield f"data: {json.dumps({'done': True, 'model': provider_name}, ensure_ascii=False)}\n\n"
 
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
-
-    def _resolve_experiment_route(
-        self, session: ChatSession, base_model: str, user_id: Optional[int], scene: str,
-    ) -> Dict[str, Any]:
-        """按场景+用户/会话身份分桶选择灰度模型；任何解析异常均回落默认模型。"""
-        fallback = {
-            "model": base_model, "provider": None,
-            "experiment_id": None, "variant_id": None,
-            "adoption_id": None, "source": "default",
-            "reason": "resolution_error",
-        }
-        try:
-            from app.services.quality.experiment_service import resolve_routed_model
-
-            uid = user_id if user_id is not None else getattr(session, "user_id", None)
-            identity = f"user:{uid}" if uid is not None else f"session:{getattr(session, 'id', 'anonymous')}"
-            return resolve_routed_model(
-                self.db, scene, identity, {"model": base_model},
-            )
-        except Exception:  # noqa: BLE001 - 灰度解析失败不能阻断聊天
-            logger.warning("[chat] resolve routed model failed; fallback to default", exc_info=True)
-            return fallback
 
     def _record_token_usage(
         self,
@@ -827,16 +834,8 @@ class ChatService:
     _provider_registry: ProviderRegistry | None = None
 
     @classmethod
-    def _get_provider(cls, name: str, provider: Optional[str] = None):
-        """解析实际调用的 provider；实验灰度需同时尊重 provider 与 model。
-
-        未命中灰度时保持既有模型名路由。命中后 variant 显式指定的 provider
-        不能在注册表里被吞掉（canonical 名字会退回该 provider 的默认模型）。
-        """
-        if provider:
-            from app.services.quality.experiment_service import get_provider
-
-            return get_provider(provider, model=name)
+    def _get_provider(cls, name: str):
+        """解析实际调用的 provider。"""
         if cls._provider_registry is None:
             cls._provider_registry = ProviderRegistry()
         return cls._provider_registry.get_provider(name)

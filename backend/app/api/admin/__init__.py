@@ -20,6 +20,10 @@ from app.api.deps import (
 from app.core.config import settings
 from app.database import session as session_module
 from app.models import User, Log, Analysis, KnowledgeDocument
+from app.services.knowledge.provider_registry import (
+    configured_model_entries,
+    is_mock_model_identifier,
+)
 from app.services.system.audit_log import record_operation
 
 
@@ -79,17 +83,6 @@ def _find_existing_key(old_models: list, index: int, model_name: Any) -> str:
     return ""
 
 
-# 真实 runtime 为 mock 且没有后台模型配置时的演示条目（不得伪装成 DeepSeek）
-MOCK_DEMO_MODEL: Dict[str, Any] = {
-    "label": "Mock 演示模型（非真实诊断）",
-    "value": "mock",
-    "isDefault": True,
-    "is_mock": True,
-    "supports_vision": False,
-    "production_ready": False,
-    "context_window": None,
-}
-
 _VISION_HINTS = (
     "vision", "-vl", "vl-", "gpt-4o", "gpt-4.1", "gpt-5", "gemini", "claude", "omni",
 )
@@ -108,7 +101,7 @@ def _apply_unique_default(models: list) -> list:
 
 
 def _readable_models(raw_models: Any) -> list:
-    """读取侧净化：过滤空 model 标识，返回副本并保证唯一默认。"""
+    """读取侧净化：过滤空标识与历史 Mock 条目，返回副本并保证唯一默认。"""
     models: list = []
     for item in raw_models or []:
         if not isinstance(item, dict):
@@ -118,6 +111,8 @@ def _readable_models(raw_models: Any) -> list:
         if not value:
             continue
         model["model"] = value
+        if is_mock_model_identifier(value) or is_mock_model_identifier(model.get("provider")):
+            continue
         models.append(model)
     return _apply_unique_default(models)
 
@@ -135,6 +130,9 @@ def _validated_models(body: Dict[str, Any]) -> list:
         value = str(model.get("model") or "").strip()
         if not value:
             raise HTTPException(status_code=400, detail="模型标识（model）不能为空")
+        provider = str(model.get("provider") or "").strip().lower()
+        if is_mock_model_identifier(value) or is_mock_model_identifier(provider):
+            raise HTTPException(status_code=400, detail="Mock 演示模型已下线，请配置真实可用的大模型")
         model["model"] = value
         models.append(model)
     return _apply_unique_default(models)
@@ -146,17 +144,9 @@ def _capabilities(model: Dict[str, Any]) -> Dict[str, Any]:
     provider = str(model.get("provider") or "").strip().lower()
     low = value.lower()
 
-    explicit_mock = model.get("is_mock")
-    if isinstance(explicit_mock, bool):
-        is_mock = explicit_mock
-    else:
-        is_mock = provider == "mock" or low == "mock" or low.startswith("mock")
-
     explicit_ready = model.get("production_ready")
     if isinstance(explicit_ready, bool):
         production_ready = explicit_ready
-    elif is_mock:
-        production_ready = False
     elif provider in ("deepseek", "openai_compatible", "openai", "anthropic"):
         production_ready = True
     else:
@@ -183,7 +173,6 @@ def _capabilities(model: Dict[str, Any]) -> Dict[str, Any]:
             context_window = None
 
     return {
-        "is_mock": is_mock,
         "supports_vision": supports_vision,
         "production_ready": production_ready,
         "context_window": context_window,
@@ -268,33 +257,29 @@ def get_llm_config():
     """
     config = _load_config()
     
-    # 新格式：支持多模型配置
     llm_cfg = config.get("llm")
+    raw_models: Any = None
     if isinstance(llm_cfg, dict) and isinstance(llm_cfg.get("models"), list):
-        models = _readable_models(llm_cfg["models"])
-        # 环境变量优先级高于文件配置
-        env_key = os.getenv("DEEPSEEK_API_KEY", "")
-        if env_key:
-            for model in models:
-                if model.get("provider") == "deepseek" and not model.get("api_key"):
-                    model["api_key"] = env_key
+        raw_models = llm_cfg["models"]
+    elif isinstance(llm_cfg, dict) and llm_cfg.get("model") and llm_cfg.get("provider"):
+        raw_models = [{
+            "name": llm_cfg.get("name") or llm_cfg.get("model"),
+            "provider": llm_cfg.get("provider"),
+            "model": llm_cfg.get("model"),
+            "api_key": llm_cfg.get("api_key") or "",
+            "base_url": llm_cfg.get("base_url") or "",
+            "isDefault": True,
+        }]
+    models = _readable_models(raw_models)
+    # 环境变量优先级高于文件配置
+    env_key = os.getenv("DEEPSEEK_API_KEY", "")
+    if env_key:
         for model in models:
-            model["api_key"] = _mask_api_key(str(model.get("api_key") or ""))
-        return {"models": models}
-    
-    # 兼容旧格式或提供默认配置
-    default_model = {
-        "name": "DeepSeek V4 Flash",
-        "provider": "deepseek",
-        "model": "deepseek-v4-flash",
-        "api_key": _mask_api_key(os.getenv("DEEPSEEK_API_KEY", "")),
-        "base_url": "https://api.deepseek.com",
-        "temperature": 1.0,
-        "max_tokens": 8000,
-        "isDefault": True
-    }
-    
-    return {"models": [default_model]}
+            if model.get("provider") == "deepseek" and not model.get("api_key"):
+                model["api_key"] = env_key
+    for model in models:
+        model["api_key"] = _mask_api_key(str(model.get("api_key") or ""))
+    return {"models": models}
 
 
 @router.put("/config/llm", dependencies=[Depends(require_module_access("ops"))])
@@ -323,12 +308,15 @@ def save_llm_config(
         config["llm"] = {"models": models}
     else:
         # 兼容旧格式（单模型）
+        legacy_provider = str(body.get("provider") or "deepseek").strip()
+        legacy_model = str(body.get("model") or "").strip() or "deepseek-v4-flash"
+        if is_mock_model_identifier(legacy_provider) or is_mock_model_identifier(legacy_model):
+            raise HTTPException(status_code=400, detail="Mock 演示模型已下线，请配置真实可用的大模型")
         key = str(body.get("api_key") or "")
         if not key or _is_masked(key):
             key = str(old_llm.get("api_key") or "")
-        legacy_model = str(body.get("model") or "").strip() or "deepseek-v4-flash"
         config["llm"] = {
-            "provider": body.get("provider", "deepseek"),
+            "provider": legacy_provider,
             "api_key": key,
             "base_url": body.get("base_url", "https://api.deepseek.com"),
             "model": legacy_model,
@@ -392,33 +380,34 @@ def get_llm_providers() -> Dict[str, Any]:
 def get_available_models():
     """Get list of configured models for selection in chat interface."""
     config = _load_config()
-
-    llm_cfg = config.get("llm")
-    raw_models = llm_cfg.get("models") if isinstance(llm_cfg, dict) else None
-    models = _readable_models(raw_models) if isinstance(raw_models, list) else []
+    llm = config.get("llm") if isinstance(config, dict) else None
+    raw_models = llm.get("models") if isinstance(llm, dict) else None
+    if isinstance(raw_models, list):
+        models = _readable_models(raw_models)
+    elif isinstance(llm, dict) and llm.get("model") and llm.get("provider"):
+        models = _readable_models([{
+            "name": llm.get("name") or llm.get("model"),
+            "provider": llm.get("provider"),
+            "model": llm.get("model"),
+            "isDefault": True,
+        }])
+    else:
+        models = []
     if models:
         return {"models": [_model_payload(m) for m in models]}
 
-    # 配置为空时按真实 runtime 返回：mock 运行时明确标记为演示模型，不伪装成 DeepSeek。
-    runtime = str(getattr(settings, "LLM_PROVIDER", "mock") or "mock").strip().lower()
-    if runtime == "mock":
-        return {"models": [dict(MOCK_DEMO_MODEL)]}
+    # 空状态不注入 Mock 或假的 DeepSeek 条目，只展示真实部署环境显式指定的模型。
+    runtime = str(getattr(settings, "LLM_PROVIDER", "") or "").strip()
     if runtime == "deepseek":
-        legacy_defaults = [
-            {
-                "name": "DeepSeek V4 Flash", "provider": "deepseek",
-                "model": "deepseek-v4-flash", "isDefault": True,
-            },
-            {
-                "name": "DeepSeek V4 Pro", "provider": "deepseek",
-                "model": "deepseek-v4-pro", "isDefault": False,
-            },
-        ]
-        return {"models": [_model_payload(m) for m in legacy_defaults]}
-    fallback = {
-        "name": runtime, "provider": runtime, "model": runtime, "isDefault": True,
-    }
-    return {"models": [_model_payload(fallback)]}
+        runtime_model = str(settings.DEEPSEEK_MODEL or "deepseek-chat").strip()
+        return {"models": [_model_payload({
+            "name": runtime_model, "provider": "deepseek", "model": runtime_model, "isDefault": True,
+        })]}
+    if runtime and not is_mock_model_identifier(runtime):
+        return {"models": [_model_payload({
+            "name": runtime, "provider": runtime, "model": runtime, "isDefault": True,
+        })]}
+    return {"models": [], "message": "尚未配置真实可用的大模型"}
 
 
 @router.get("/config/system", dependencies=[Depends(require_auth)])

@@ -232,3 +232,261 @@ class TestChatService:
         filtered = text.replace("sk-12345", "[REDACTED]").replace("secret", "[REDACTED]")
         assert "sk-12345" not in filtered
         assert "secret" not in filtered
+
+
+class TestChatServiceRealTitleModel:
+    """标题/直接回复的辅助调用必须沿用本次解析的真实模型，并独立记账不双计。"""
+
+    ACTUAL_MODEL = "configured-real-chat-model"
+    PROVIDER_NAME = "actual-provider"
+
+    class _RecordingProvider:
+        def __init__(self, model: str):
+            self.name = TestChatServiceRealTitleModel.PROVIDER_NAME
+            self.model = model
+            self.requests: list[tuple[str, list[dict]]] = []
+
+        @staticmethod
+        def _is_title(messages: list[dict]) -> bool:
+            return any(
+                "请为以下对话生成" in str(message.get("content", ""))
+                for message in messages
+            )
+
+        def chat(self, messages: list[dict]) -> str:
+            from app.services.providers.usage import report_usage
+
+            self.requests.append(("chat", messages))
+            if self._is_title(messages):
+                report_usage({"prompt_tokens": 7, "completion_tokens": 3, "total_tokens": 10})
+                return "真实模型生成标题"
+            report_usage({"prompt_tokens": 11, "completion_tokens": 5, "total_tokens": 16})
+            return "主回答"
+
+        def chat_stream(self, messages: list[dict]):
+            from app.services.providers.usage import report_usage
+
+            self.requests.append(("chat_stream", messages))
+            report_usage({"prompt_tokens": 13, "completion_tokens": 7, "total_tokens": 20})
+            yield "主"
+            yield "回答"
+
+    @staticmethod
+    def _make_session(db_session):
+        from app.models import ChatSession
+
+        session = ChatSession(title="新对话", model=TestChatServiceRealTitleModel.ACTUAL_MODEL)
+        db_session.add(session)
+        db_session.commit()
+        db_session.refresh(session)
+        return session
+
+    @staticmethod
+    def _seed_stored_history(db_session, session_id: int):
+        from app.models import ChatMessage
+
+        db_session.add(ChatMessage(session_id=session_id, role="user", content="之前的 USB 问题"))
+        db_session.add(ChatMessage(session_id=session_id, role="assistant", content="之前的回复"))
+        db_session.commit()
+
+    @staticmethod
+    def _usage_rows(db_session, session_id: int):
+        from app.models import TokenUsage
+
+        return db_session.query(TokenUsage).filter_by(session_id=session_id).all()
+
+    def _setup_provider(self, monkeypatch):
+        from app.services.chat.chat_service import ChatService
+
+        provider = self._RecordingProvider(self.ACTUAL_MODEL)
+        requested: list[str] = []
+
+        def fake_get_provider(cls, name):
+            requested.append(name)
+            return provider
+
+        monkeypatch.setattr(ChatService, "_get_provider", classmethod(fake_get_provider))
+        return provider, requested
+
+    @staticmethod
+    def _patch_agent_enrich(monkeypatch, *, direct_reply: str | None = None):
+        from app.services.chat import chat_service as chat_service_module
+
+        def fake_enrich(self, session_id, user_message, existing_messages, log_analysis=None):
+            if direct_reply is not None:
+                return (
+                    existing_messages + [{"role": "assistant", "content": direct_reply}],
+                    direct_reply,
+                )
+            return existing_messages + [{"role": "user", "content": user_message}], None
+
+        monkeypatch.setattr(
+            chat_service_module.DiagnosticChatAgent, "enrich_messages", fake_enrich,
+        )
+
+    @staticmethod
+    def _assert_title_usage(session, rows):
+        title_rows = [row for row in rows if row.scene == "title"]
+        assert len(title_rows) == 1
+        title_row = title_rows[0]
+        assert title_row.provider == TestChatServiceRealTitleModel.PROVIDER_NAME
+        assert title_row.model == TestChatServiceRealTitleModel.ACTUAL_MODEL
+        assert title_row.prompt_tokens == 7
+        assert title_row.completion_tokens == 3
+        assert title_row.total_tokens == 10
+        assert title_row.estimated is False
+        assert title_row.session_id == session.id
+
+    def test_auto_title_uses_actual_model_and_usage_scope(self, db_session, monkeypatch):
+        from app.services.chat.chat_service import ChatService
+
+        session = self._make_session(db_session)
+        self._seed_stored_history(db_session, session.id)
+        provider, _requested = self._setup_provider(monkeypatch)
+        service = ChatService(db_session)
+
+        service._auto_title(
+            session.id, "请介绍一下 USB 超时",
+            model=self.ACTUAL_MODEL, provider=provider,
+        )
+
+        db_session.expire_all()
+        refreshed = service.get_session(session.id)
+        assert refreshed.title == "真实模型生成标题"
+        assert [kind for kind, _ in provider.requests] == ["chat"]
+        assert provider._is_title(provider.requests[0][1])
+        rows = self._usage_rows(db_session, session.id)
+        self._assert_title_usage(session, rows)
+        assert len(rows) == 1
+
+    def test_sync_send_message_titles_with_primary_actual_provider(
+        self, db_session, monkeypatch
+    ):
+        from app.services.chat.chat_service import ChatService
+
+        session = self._make_session(db_session)
+        provider, requested = self._setup_provider(monkeypatch)
+        self._patch_agent_enrich(monkeypatch)
+        service = ChatService(db_session)
+
+        result = service.send_message(
+            session.id, "请介绍一下 USB 超时", model=self.ACTUAL_MODEL,
+        )
+
+        assert result == {"reply": "主回答", "model": self.ACTUAL_MODEL}
+        # 主回答解析一次真实 provider；标题直接复用，不再按 mock/deepseek 另取。
+        assert requested == [self.ACTUAL_MODEL]
+        assert [kind for kind, _ in provider.requests] == ["chat", "chat"]
+        assert not provider._is_title(provider.requests[0][1])
+        assert provider._is_title(provider.requests[1][1])
+        db_session.expire_all()
+        assert service.get_session(session.id).title == "真实模型生成标题"
+
+        rows = self._usage_rows(db_session, session.id)
+        main_rows = [row for row in rows if row.scene == "chat_sync"]
+        assert len(main_rows) == 1
+        # 主回答沿用 ChatService 既有约定：provider 列保存 provider_key/provider_name。
+        assert main_rows[0].provider == self.ACTUAL_MODEL
+        assert main_rows[0].model == self.ACTUAL_MODEL
+        assert main_rows[0].total_tokens == 16
+        assert main_rows[0].estimated is False
+        self._assert_title_usage(session, rows)
+        assert len(rows) == 2
+
+    def test_stream_send_message_titles_with_primary_actual_provider(
+        self, db_session, monkeypatch
+    ):
+        import json
+
+        from app.services.chat.chat_service import ChatService
+
+        session = self._make_session(db_session)
+        self._seed_stored_history(db_session, session.id)
+        provider, requested = self._setup_provider(monkeypatch)
+        self._patch_agent_enrich(monkeypatch)
+        service = ChatService(db_session)
+
+        events = list(service.send_message_stream(
+            session.id, "请继续分析 USB 超时", model=self.ACTUAL_MODEL,
+        ))
+
+        done_events = [
+            json.loads(event[len("data: "):])
+            for event in events
+            if event.startswith("data: ") and '"done": true' in event
+        ]
+        assert done_events and done_events[-1]["model"] == self.ACTUAL_MODEL
+        # 流式主回答解析一次 provider，标题复用同一真实 provider。
+        assert requested == [self.ACTUAL_MODEL]
+        assert [kind for kind, _ in provider.requests] == ["chat_stream", "chat"]
+        assert provider._is_title(provider.requests[1][1])
+        db_session.expire_all()
+        assert service.get_session(session.id).title == "真实模型生成标题"
+
+        rows = self._usage_rows(db_session, session.id)
+        main_rows = [row for row in rows if row.scene == "chat"]
+        assert len(main_rows) == 1
+        # 主回答沿用 ChatService 既有约定：provider 列保存 provider_key/provider_name。
+        assert main_rows[0].provider == self.ACTUAL_MODEL
+        assert main_rows[0].model == self.ACTUAL_MODEL
+        assert main_rows[0].total_tokens == 20
+        assert main_rows[0].estimated is False
+        self._assert_title_usage(session, rows)
+        assert len(rows) == 2
+
+    def test_sync_direct_reply_titles_with_resolved_actual_model(
+        self, db_session, monkeypatch
+    ):
+        from app.services.chat.chat_service import ChatService
+
+        session = self._make_session(db_session)
+        provider, requested = self._setup_provider(monkeypatch)
+        self._patch_agent_enrich(monkeypatch, direct_reply="固定直接回复")
+        service = ChatService(db_session)
+
+        result = service.send_message(
+            session.id, "今天天气怎么样", model=self.ACTUAL_MODEL,
+        )
+
+        assert result == {"reply": "固定直接回复", "model": self.ACTUAL_MODEL}
+        # 直接回复不调用主模型；仅标题按统一路由解析真实模型。
+        assert requested == [self.ACTUAL_MODEL]
+        assert [kind for kind, _ in provider.requests] == ["chat"]
+        assert provider._is_title(provider.requests[0][1])
+        db_session.expire_all()
+        assert service.get_session(session.id).title == "真实模型生成标题"
+        rows = self._usage_rows(db_session, session.id)
+        self._assert_title_usage(session, rows)
+        assert len(rows) == 1
+
+    def test_stream_direct_reply_titles_with_resolved_actual_model(
+        self, db_session, monkeypatch
+    ):
+        import json
+
+        from app.services.chat.chat_service import ChatService
+
+        session = self._make_session(db_session)
+        self._seed_stored_history(db_session, session.id)
+        provider, requested = self._setup_provider(monkeypatch)
+        self._patch_agent_enrich(monkeypatch, direct_reply="固定直接回复")
+        service = ChatService(db_session)
+
+        events = list(service.send_message_stream(
+            session.id, "今天天气怎么样", model=self.ACTUAL_MODEL,
+        ))
+
+        done_events = [
+            json.loads(event[len("data: "):])
+            for event in events
+            if event.startswith("data: ") and '"done": true' in event
+        ]
+        assert done_events and done_events[-1]["model"] == self.ACTUAL_MODEL
+        assert requested == [self.ACTUAL_MODEL]
+        assert [kind for kind, _ in provider.requests] == ["chat"]
+        assert provider._is_title(provider.requests[0][1])
+        db_session.expire_all()
+        assert service.get_session(session.id).title == "真实模型生成标题"
+        rows = self._usage_rows(db_session, session.id)
+        self._assert_title_usage(session, rows)
+        assert len(rows) == 1

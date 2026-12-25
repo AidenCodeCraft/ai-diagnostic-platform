@@ -3,6 +3,9 @@
 本模块不调用 LLM，也不访问文件系统：结论与草稿均从回答正文做确定性的本地提取。
 所有写操作仅在各自的 commit 中落库；异常统一回滚。快捷动作只返回待确认的草稿，
 不会修改消息、不会写结论缓存、不会发送消息或写入知识库/工单。
+
+诊断任务中心只读真实 ``analyses`` 记录：列表/详情状态由 Analysis 生命周期映射，
+用户唯一可写的是已读回执；重试/取消/删除委托给 AnalysisTaskService 执行。
 """
 
 from __future__ import annotations
@@ -16,10 +19,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.chat.chat_image import ChatImageUpload
-from app.models.chat.chat_session import ChatMessage
+from app.models.chat.chat_session import ChatMessage, ChatSession
 from app.models.chat.user_workspace import (
-    DiagnosticTask,
     MessageInsight,
+    TaskReadReceipt,
     UserFavorite,
 )
 from app.models.diagnostics.analysis import Analysis
@@ -32,26 +35,30 @@ FAVORITE_TITLE_MAX = 200
 FAVORITE_DEVICE_MAX = 100
 FAVORITE_FAULT_MAX = 100
 TASK_TITLE_MAX = 200
-TASK_KIND_MAX = 32
 TASK_STAGE_MAX = 100
+TASK_RESULT_SUMMARY_MAX = 300
 TASK_STATUSES = ("queued", "running", "completed", "failed", "cancelled")
-TASK_PATCH_STATUSES = ("running", "completed", "failed", "cancelled")
-TASK_TERMINAL_STATUSES = ("completed", "failed", "cancelled")
+# Analysis.status -> 任务中心对外状态；queued 只是 pending 的展示别名。
+_ANALYSIS_TO_TASK_STATUS = {
+    "pending": "queued",
+    "running": "running",
+    "completed": "completed",
+    "failed": "failed",
+    "cancelled": "cancelled",
+}
+_TASK_TO_ANALYSIS_STATUS = {task: raw for raw, task in _ANALYSIS_TO_TASK_STATUS.items()}
+# AnalysisTaskService 的进度回调把阶段文本写入 Analysis.summary，带该前缀。
+_TASK_PROGRESS_PREFIX = "[进度]"
 
 ACTION_TYPES = (
     "checklist",
-    "followup",
     "customer_reply",
     "knowledge_draft",
-    "ticket_draft",
 )
 ACTION_TITLES = {
     "checklist": "排查清单",
-    "followup": "继续追问",
     "customer_reply": "客户回复",
     "knowledge_draft": "知识库草稿",
-    # action key 保留兼容；用户可见文案如实描述为诊断摘要（未接入工单系统）。
-    "ticket_draft": "复制诊断摘要",
 }
 
 # 结论卡是“回答完整度 / 可执行性”的本地规则评估，不是模型给出的可信概率。
@@ -284,14 +291,6 @@ def _resolve_list_window(
 def _bool_field(value: Any, field: str) -> bool:
     if not isinstance(value, bool):
         raise WorkspaceValidationError(f"{field} 必须为布尔值")
-    return value
-
-
-def _progress_field(value: Any) -> int:
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise WorkspaceValidationError("progress 必须为 0 到 100 之间的整数")
-    if value < 0 or value > 100:
-        raise WorkspaceValidationError("progress 必须在 0 到 100 之间")
     return value
 
 
@@ -1244,38 +1243,6 @@ def build_quick_action(
             lines.append(f"- [ ] {item}")
         content = "\n".join(lines) if lines else "- [ ] 确认设备型号与故障现象"
         title = ACTION_TITLES[action]
-    elif action == "followup":
-        safe_summary = _clean_action_text(summary)
-        safe_cause = _clean_action_text(cause)
-        lead = (
-            f"关于你之前提到的“{topic}”"
-            if topic
-            else f"关于“{_clip(safe_summary, 36) or '当前问题'}”"
-        )
-        if completeness == "low":
-            asks_list = []
-            for raw in evidence_needed[:3]:
-                cleaned = _clean_action_text(raw).rstrip("。；; ")
-                if cleaned and len(cleaned) >= 2:
-                    asks_list.append(cleaned)
-            asks = "；".join(asks_list)
-            if asks:
-                content = f"{lead}，能否补充以下信息以便继续判断：{asks}？"
-            else:
-                content = f"{lead}，能否进一步说明具体故障现象、发生条件以及已经尝试过的排查步骤？"
-        elif safe_cause and not _is_vague_cause(safe_cause):
-            safe_steps = _action_steps(conclusion, limit=3)
-            first_step = (
-                safe_steps[0].rstrip("。；; ") if safe_steps else "完成建议的排查步骤"
-            )
-            content = (
-                f"{lead}，若按建议（例如“{_clip(first_step, 60)}”）处理后仍未解决，"
-                f"还需要检查哪些项目或提供哪些日志来确认“{_clip(safe_cause.rstrip('。；; '), 50)}”？"
-            )
-        else:
-            content = f"{lead}，能否进一步说明具体原因、可执行的排查步骤以及还需要补充哪些信息？"
-        content = _clip(content, 300)
-        title = ACTION_TITLES[action]
     elif action == "customer_reply":
         safe_summary = _clean_customer_text(summary)
         safe_cause = _clean_customer_text(cause)
@@ -1331,53 +1298,6 @@ def build_quick_action(
         else:
             lines.append("- 无")
         lines.extend(["", "## 审核状态", "- 草稿，待管理员审核后入库。"])
-        content = "\n".join(lines)
-        title = ACTION_TITLES[action]
-    else:  # ticket_draft
-        draft_steps = _action_steps(conclusion, limit=3)
-        safe_summary = _clean_action_text(summary)
-        safe_cause = _clean_action_text(cause)
-        safe_evidence = []
-        for raw in evidence_needed[:3]:
-            cleaned = _clean_action_text(raw)
-            if cleaned and len(cleaned) >= 2:
-                safe_evidence.append(cleaned)
-        lines = [
-            "# 诊断摘要",
-            "",
-            f"**摘要标题**：{_clip(safe_summary or '设备故障待排查', 60)}",
-            "",
-            "**问题描述**",
-            safe_summary or "用户未提供详细问题描述。",
-        ]
-        if topic:
-            lines.extend(["", f"**用户原始问题**：{topic}"])
-        lines.extend(
-            [
-                "",
-                "**可能原因**",
-                safe_cause or "暂无法确定具体原因。",
-                "",
-                "**建议处理步骤**",
-            ]
-        )
-        if draft_steps:
-            lines.extend(f"{idx}. {_clip(step, 160)}" for idx, step in enumerate(draft_steps, 1))
-        else:
-            lines.append("1. 进一步确认故障现象并补充日志信息。")
-        lines.extend(["", "**待补充信息**"])
-        if safe_evidence:
-            lines.extend(f"- {x}" for x in safe_evidence)
-        else:
-            lines.append("- 暂无")
-        lines.extend(
-            [
-                "",
-                "**当前状态**：当前未接入工单系统，不会创建或提交工单。",
-                "",
-                f"**回答完整度**：{_completeness_label(completeness)}",
-            ]
-        )
         content = "\n".join(lines)
         title = ACTION_TITLES[action]
 
@@ -1882,36 +1802,164 @@ class WorkspaceService:
             self._rollback_quietly()
             raise
 
-    # ---- 诊断任务中心 ----
+    # ---- 诊断任务中心（真值来源：analyses 表；diagnostic_tasks 仅保留历史兼容） ----
 
-    def _get_task(self, task_id: int, user_id: int) -> DiagnosticTask:
-        task = (
-            self.db.query(DiagnosticTask)
-            .filter(DiagnosticTask.id == task_id, DiagnosticTask.user_id == user_id)
+    _TASK_STAGE_FALLBACK = {
+        "pending": "排队中",
+        "completed": "已完成",
+        "failed": "失败",
+        "cancelled": "已取消",
+    }
+
+    def _get_task_analysis(self, task_id: int, user_id: int) -> Analysis:
+        analysis = (
+            self.db.query(Analysis)
+            .filter(Analysis.id == task_id, Analysis.owner_id == user_id)
             .first()
         )
-        if task is None:
+        if analysis is None:
             raise WorkspaceNotFound("诊断任务不存在")
-        return task
+        return analysis
+
+    def _task_links(
+        self, user_id: int, analyses: Sequence[Analysis],
+    ) -> Dict[int, Tuple[Optional[int], Optional[int]]]:
+        """从本人会话/消息推导任务来源链接 (session_id, message_id)，两者均可缺失。"""
+        links: Dict[int, Tuple[Optional[int], Optional[int]]] = {}
+        ids = [int(a.id) for a in analyses]
+        if not ids:
+            return links
+        linked_messages = (
+            self.db.query(ChatMessage.analysis_id, ChatMessage.id, ChatMessage.session_id)
+            .join(ChatSession, ChatSession.id == ChatMessage.session_id)
+            .filter(
+                ChatMessage.analysis_id.in_(ids),
+                ChatSession.user_id == user_id,
+                ChatSession.is_deleted.is_(False),
+            )
+            .order_by(ChatMessage.id.asc())
+            .all()
+        )
+        for analysis_id, message_id, session_id in linked_messages:
+            links.setdefault(int(analysis_id), (int(session_id), int(message_id)))
+        log_ids = {
+            int(a.log_id) for a in analyses
+            if int(a.id) not in links and a.log_id is not None
+        }
+        if log_ids:
+            sessions = (
+                self.db.query(ChatSession)
+                .filter(
+                    ChatSession.user_id == user_id,
+                    ChatSession.log_id.in_(log_ids),
+                    ChatSession.is_deleted.is_(False),
+                )
+                .order_by(ChatSession.id.desc())
+                .all()
+            )
+            latest_session_by_log: Dict[int, int] = {}
+            for session in sessions:
+                latest_session_by_log.setdefault(int(session.log_id), int(session.id))
+            for analysis in analyses:
+                if int(analysis.id) in links or analysis.log_id is None:
+                    continue
+                session_id = latest_session_by_log.get(int(analysis.log_id))
+                if session_id is not None:
+                    links[int(analysis.id)] = (session_id, None)
+        return links
 
     @staticmethod
-    def _task_dict(task: DiagnosticTask) -> Dict[str, Any]:
+    def _task_title(analysis: Analysis, log: Optional[Log]) -> str:
+        for candidate in (analysis.user_query, log.filename if log is not None else None):
+            title = _clip(candidate or "", TASK_TITLE_MAX)
+            if title:
+                return title
+        return f"日志分析 #{int(analysis.id)}"
+
+    @staticmethod
+    def _task_stage(analysis: Analysis, raw_status: str) -> str:
+        if raw_status == "running":
+            summary = str(analysis.summary or "")
+            if summary.startswith(_TASK_PROGRESS_PREFIX):
+                text = _clip(summary[len(_TASK_PROGRESS_PREFIX):], TASK_STAGE_MAX)
+                if text:
+                    return text
+            return "分析中"
+        return WorkspaceService._TASK_STAGE_FALLBACK.get(raw_status, "未知状态")
+
+    @classmethod
+    def _task_dict(
+        cls,
+        analysis: Analysis,
+        session_id: Optional[int],
+        message_id: Optional[int],
+        is_read: bool,
+        log: Optional[Log],
+    ) -> Dict[str, Any]:
+        raw_status = str(analysis.status or "pending")
+        status = _ANALYSIS_TO_TASK_STATUS.get(raw_status, raw_status)
+        if raw_status == "pending":
+            progress: Optional[int] = 0
+        elif raw_status == "completed":
+            progress = 100
+        else:
+            progress = None
+        summary = _clip(analysis.summary, TASK_RESULT_SUMMARY_MAX) if raw_status == "completed" else ""
         return {
-            "id": task.id,
-            "session_id": task.session_id,
-            "message_id": task.message_id,
-            "title": task.title,
-            "kind": task.kind,
-            "status": task.status,
-            "progress": task.progress if task.progress is not None else 0,
-            "stage": task.stage,
-            "error_message": task.error_message,
-            "result_summary": task.result_summary,
-            "is_read": bool(task.is_read),
-            "created_at": _iso(task.created_at),
-            "updated_at": _iso(task.updated_at),
-            "completed_at": _iso(task.completed_at),
+            "id": int(analysis.id),
+            "analysis_id": int(analysis.id),
+            "log_id": int(analysis.log_id) if analysis.log_id is not None else None,
+            "session_id": session_id,
+            "message_id": message_id,
+            "title": cls._task_title(analysis, log),
+            "kind": "analysis",
+            "status": status,
+            "progress": progress,
+            "stage": cls._task_stage(analysis, raw_status),
+            "error_message": analysis.error_message,
+            "result_summary": summary or None,
+            "is_read": bool(is_read),
+            "created_at": _iso(analysis.created_at),
+            "updated_at": _iso(analysis.updated_at),
+            "completed_at": _iso(analysis.updated_at) if raw_status == "completed" else None,
         }
+
+    def _task_dicts(self, user_id: int, analyses: Sequence[Analysis]) -> List[Dict[str, Any]]:
+        """批量装配任务中心视图（真实 Analysis + 已读回执 + 推导链接）。"""
+        if not analyses:
+            return []
+        links = self._task_links(user_id, analyses)
+        ids = [int(a.id) for a in analyses]
+        receipt_ids = {
+            int(row[0])
+            for row in self.db.query(TaskReadReceipt.analysis_id)
+            .filter(
+                TaskReadReceipt.user_id == user_id,
+                TaskReadReceipt.analysis_id.in_(ids),
+            )
+            .all()
+        }
+        log_ids = {int(a.log_id) for a in analyses if a.log_id is not None}
+        logs: Dict[int, Log] = {}
+        if log_ids:
+            logs = {
+                int(log.id): log
+                for log in self.db.query(Log).filter(Log.id.in_(log_ids)).all()
+            }
+        result: List[Dict[str, Any]] = []
+        for analysis in analyses:
+            analysis_id = int(analysis.id)
+            session_id, message_id = links.get(analysis_id, (None, None))
+            log = logs.get(int(analysis.log_id)) if analysis.log_id is not None else None
+            result.append(
+                self._task_dict(
+                    analysis, session_id, message_id, analysis_id in receipt_ids, log,
+                )
+            )
+        return result
+
+    def _get_task_view(self, task_id: int, user_id: int) -> Dict[str, Any]:
+        return self._task_dicts(user_id, [self._get_task_analysis(task_id, user_id)])[0]
 
     def list_tasks(
         self,
@@ -1927,9 +1975,20 @@ class WorkspaceService:
         offset_value, limit_value, page_value, page_size_value, with_page_meta = _resolve_list_window(
             limit, offset, page, page_size, default_limit=100,
         )
-        base_query = self.db.query(DiagnosticTask).filter(DiagnosticTask.user_id == user_id)
-        # 未读数是当前用户全部任务的角标，不随列表的状态/已读筛选变化。
-        unread_count = base_query.filter(DiagnosticTask.is_read.is_(False)).count()
+        # 真值仅来自当前用户拥有的真实 Analysis；旧 diagnostic_tasks 不参与任何查询。
+        base_query = self.db.query(Analysis).filter(Analysis.owner_id == user_id)
+        # 已读回执子查询：某条 Analysis 是否已被当前用户标记已读。
+        read_exists = (
+            self.db.query(TaskReadReceipt.id)
+            .filter(
+                TaskReadReceipt.user_id == user_id,
+                TaskReadReceipt.analysis_id == Analysis.id,
+            )
+            .exists()
+        )
+        # 未读数与活跃数都是当前用户全量任务的角标，不随列表筛选/分页变化。
+        unread_count = base_query.filter(~read_exists).count()
+        active_count = base_query.filter(Analysis.status.in_(("pending", "running"))).count()
         query = base_query
         status_filter = (status or "").strip()
         if status_filter:
@@ -1937,22 +1996,23 @@ class WorkspaceService:
                 raise WorkspaceValidationError(
                     "无效的任务状态，仅支持：" + "、".join(TASK_STATUSES)
                 )
-            query = query.filter(DiagnosticTask.status == status_filter)
+            query = query.filter(Analysis.status == _TASK_TO_ANALYSIS_STATUS[status_filter])
         if unread is True:
-            query = query.filter(DiagnosticTask.is_read.is_(False))
+            query = query.filter(~read_exists)
         elif unread is False:
-            query = query.filter(DiagnosticTask.is_read.is_(True))
+            query = query.filter(read_exists)
         total = query.count()
         rows = (
-            query.order_by(DiagnosticTask.updated_at.desc(), DiagnosticTask.id.desc())
+            query.order_by(Analysis.updated_at.desc(), Analysis.id.desc())
             .offset(offset_value)
             .limit(limit_value)
             .all()
         )
         result: Dict[str, Any] = {
-            "items": [self._task_dict(t) for t in rows],
+            "items": self._task_dicts(user_id, rows),
             "total": total,
             "unread_count": unread_count,
+            "active_count": active_count,
         }
         if with_page_meta:
             result.update({
@@ -1962,182 +2022,99 @@ class WorkspaceService:
             })
         return result
 
-    def create_task(self, user_id: int, body: Dict[str, Any]) -> Dict[str, Any]:
-        session_id = _optional_positive_int(body.get("session_id"), "session_id")
-        message_id = _optional_positive_int(body.get("message_id"), "message_id")
-        # 引用其他用户的会话/消息时优先按资源不存在处理；再做其余字段校验。
-        self._validate_message_links(user_id, session_id, message_id)
-        title = _require_text(body.get("title"), "任务标题", required=True, max_len=TASK_TITLE_MAX)
-        kind_raw = body.get("kind", "chat")
-        if kind_raw is None or (isinstance(kind_raw, str) and not kind_raw.strip()):
-            kind = "chat"
-        elif not isinstance(kind_raw, str):
-            raise WorkspaceValidationError("kind 必须为字符串")
-        else:
-            kind = kind_raw.strip()
-            if len(kind) > TASK_KIND_MAX:
-                raise WorkspaceValidationError(
-                    f"kind 长度不能超过{TASK_KIND_MAX}个字符"
-                )
-        status_raw = body.get("status", "queued")
-        status = "queued" if status_raw is None else status_raw
-        if not isinstance(status, str) or status not in TASK_STATUSES:
-            raise WorkspaceValidationError(
-                "无效的任务状态，仅支持：" + "、".join(TASK_STATUSES)
-            )
-        progress = _progress_field(0 if body.get("progress") is None else body.get("progress"))
-        stage = _require_text(
-            body.get("stage"), "stage", max_len=TASK_STAGE_MAX, allow_empty=True
-        )
-        result_summary = _require_text(
-            body.get("result_summary"), "result_summary", allow_empty=True
-        )
-        now = utcnow()
-        task = DiagnosticTask(
-            user_id=user_id,
-            session_id=session_id,
-            message_id=message_id,
-            title=title,
-            kind=kind,
-            status=status,
-            progress=progress,
-            stage=stage or None,
-            error_message=None,
-            result_summary=result_summary or None,
-            is_read=False,
-            created_at=now,
-            updated_at=now,
-            completed_at=now if status == "completed" else None,
-        )
-        try:
-            self.db.add(task)
-            self._commit()
-            self.db.refresh(task)
-        except Exception:
-            self._rollback_quietly()
-            raise
-        return self._task_dict(task)
-
     def get_task(self, task_id: int, user_id: int) -> Dict[str, Any]:
-        return self._task_dict(self._get_task(task_id, user_id))
+        return self._get_task_view(task_id, user_id)
 
     def update_task(
         self, task_id: int, user_id: int, body: Dict[str, Any]
     ) -> Dict[str, Any]:
-        task = self._get_task(task_id, user_id)
-        now = utcnow()
-        old_status = task.status
-
-        # 校验阶段：先完成所有字段校验/归属校验，再修改 ORM 对象。
-        new_title = task.title
-        new_status = task.status
-        new_progress = task.progress
-        new_stage = task.stage
-        new_error = task.error_message
-        new_result = task.result_summary
-        new_is_read = bool(task.is_read)
-        new_session_id = task.session_id
-        new_message_id = task.message_id
-
-        if "title" in body:
-            new_title = _require_text(
-                body.get("title"), "任务标题", required=True, max_len=TASK_TITLE_MAX
-            ) or ""
-        if "status" in body:
-            status_raw = body.get("status")
-            if not isinstance(status_raw, str) or status_raw not in TASK_PATCH_STATUSES:
-                raise WorkspaceValidationError(
-                    "无效的任务状态，仅支持：" + "、".join(TASK_PATCH_STATUSES)
-                )
-            new_status = status_raw
-        if "progress" in body:
-            new_progress = _progress_field(body.get("progress"))
-        if "stage" in body:
-            new_stage = _require_text(
-                body.get("stage"), "stage", max_len=TASK_STAGE_MAX, allow_empty=True
+        """任务中心唯一允许客户端写的是已读回执；其余字段一律 422。"""
+        analysis = self._get_task_analysis(task_id, user_id)
+        if not isinstance(body, dict):
+            raise WorkspaceValidationError("请求体必须为对象")
+        extra_fields = sorted(set(body.keys()) - {"is_read"})
+        if extra_fields:
+            raise WorkspaceValidationError(
+                "任务仅允许更新 is_read，不支持字段：" + "、".join(extra_fields)
             )
-        if "error_message" in body:
-            new_error = _require_text(
-                body.get("error_message"), "error_message", allow_empty=True
+        if "is_read" not in body:
+            raise WorkspaceValidationError("is_read不能为空")
+        is_read = _bool_field(body.get("is_read"), "is_read")
+        analysis_id = int(analysis.id)
+        receipt = (
+            self.db.query(TaskReadReceipt)
+            .filter(
+                TaskReadReceipt.user_id == user_id,
+                TaskReadReceipt.analysis_id == analysis_id,
             )
-        if "result_summary" in body:
-            new_result = _require_text(
-                body.get("result_summary"), "result_summary", allow_empty=True
-            )
-        if "is_read" in body:
-            new_is_read = _bool_field(body.get("is_read"), "is_read")
-        if "session_id" in body:
-            new_session_id = _optional_positive_int(body.get("session_id"), "session_id")
-        if "message_id" in body:
-            new_message_id = _optional_positive_int(body.get("message_id"), "message_id")
-        if "session_id" in body or "message_id" in body:
-            self._validate_message_links(user_id, new_session_id, new_message_id)
-
-        task.title = new_title
-        task.status = new_status
-        task.progress = new_progress
-        task.stage = new_stage or None
-        task.error_message = new_error or None
-        task.result_summary = new_result or None
-        task.is_read = new_is_read
-        task.session_id = new_session_id
-        task.message_id = new_message_id
-        if "status" in body:
-            if new_status == "completed":
-                # 已完成任务的其它字段更新（或重复标记 completed）保留首次完成时间。
-                if old_status != "completed" or task.completed_at is None:
-                    task.completed_at = now
-            elif old_status == "completed":
-                task.completed_at = None
-        task.updated_at = now
-        try:
-            self._commit()
-            self.db.refresh(task)
-        except Exception:
-            self._rollback_quietly()
-            raise
-        return self._task_dict(task)
+            .first()
+        )
+        if is_read and receipt is None:
+            self.db.add(TaskReadReceipt(user_id=user_id, analysis_id=analysis_id))
+            try:
+                self._commit()
+            except IntegrityError:
+                # 并发重复标记已读由唯一约束兜底，视为成功。
+                pass
+        elif not is_read and receipt is not None:
+            try:
+                self.db.delete(receipt)
+                self._commit()
+            except Exception:
+                self._rollback_quietly()
+                raise
+        return self._get_task_view(task_id, user_id)
 
     def retry_task(self, task_id: int, user_id: int) -> Dict[str, Any]:
-        task = self._get_task(task_id, user_id)
-        if task.status not in ("failed", "cancelled"):
-            raise WorkspaceConflict("仅失败或已取消的任务可以重试")
-        now = utcnow()
-        task.status = "queued"
-        task.progress = 0
-        task.stage = None
-        task.error_message = None
-        task.result_summary = None
-        task.is_read = False
-        task.completed_at = None
-        task.updated_at = now
+        """真实重试 Analysis（重新提交后台执行），并把该任务重置为未读。"""
+        analysis = self._get_task_analysis(task_id, user_id)
+        if analysis.status not in ("failed", "completed", "cancelled"):
+            raise WorkspaceConflict("仅失败、已完成或已取消的任务可以重试")
+        from app.services.diagnostics.analysis_task_service import AnalysisTaskService
+        from app.services.knowledge.provider_registry import ModelConfigurationError
+
         try:
+            AnalysisTaskService(self.db).retry_analysis(task_id, user_id=user_id)
+        except ValueError as exc:
+            raise WorkspaceConflict(str(exc)) from exc
+        except ModelConfigurationError as exc:
+            raise WorkspaceBadRequest(str(exc)) from exc
+        try:
+            self.db.query(TaskReadReceipt).filter(
+                TaskReadReceipt.user_id == user_id,
+                TaskReadReceipt.analysis_id == task_id,
+            ).delete(synchronize_session=False)
             self._commit()
-            self.db.refresh(task)
         except Exception:
             self._rollback_quietly()
             raise
-        return self._task_dict(task)
+        return self._get_task_view(task_id, user_id)
 
     def cancel_task(self, task_id: int, user_id: int) -> Dict[str, Any]:
-        task = self._get_task(task_id, user_id)
-        if task.status not in ("queued", "running"):
-            raise WorkspaceConflict("仅排队中或运行中的任务可以取消")
-        task.status = "cancelled"
-        task.updated_at = utcnow()
+        """真实取消 Analysis；旧 worker 因 run_token 被清空无法回写。"""
+        self._get_task_analysis(task_id, user_id)
+        from app.services.diagnostics.analysis_task_service import AnalysisTaskService
+
         try:
-            self._commit()
-            self.db.refresh(task)
-        except Exception:
-            self._rollback_quietly()
-            raise
-        return self._task_dict(task)
+            AnalysisTaskService(self.db).cancel_analysis(task_id, user_id=user_id)
+        except ValueError as exc:
+            if str(exc) == "analysis not found":
+                raise WorkspaceNotFound("诊断任务不存在") from exc
+            raise WorkspaceConflict(str(exc)) from exc
+        return self._get_task_view(task_id, user_id)
 
     def delete_task(self, task_id: int, user_id: int) -> None:
-        task = self._get_task(task_id, user_id)
+        """删除本人 Analysis 记录；服务层在同一事务清理消息引用与已读回执。"""
+        self._get_task_analysis(task_id, user_id)
+        from app.services.diagnostics.analysis_task_service import AnalysisTaskService
+
         try:
-            self.db.delete(task)
-            self._commit()
+            AnalysisTaskService(self.db).delete_analysis(task_id, user_id=user_id)
+        except ValueError as exc:
+            self._rollback_quietly()
+            if str(exc) == "analysis not found":
+                raise WorkspaceNotFound("诊断任务不存在") from exc
+            raise WorkspaceConflict(str(exc)) from exc
         except Exception:
             self._rollback_quietly()
             raise

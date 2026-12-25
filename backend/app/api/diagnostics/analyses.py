@@ -10,6 +10,7 @@ from app.api.deps import require_auth
 from app.database import session as session_module
 from app.schemas import AnalysisResponse, AnalysisListResponse
 from app.services import AnalysisTaskService
+from app.services.knowledge import ModelConfigurationError
 
 
 class BatchAnalysisRequest(BaseModel):
@@ -46,6 +47,8 @@ def create_analysis(
         return AnalysisTaskService(db).create_analysis(
             log_id, model=model, user_id=user_id,
         )
+    except ModelConfigurationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -66,6 +69,8 @@ def run_analysis(
         return AnalysisTaskService(db).run_analysis(
             log_id=log_id, model=model, user_query=user_query, user_id=user_id,
         )
+    except ModelConfigurationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except FileNotFoundError as exc:
@@ -94,6 +99,8 @@ def run_analysis_async(
             log_id=log_id, model=model, user_query=user_query,
             request_id=request_id, session_id=session_id, user_id=user_id,
         )
+    except ModelConfigurationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except Exception as exc:
@@ -143,6 +150,8 @@ def retry_analysis(
     """重试失败/已完成的分析任务（后台重新执行）。"""
     try:
         return AnalysisTaskService(db).retry_analysis(analysis_id, user_id=user_id)
+    except ModelConfigurationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except ValueError as exc:
         if "not found" in str(exc):
             raise HTTPException(status_code=404, detail=str(exc)) from exc

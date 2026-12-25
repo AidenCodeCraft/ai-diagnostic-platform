@@ -190,13 +190,13 @@ class KnowledgePolishService:
     def _default_provider(self):
         """解析后台配置的默认模型并返回可用 Provider；全部不可用时返回 None。
 
-        注意：settings.LLM_PROVIDER 默认是 mock（聊天通过 session.model 显式指定
-        模型），因此润色不能直接 get_provider(None)，必须先读取后台「LLM 配置」的
-        models 列表，按 isDefault → 有 api_key → 其余顺序尝试。
+        注意：聊天通过 session.model 显式指定模型；润色优先读取后台「LLM 配置」的
+        models 列表（按 isDefault → 有 api_key → 其余顺序），不使用 Mock 模型。
         """
         try:
             from app.services.knowledge.provider_registry import (
                 ProviderRegistry,
+                is_mock_model_identifier,
                 _load_admin_config,
             )
             from app.services.providers.mock_provider import MockProvider
@@ -224,11 +224,11 @@ class KnowledgePolishService:
             logger.debug("[Polish] admin config read failed: %s", exc)
 
         candidates.append("deepseek")  # 环境变量 DEEPSEEK_API_KEY 场景
-        candidates.append(str(getattr(settings, "LLM_PROVIDER", "mock")))
+        candidates.append(str(getattr(settings, "LLM_PROVIDER", "") or ""))
 
         seen: set[str] = set()
         for name in candidates:
-            if not name or name in seen:
+            if not name or name in seen or is_mock_model_identifier(name):
                 continue
             seen.add(name)
             try:

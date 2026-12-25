@@ -189,3 +189,95 @@ class TestRetrieveKnowledgeUnitBudget:
         assert any(r["title"] == "设备端" for r in refs), (
             "子问题 1 的答案文档被条数截断挤出 Prompt"
         )
+
+
+class TestExecutePlanSearchMemo:
+    """分层检索在一次 _execute_plan 内记忆化，但不跨调用泄漏。"""
+
+    @staticmethod
+    def _plan(*terms: str, page_size: int = 5):
+        from app.services.chat.query_preprocessor import SearchLayer, SearchPlan
+
+        return SearchPlan(
+            layers=[SearchLayer(
+                priority=1, name="去重测试", terms=list(terms),
+                stop_on_high_score=False, page_size=page_size,
+            )],
+        )
+
+    def test_duplicate_term_reuses_one_search_and_does_not_mutate_cached_payload(self):
+        from app.services.chat.query_preprocessor import QueryPreprocessor
+
+        calls: list[tuple[str, int]] = []
+        payload = {
+            "items": [{
+                "id": 1, "title": "USB 超时", "snippet": "USB timeout",
+                "relevance_score": 0.8,
+            }],
+        }
+
+        def search_fn(term: str, page_size: int):
+            calls.append((term, page_size))
+            return payload
+
+        pre = QueryPreprocessor()
+        result = pre._execute_plan(
+            self._plan("USB", "USB"), search_fn, query="USB timeout",
+        )
+
+        assert calls == [("USB", 5)]
+        assert result.items and result.total_attempted == 2
+        # 合并阶段会把结果分数归一化为 1.0；检索返回对象必须保持原样，
+        # 证明缓存和调用方拿到的是深拷贝而不是共享的可变 dict。
+        assert payload["items"][0]["relevance_score"] == 0.8
+        assert result.items[0]["relevance_score"] == 1.0
+
+    def test_each_execute_call_has_its_own_memo(self):
+        from app.services.chat.query_preprocessor import QueryPreprocessor
+
+        calls: list[str] = []
+
+        def search_fn(term: str, page_size: int):
+            calls.append(term)
+            return {"items": [{"id": 1, "title": "USB", "relevance_score": 0.8}]}
+
+        pre = QueryPreprocessor()
+        pre._execute_plan(self._plan("USB"), search_fn)
+        pre._execute_plan(self._plan("USB"), search_fn)
+
+        assert calls == ["USB", "USB"]
+
+    def test_failed_lookup_is_not_cached_and_retry_succeeds(self):
+        from app.services.chat.query_preprocessor import QueryPreprocessor
+
+        calls: list[tuple[str, int]] = []
+
+        def flaky_search(term: str, page_size: int):
+            calls.append((term, page_size))
+            if len(calls) == 1:
+                raise RuntimeError("transient search failure")
+            return {"items": [{"id": 7, "title": "USB", "relevance_score": 0.7}]}
+
+        result = QueryPreprocessor()._execute_plan(
+            self._plan("USB", "USB"), flaky_search,
+        )
+
+        assert calls == [("USB", 5), ("USB", 5)]
+        assert [item["id"] for item in result.items] == [7]
+
+    def test_different_page_size_is_a_different_memo_key(self):
+        from app.services.chat.query_preprocessor import QueryPreprocessor, SearchLayer, SearchPlan
+
+        calls: list[tuple[str, int]] = []
+
+        def search_fn(term: str, page_size: int):
+            calls.append((term, page_size))
+            return {"items": []}
+
+        plan = SearchPlan(layers=[
+            SearchLayer(priority=1, name="层一", terms=["USB"], stop_on_high_score=False, page_size=5),
+            SearchLayer(priority=2, name="层二", terms=["USB"], stop_on_high_score=False, page_size=8),
+        ])
+        QueryPreprocessor()._execute_plan(plan, search_fn)
+
+        assert calls == [("USB", 5), ("USB", 8)]

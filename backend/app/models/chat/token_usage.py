@@ -25,7 +25,6 @@ SCENE_LABELS = {
     "analysis": "日志诊断分析",
     "analysis_stream": "日志诊断分析（流式）",
     "rag": "检索增强问答",
-    "function_calling": "工具调用 Agent",
     "supervisor": "多 Agent 调度",
     "proactive": "主动追问",
     "polish": "知识润色",

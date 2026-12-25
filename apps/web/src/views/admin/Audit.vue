@@ -4,6 +4,14 @@
       <h2 class="page-title">用户反馈</h2>
     </div>
 
+    <div class="feedback-view-switch" role="tablist" aria-label="用户反馈视图">
+      <button type="button" role="tab" class="feedback-view-tab" :class="{ active: activeView === 'review' }"
+        :aria-selected="activeView === 'review'" @click="switchView('review')">反馈处置</button>
+      <button type="button" role="tab" class="feedback-view-tab" :class="{ active: activeView === 'satisfaction' }"
+        :aria-selected="activeView === 'satisfaction'" @click="switchView('satisfaction')">用户满意度</button>
+    </div>
+
+    <div v-show="activeView === 'review'" class="feedback-review-view">
     <!-- 反馈聚类与处置时效（独立于下方审核列表，聚合失败不阻断审核） -->
     <section class="feedback-ops" aria-label="反馈聚类与处置时效">
       <div class="ops-head">
@@ -217,7 +225,7 @@
             <div class="evidence-cell" :title="evidenceTooltip(row)">
               <div class="ev-line">
                 <span class="ev-k">模型</span>
-                <span class="ev-v" :class="{ 'ev-demo': isMockModel(row.model) }">{{ modelLabel(row.model) }}</span>
+                <span class="ev-v">{{ modelLabel(row.model) }}</span>
               </div>
               <div class="ev-line">
                 <span class="ev-k">回答</span><span class="ev-v">{{ answerVersionLabel(row.answer_version) }}</span>
@@ -291,7 +299,7 @@
                 processStatusLabel(current.process_status) }}</span></span>
         </div>
         <div class="status-independence-hint" data-testid="status-independence-hint">
-          知识入库与问题处理相互独立：知识入库通过只表示内容写入知识库，不代表问题已处理关闭；关闭仍需单独确认该样本的回归证据。
+          知识入库与问题处理相互独立：知识入库通过只表示内容写入知识库，不代表问题已处理关闭；关闭反馈需单独选择处置类型并填写处置说明，样本回归通过仍需通过逐样本回归证据校验。
         </div>
         <div class="detail-actions">
           <el-button size="small" type="primary" plain @click="openWorkflow(current)">处置</el-button>
@@ -360,8 +368,7 @@
           <div class="evidence-grid">
             <div class="evidence-item">
               <span class="evidence-key">回答模型</span>
-              <span class="evidence-val" :class="{ 'ev-demo': isMockModel(current.model) }">{{ modelLabel(current.model)
-                }}</span>
+              <span class="evidence-val">{{ modelLabel(current.model) }}</span>
             </div>
             <div class="evidence-item">
               <span class="evidence-key">回答版本</span>
@@ -404,8 +411,11 @@
             <span class="evidence-key">处置说明</span>
             <span class="detail-text">{{ current.resolution_note }}</span>
           </div>
-          <div v-if="current.resolution_type === 'regression_passed' && current.regression_evidence"
-            class="resolution-row">
+        </div>
+        <div v-if="hasRegressionEvidence(current.regression_evidence)"
+          class="detail-block regression-evidence-card" data-testid="regression-evidence-card">
+          <div class="detail-label">可选关联证据</div>
+          <div class="resolution-row">
             <span class="evidence-key">验证范围</span>
             <span class="detail-text">{{ regressionEvidenceLabel(current.regression_evidence) }}</span>
           </div>
@@ -524,20 +534,11 @@
           <div class="workflow-question">{{ workflowTarget?.question || '—' }}</div>
         </el-form-item>
         <el-form-item label="问题处理状态">
-          <el-select v-model="workflowForm.process_status" data-testid="workflow-status" style="width:100%"
-            @change="onWorkflowStatusChange">
-            <el-option v-for="opt in PROCESS_STATUS_OPTIONS" :key="opt.value" :label="opt.label" :value="opt.value"
-              :disabled="opt.value === 'closed' && !workflowHasGolden" />
+          <el-select v-model="workflowForm.process_status" data-testid="workflow-status" style="width:100%">
+            <el-option v-for="opt in PROCESS_STATUS_OPTIONS" :key="opt.value" :label="opt.label" :value="opt.value" />
           </el-select>
-          <div v-if="!workflowHasGolden" class="field-hint warn-text" data-testid="closed-needs-golden">
-            尚未关联黄金样本：需先转为黄金样本并完成回归验证，才能选择「已关闭」。
-          </div>
-          <div v-else-if="workflowForm.process_status === 'closed'" class="field-hint warn-text"
-            data-testid="closed-confirm-hint">
-            关闭表示人工确认该反馈已回归通过（样本 #{{ workflowTarget?.golden_sample_id }}）；系统不会自动判定通过，请核对回归结果后再提交。
-          </div>
-          <div v-if="workflowPrefilledFromQuery" class="field-hint warn-text" data-testid="workflow-prefill-hint">
-            已按「返回原反馈」流程预填关闭所需的处理状态与处置类型（仅预填，尚未提交）；请核对回归证据后由人工点击下方按钮确认，系统不会自动关闭。
+          <div class="field-hint" data-testid="manual-close-hint">
+            人工关闭反馈需选择处置类型并填写处置说明；选择「样本回归通过（regression_passed）」时仍须通过后端逐样本回归证据校验，否则无法关闭。
           </div>
         </el-form-item>
         <el-form-item label="负责人">
@@ -549,11 +550,16 @@
             <el-option v-for="opt in RESOLUTION_TYPE_OPTIONS" :key="opt.value"
               :label="opt.label + '（' + opt.value + '）'" :value="opt.value" />
           </el-select>
+          <div v-if="workflowForm.resolution_type === 'regression_passed'" class="field-hint"
+            data-testid="regression-evidence-hint">
+            「样本回归通过（regression_passed）」须通过逐样本回归证据校验；仅确定性重放，不代表原回答模型已验证。校验不通过时后端会拒绝关闭。
+          </div>
         </el-form-item>
         <el-form-item label="处置说明">
           <el-input v-model="workflowForm.resolution_note" data-testid="workflow-note" type="textarea" :rows="4"
-            placeholder="记录处置说明、关联知识/模型变更等；选择「暂不处理」时必填原因" maxlength="2000" show-word-limit />
-          <div class="field-hint">选择「暂不处理」时必须填写原因；关闭反馈须将处置类型设为「样本回归通过（regression_passed）」，并具备该样本的逐样本证据。</div>
+            placeholder="记录处置说明、关联知识/模型变更等；人工关闭与选择「暂不处理」时必填" maxlength="2000"
+            show-word-limit />
+          <div class="field-hint">选择「暂不处理」时必须填写原因；关闭反馈须选择有效的处置类型，人工关闭（非 regression_passed）必须填写处置说明；选择「样本回归通过（regression_passed）」须通过逐样本证据校验。</div>
         </el-form-item>
       </el-form>
       <div class="field-hint">知识入库与问题处理相互独立：知识入库通过不会自动关闭问题，问题关闭也不改变知识入库结果。</div>
@@ -599,6 +605,10 @@
         </el-button>
       </template>
     </el-dialog>
+    </div>
+
+    <!-- 用户满意度（原独立「回答质量」页）：与反馈共用主入口，统计数据只在切到此视图时加载 -->
+    <Stats v-if="activeView === 'satisfaction'" embedded />
   </div>
 </template>
 
@@ -631,6 +641,7 @@ import { CONVERSATION_DRAWER_WIDTH_KEY } from '@/utils/drawerWidth'
 import { useTableWidth } from '@/composables/useTableWidth'
 import AdminDetailDrawer from '@/components/admin/AdminDetailDrawer.vue'
 import FeedbackAssigneeSelect from '@/components/admin/FeedbackAssigneeSelect.vue'
+import Stats from './Stats.vue'
 
 type AuditRow = ReviewItem & Partial<FeedbackLoopFields> & KnowledgeIndexStatus & {
   /** 审核通过后生成的知识文档 id；未通过时为 null（由 p1-backend 在列表/详情中返回） */
@@ -640,6 +651,26 @@ type AuditRow = ReviewItem & Partial<FeedbackLoopFields> & KnowledgeIndexStatus 
 // 未安装路由（单测直接挂载）时为 undefined，所有使用处均可选链兜底
 const route = useRoute() as ReturnType<typeof useRoute> | undefined
 const router = useRouter() as ReturnType<typeof useRouter> | undefined
+
+type FeedbackView = 'review' | 'satisfaction'
+function viewFromQuery(value: unknown): FeedbackView {
+  const raw = Array.isArray(value) ? value[0] : value
+  return raw === 'satisfaction' ? 'satisfaction' : 'review'
+}
+const activeView = ref<FeedbackView>(viewFromQuery(route?.query?.tab))
+
+function switchView(view: FeedbackView): void {
+  if (view === activeView.value) return
+  activeView.value = view
+  if (router && typeof router.replace === 'function') {
+    const query = { ...(route?.query || {}) }
+    if (view === 'satisfaction') query.tab = 'satisfaction'
+    else delete query.tab
+    void router.replace({ path: route?.path || '/admin/audit', query })
+  }
+}
+
+watch(() => route?.query?.tab, value => { activeView.value = viewFromQuery(value) })
 
 const items = ref<AuditRow[]>([])
 const total = ref(0)
@@ -741,15 +772,11 @@ function knowledgeIntakeLabel(row: { status?: string | null; status_label?: stri
   return code || '—'
 }
 
-function isMockModel(model: string | null | undefined): boolean {
-  return typeof model === 'string' && model.trim().toLowerCase() === 'mock'
-}
-
+/** 历史记录保留真实回答模型名（含内部 Mock 记录），不做演示模式包装或特殊标记 */
 function modelLabel(model: string | null | undefined): string {
   if (model === null || model === undefined) return '—'
   const raw = String(model).trim()
-  if (!raw) return '—'
-  return raw.toLowerCase() === 'mock' ? '演示反馈（不计入正式统计）' : raw
+  return raw || '—'
 }
 
 function answerVersionLabel(version: number | string | null | undefined): string {
@@ -785,15 +812,21 @@ function resolutionTypeLabel(type: string | null | undefined): string {
   return RESOLUTION_TYPE_OPTIONS.find(opt => opt.value === type)?.label || type
 }
 
+/** 只要后端返回非空普通对象，即视为可展示的可选关联证据卡（与处置类型无关）。 */
+function hasRegressionEvidence(evidence: unknown): evidence is RegressionEvidence {
+  return !!evidence && typeof evidence === 'object' && !Array.isArray(evidence)
+}
+
 function regressionEvidenceLabel(evidence: RegressionEvidence | null | undefined): string {
-  if (!evidence) return ''
-  const cfg = evidence.tested_config || {}
+  if (!evidence || typeof evidence !== 'object') return ''
+  const cfg = (evidence.tested_config && typeof evidence.tested_config === 'object') ? evidence.tested_config : {}
   const harness = [cfg.provider, cfg.model].filter(Boolean).join(' / ') || '未记录测试装置'
   const mode = typeof cfg.replay_mode === 'string' ? cfg.replay_mode : '未记录模式'
-  if (evidence.original_answer_config_verified) {
-    return `已核对原回答配置（${harness}）；范围：${evidence.scope}`
-  }
-  return `仅验证样本级回归测试装置（${harness}，${mode}），不代表原回答的生产模型与配置已验证。`
+  const scope = evidence.scope || '未记录范围'
+  const basis = evidence.original_answer_config_verified
+    ? `已核对原回答配置（${harness}）`
+    : `样本级回归测试装置（${harness}，${mode}）`
+  return `仅确定性重放，不代表原回答模型已验证；${basis}；范围：${scope}。`
 }
 
 function formatAgeDays(value: number | null | undefined): string {
@@ -1438,8 +1471,6 @@ async function submitReject() {
 const workflowVisible = ref(false)
 const workflowSaving = ref(false)
 const workflowError = ref('')
-/** 是否由「返回原反馈」流程预填了关闭表单（只预填，不自动提交） */
-const workflowPrefilledFromQuery = ref(false)
 const workflowTarget = ref<AuditRow | null>(null)
 const workflowForm = reactive<{
   process_status: ProcessStatus
@@ -1453,9 +1484,8 @@ const workflowForm = reactive<{
   resolution_note: '',
 })
 
-const workflowHasGolden = computed(() => !!workflowTarget.value?.golden_sample_id)
 const workflowSubmitLabel = computed(() => (
-  workflowForm.process_status === 'closed' ? '确认回归通过并关闭' : '保存处置'
+  workflowForm.process_status === 'closed' ? '确认关闭' : '保存处置'
 ))
 
 function openWorkflow(row: AuditRow) {
@@ -1465,23 +1495,13 @@ function openWorkflow(row: AuditRow) {
   workflowForm.resolution_type = row.resolution_type || ''
   workflowForm.resolution_note = row.resolution_note || ''
   workflowError.value = ''
-  workflowPrefilledFromQuery.value = false
   workflowVisible.value = true
-}
-
-function onWorkflowStatusChange(status: string) {
-  if (status !== 'closed') workflowPrefilledFromQuery.value = false
-  if (status === 'closed' && workflowHasGolden.value) {
-    if (!workflowForm.resolution_type) workflowForm.resolution_type = 'regression_passed'
-  } else if (status !== 'closed' && workflowForm.resolution_type === 'regression_passed') {
-    workflowForm.resolution_type = ''
-  }
 }
 
 const GOLDEN_PATCH_KEYS: Array<keyof FeedbackLoopFields> = [
   'source', 'feedback_source', 'is_active', 'answer_version', 'model', 'process_status', 'assigned_to',
-  'resolution_type', 'resolution_note', 'golden_sample_id', 'resolved_at', 'receipt_no',
-  'age_days', 'golden_sample_status',
+  'resolution_type', 'resolution_note', 'regression_evidence', 'golden_sample_id', 'resolved_at',
+  'receipt_no', 'age_days', 'golden_sample_status',
 ]
 
 function extractLoopPatch(source: Record<string, unknown> | null | undefined): Partial<AuditRow> {
@@ -1537,18 +1557,28 @@ async function submitWorkflow() {
   }
   const note = workflowForm.resolution_note.trim()
   const resolutionType = workflowForm.resolution_type ? workflowForm.resolution_type.trim() || null : null
+  const previousStatus = normalizeProcessKey(target.process_status)
+  const previousResolutionType = target.resolution_type || null
+  const hadNote = !!String(target.resolution_note || '').trim()
+  const enteringClosed = status === 'closed' && previousStatus !== 'closed'
 
   if (status === 'ignored' && !note) {
     workflowError.value = '选择「暂不处理」时必须填写处置说明作为原因'
     return
   }
-  if (status === 'closed') {
-    if (!target.golden_sample_id) {
-      workflowError.value = '尚未关联黄金样本：请先转为黄金样本并完成回归验证，再关闭该反馈'
-      return
-    }
-    if (resolutionType !== 'regression_passed') {
-      workflowError.value = '关闭须将处置类型设为「样本回归通过（regression_passed）」；需具备该样本的逐样本回归证据，且不代表原回答模型已验证'
+  if (status === 'closed' && !resolutionType) {
+    workflowError.value = '关闭反馈必须选择有效的处置类型'
+    return
+  }
+  if (status === 'closed' && resolutionType && !RESOLUTION_TYPE_OPTIONS.some(opt => opt.value === resolutionType)) {
+    workflowError.value = '关闭反馈必须选择有效的处置类型'
+    return
+  }
+  if (status === 'closed' && resolutionType && resolutionType !== 'regression_passed') {
+    // 人工关闭：新进入 closed、改换处置类型或清空原有说明时，必须填写非空处置说明。
+    const assertingManualClose = enteringClosed || resolutionType !== previousResolutionType || (hadNote && !note)
+    if (assertingManualClose && !note) {
+      workflowError.value = '人工关闭反馈必须填写处置说明'
       return
     }
   }
@@ -1576,8 +1606,7 @@ async function submitWorkflow() {
     }
     applyFeedbackPatch(target.id, patch)
     workflowVisible.value = false
-    workflowPrefilledFromQuery.value = false
-    ElMessage.success(status === 'closed' ? '已确认回归通过并关闭' : '处置信息已保存')
+    ElMessage.success(status === 'closed' ? '反馈已关闭，处置信息已保存' : '处置信息已保存')
     void loadClusters()
   } catch (e: any) {
     // 失败保留弹窗与已填写内容，显示后端 detail
@@ -1700,21 +1729,6 @@ function normalizeFeedbackQueryId(raw: unknown): string {
   return /^\d+$/.test(text) ? `fb-${text}` : text
 }
 
-/**
- * 从黄金样本页「返回原反馈」时只做三件事：打开详情、读取索引状态、预填关闭表单。
- * 绝不自动调用 updateFeedbackWorkflow 关闭反馈——必须由人工核对回归证据后点击提交，后端仍会校验证据。
- */
-function prefillClosureFromQuery(detail: AuditRow) {
-  if (!detail?.golden_sample_id) return
-  const status = normalizeProcessKey(detail.process_status)
-  if (status === 'closed' || status === 'ignored') return
-  openWorkflow(detail)
-  workflowForm.process_status = 'closed'
-  workflowForm.resolution_type = 'regression_passed'
-  workflowPrefilledFromQuery.value = true
-  workflowError.value = ''
-}
-
 async function locateFeedbackFromQuery(): Promise<boolean> {
   const itemId = normalizeFeedbackQueryId(route?.query?.feedback_id)
   if (!itemId) return false
@@ -1728,7 +1742,7 @@ async function locateFeedbackFromQuery(): Promise<boolean> {
     if (!detail) throw new Error('empty feedback detail')
     current.value = detail
     void loadKnowledgeIndex(detail)
-    prefillClosureFromQuery(detail)
+    // 「返回原反馈」/feedback_id query 只打开详情（保持原状态），不预填关闭表单、不自动提交。
     return true
   } catch (e: any) {
     current.value = null
@@ -1753,6 +1767,36 @@ onMounted(() => {
 </script>
 
 <style scoped>
+.feedback-view-switch {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  margin-bottom: 14px;
+  border: 1px solid var(--chat-popup-border);
+  border-radius: 8px;
+  background: var(--chat-popup-bg);
+}
+
+.feedback-view-tab {
+  border: 0;
+  border-radius: 6px;
+  padding: 6px 14px;
+  font-size: 13px;
+  color: var(--chat-source-muted);
+  background: transparent;
+  cursor: pointer;
+}
+
+.feedback-view-tab:hover {
+  color: var(--chat-layout-text);
+}
+
+.feedback-view-tab.active {
+  color: var(--chat-layout-text);
+  background: var(--chat-sidebar-nav-hover);
+  font-weight: 600;
+}
+
 .page-head {
   display: flex;
   align-items: center;
@@ -2652,11 +2696,6 @@ onMounted(() => {
   color: var(--adm-tone-green-fg);
   font-weight: 600;
   white-space: nowrap;
-}
-
-.ev-demo {
-  color: var(--adm-draft-warn);
-  font-size: 11px;
 }
 
 /* ── 详情抽屉内证据链与处置入口 ───────────────────── */

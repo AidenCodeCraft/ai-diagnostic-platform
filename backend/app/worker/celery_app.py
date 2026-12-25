@@ -9,6 +9,8 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 from celery import Celery
 from kombu import Queue
 
@@ -16,6 +18,7 @@ from app.core.config import settings
 
 DEFAULT_QUEUE = "ingest"
 EMBED_QUEUE = "embed"
+MOBILE_HANDOFF_CLEANUP_TASK = "maintenance.mobile_handoff_cleanup"
 
 
 def create_celery_app() -> Celery:
@@ -48,6 +51,16 @@ def create_celery_app() -> Celery:
         task_routes={
             "ingest.*": {"queue": DEFAULT_QUEUE},
             "embed.*": {"queue": EMBED_QUEUE},
+            MOBILE_HANDOFF_CLEANUP_TASK: {"queue": DEFAULT_QUEUE},
+        },
+        # 移动现场交接终态记录保留期清理（内部试点运维）：每小时一次，走默认 ingest 队列。
+        # 需要 `celery beat` 与 `celery worker` 同时运行；任务幂等，重复投递无副作用。
+        beat_schedule={
+            "mobile-handoff-terminal-cleanup": {
+                "task": MOBILE_HANDOFF_CLEANUP_TASK,
+                "schedule": timedelta(hours=1),
+                "options": {"expires": 1800},
+            },
         },
         task_serializer="json",
         result_serializer="json",

@@ -1,7 +1,7 @@
 from app.services.knowledge.provider_registry import ProviderRegistry
 
 
-def test_provider_registry_uses_mock_by_default():
+def test_provider_registry_mock_is_only_test_internal():
     registry = ProviderRegistry()
     provider = registry.get_provider()
     assert provider.name == "mock"

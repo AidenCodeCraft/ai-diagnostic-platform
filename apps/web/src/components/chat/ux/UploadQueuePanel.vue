@@ -1,16 +1,17 @@
 <template>
   <div class="uq-root" data-testid="upload-queue">
+    <div class="uq-scope" role="note">本地上传队列：仅显示当前浏览器内的文件上传、校验与重传，以及上传链路的日志导入预处理；不计入诊断任务，也不代表服务器诊断任务状态。</div>
     <div v-if="!queue.online" class="uq-offline" role="status">离线期间已保存进度；恢复网络后，仍保留文件句柄且可重试的上传会自动继续</div>
-    <div v-if="queue.paused" class="uq-paused" role="status">已暂停全部上传与分析；正在传输的分片会先完成，随后停在这里。</div>
-    <div v-if="(hasActive || hasReselectable) && queue.savedAt" class="uq-saved" role="status">上传进度已保存 · {{ formatTime(queue.savedAt) }}。刷新后需重新选择文件继续，已完整上传的日志会自动找回。</div>
+    <div v-if="queue.paused" class="uq-paused" role="status">已暂停本地上传；正在传输的分片会先完成，随后停在这里。</div>
+    <div v-if="(hasActive || hasReselectable) && queue.savedAt" class="uq-saved" role="status">本地上传进度已保存 · {{ formatTime(queue.savedAt) }}。刷新后需重新选择文件继续，已完整上传的日志会自动找回。</div>
     <div class="uq-toolbar">
-      <span class="uq-summary">共 {{ queue.items.length }} 项 · 进行中 {{ activeCount }} · 失败 {{ failedCount }}</span>
+      <span class="uq-summary">本地 {{ queue.items.length }} 项 · 进行中 {{ activeCount }} · 失败 {{ failedCount }}</span>
       <div class="uq-tools">
         <button v-if="!queue.paused" type="button" class="uq-btn" :disabled="!hasActive" @click="pauseUploadQueue">暂停全部</button>
         <button v-else type="button" class="uq-btn primary" @click="resumeUploadQueue">恢复全部</button>
       </div>
     </div>
-    <div v-if="!queue.items.length" class="uq-empty">暂无上传项。选择日志文件或截图后，会在这里显示上传、校验、解析与分析进度。</div>
+    <div v-if="!queue.items.length" class="uq-empty">暂无本地上传项。选择日志文件或截图后，会在这里显示上传、校验与日志导入预处理进度；它们不计入诊断任务。</div>
     <article v-for="item in queue.items" :key="item.id" class="uq-card" :class="`status-${item.status}`">
       <div class="uq-card-head">
         <span class="uq-kind">{{ item.kind === 'file' ? '日志' : '截图' }}</span>
@@ -25,8 +26,8 @@
         <span>{{ formatBytes(item.size) }}</span>
         <span v-if="item.status === 'uploading' && item.speedBps > 0">速度 {{ formatBytes(item.speedBps) }}/s</span>
         <span v-if="item.stage">{{ item.stage }}</span>
-        <span v-if="item.status === 'queued_parse'">排队等待日志预处理或解析</span>
-        <span v-if="item.status === 'analyzing'">正在分析，完成后会同步到诊断任务中心</span>
+        <span v-if="item.status === 'queued_parse'">上传链路的日志导入预处理（进度来自上传/导入阶段，不计入诊断任务）</span>
+        <span v-if="item.status === 'analyzing'">日志导入预处理已完成；诊断分析进度请查看“诊断任务”页签</span>
         <span v-if="item.lowConfidence">识别文本为空或较短，建议打开输入区截图校对</span>
         <span v-if="item.retryCount > 0">已重试 {{ item.retryCount }} 次</span>
         <span v-if="item.nextRetryAt > 0">，{{ countdown(item.nextRetryAt) }} 秒后自动重试</span>
@@ -92,15 +93,15 @@ watch(() => props.active, (visible) => {
 onUnmounted(stopTicker)
 
 function statusLabel(item: UploadQueueItem): string {
-  if (item.lowConfidence) return '完成 · 待校对'
+  if (item.lowConfidence) return '上传完成 · 待校对'
   switch (item.status) {
     case 'pending': return '待上传'
     case 'uploading': return `上传中 ${item.progress}%`
     case 'verifying': return '校验中'
-    case 'queued_parse': return '排队解析'
-    case 'analyzing': return '分析中'
-    case 'failed': return '失败'
-    case 'completed': return '完成'
+    case 'queued_parse': return '日志预处理'
+    case 'analyzing': return '导入预处理完成'
+    case 'failed': return '上传失败'
+    case 'completed': return '上传完成'
     default: return item.status
   }
 }
@@ -127,6 +128,7 @@ function formatBytes(bytes: number): string {
 <style scoped>
 .uq-root { display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
 .uq-offline { background: #fff7ed; color: #9a3412; border: 1px solid #fed7aa; border-radius: 7px; padding: 7px 9px; line-height: 1.6; }
+.uq-scope { font-size: 12px; color: #6b7280; line-height: 1.6; }
 .uq-paused { background: #eff6ff; color: #1d4ed8; border-radius: 7px; padding: 7px 9px; font-size: 12px; }
 .uq-saved { font-size: 12px; color: #166534; background: #f0fdf4; border-radius: 7px; padding: 6px 9px; }
 .uq-toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 7px; }

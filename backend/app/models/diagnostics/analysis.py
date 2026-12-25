@@ -6,10 +6,11 @@ from app.database.base import Base
 
 
 ANALYSIS_STATUS_TRANSITIONS = {
-    "pending": {"running"},
-    "running": {"completed", "failed"},
+    "pending": {"running", "cancelled"},
+    "running": {"completed", "failed", "cancelled"},
     "completed": {"running"},
     "failed": {"running"},
+    "cancelled": {"pending"},
 }
 
 

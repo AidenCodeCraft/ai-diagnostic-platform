@@ -322,6 +322,7 @@ import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { pipelineApi, type PipelineHealth } from '@/api/pipeline'
 import { formatNumber, formatUtcDateTime } from '@/utils/format'
+import { isHiddenMockModel } from '@/utils/publicModel'
 
 const health = ref<PipelineHealth | null>(null)
 const windowHours = ref(24)
@@ -337,7 +338,10 @@ const accountRows = computed(() =>
   })),
 )
 const sceneRows = computed(() => tokenSummary.value?.scenes || [])
-const providerRows = computed(() => tokenSummary.value?.providers || [])
+// 供应商分布面向管理端展示，隐藏内部 Mock/Demo 记账行；汇总数值仍以后端口径为准，不重新计算。
+const providerRows = computed(() =>
+  (tokenSummary.value?.providers || []).filter(row => !isHiddenMockModel(row)),
+)
 const sessionRows = computed(() => tokenSummary.value?.sessions || [])
 const tokenTrend = computed(() => tokenSummary.value?.trend || [])
 const tokenTrendMax = computed(() => Math.max(0, ...tokenTrend.value.map((point) => point.tokens)))

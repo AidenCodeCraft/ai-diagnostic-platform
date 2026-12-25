@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
@@ -33,15 +34,16 @@ from app.models import (
     SOURCE_TYPE_ANSWER,
     SOURCE_TYPE_FAVORITE,
     SOURCE_TYPE_TASK,
+    Analysis,
     AnswerFeedback,
     ChatMessage,
     ChatSession,
-    DiagnosticTask,
     KnowledgeCandidate,
     KnowledgeDocument,
     KnowledgeDocumentMeta,
     KnowledgeIndexState,
     KnowledgeSection,
+    Log,
     User,
     UserFavorite,
 )
@@ -224,20 +226,38 @@ class KnowledgeCandidateService:
                 favorite.title,
             )
         if source_type == SOURCE_TYPE_TASK:
-            task = (
-                self.db.query(DiagnosticTask)
+            # 任务来源只认当前用户已完成的真实 Analysis（diagnostic_tasks 已废弃，
+            # 仅保留历史数据兼容，不再作为候选来源）。
+            row = (
+                self.db.query(Analysis, Log)
+                .outerjoin(Log, Log.id == Analysis.log_id)
                 .filter(
-                    DiagnosticTask.id == source_id,
-                    DiagnosticTask.user_id == user_id,
+                    Analysis.id == source_id,
+                    Analysis.owner_id == user_id,
+                    Analysis.status == "completed",
                 )
                 .first()
             )
-            if task is None:
+            if row is None:
                 raise CandidateNotFound("来源不存在或无权访问")
+            analysis, log = row
+            title = ""
+            for candidate in (
+                analysis.user_query,
+                log.filename if log is not None else None,
+            ):
+                normalized = re.sub(r"\s+", " ", str(candidate or "")).strip()
+                if normalized:
+                    title = normalized
+                    break
+            if not title:
+                title = f"日志分析 #{int(analysis.id)}"
+            if len(title) > CANDIDATE_TITLE_MAX:
+                title = title[: CANDIDATE_TITLE_MAX - 1].rstrip() + "…"
             return (
-                str(task.result_summary or ""),
-                task.title,
-                task.title,
+                str(analysis.summary or ""),
+                title,
+                title,
             )
         # answer：回答必须属于当前用户拥有的会话，且角色为 assistant
         row = (

@@ -736,17 +736,62 @@ def test_workflow_updates_status_audit_and_guards_close(client, admin_headers):
     assert reopened.json()["resolved_at"] is None
     assert reopened.json()["process_status"] == "verifying"
 
-    # 未转黄金样本 / 未回归通过不能关闭
-    no_golden = client.patch(
+    # 新进入 closed 必须显式提交合法处置类型
+    no_type = client.patch(
         f"{ADMIN}/{item_id}/workflow", json={"process_status": "closed"}, headers=engineer_headers,
     )
-    assert no_golden.status_code == 409, no_golden.text
+    assert no_type.status_code == 400, no_type.text
+    empty_type = client.patch(
+        f"{ADMIN}/{item_id}/workflow",
+        json={"process_status": "closed", "resolution_type": ""},
+        headers=engineer_headers,
+    )
+    assert empty_type.status_code == 400, empty_type.text
+
+    # 自报回归通过仍须真实强证据 → 409；人工关闭必须填写说明 → 400
     no_regression = client.patch(
         f"{ADMIN}/{item_id}/workflow",
         json={"process_status": "closed", "resolution_type": "regression_passed"},
         headers=engineer_headers,
     )
     assert no_regression.status_code == 409, no_regression.text
+    no_manual_note = client.patch(
+        f"{ADMIN}/{item_id}/workflow",
+        json={
+            "process_status": "closed", "resolution_type": "knowledge_updated",
+            "resolution_note": "  ",
+        },
+        headers=engineer_headers,
+    )
+    assert no_manual_note.status_code == 400, no_manual_note.text
+
+    # 人工类型 + 说明即可关闭，无黄金样本/回归证据不再阻断
+    manual_closed = client.patch(
+        f"{ADMIN}/{item_id}/workflow",
+        json={
+            "process_status": "closed", "resolution_type": "knowledge_updated",
+            "resolution_note": "已更新知识库并人工复核",
+        },
+        headers=engineer_headers,
+    )
+    assert manual_closed.status_code == 200, manual_closed.text
+    manual_body = manual_closed.json()
+    assert manual_body["process_status"] == "closed"
+    assert manual_body["resolution_type"] == "knowledge_updated"
+    assert manual_body["resolution_note"] == "已更新知识库并人工复核"
+    assert manual_body["golden_sample_id"] is None
+    assert manual_body["resolved_at"] is not None
+    assert manual_body["regression_evidence"] is None
+
+    # 重新打开后清空 resolved_at、保留历史说明；关闭结论不锁死后续维护
+    reopened_manual = client.patch(
+        f"{ADMIN}/{item_id}/workflow",
+        json={"process_status": "verifying"},
+        headers=engineer_headers,
+    )
+    assert reopened_manual.status_code == 200, reopened_manual.text
+    assert reopened_manual.json()["process_status"] == "verifying"
+    assert reopened_manual.json()["resolved_at"] is None
 
     # 审计写入 feedback.workflow
     db = session_module.create_session()
@@ -1394,3 +1439,418 @@ def test_workflow_rejects_mismatched_and_forged_sample_evidence(
     assert evidence["sample_version"] == 1
     assert evidence["scope"] == FULL_REGRESSION
     assert evidence["original_answer_config_verified"] is False
+
+
+def test_manual_close_without_sample_requires_type_and_note_then_converts_safely(
+    client, admin_headers,
+):
+    session_id, _, message_id = _seed_conversation(user_id=1)
+    created = client.post(
+        CHAT,
+        json={
+            "kind": "not_helpful", "session_id": session_id, "message_id": message_id,
+            "type_code": "analysis_wrong", "content": "人工核实已更新知识库，无需回归",
+        },
+        headers=admin_headers,
+    )
+    assert created.status_code == 200, created.text
+    item_id = created.json()["id"]
+    workflow_url = f"{ADMIN}/{item_id}/workflow"
+
+    # 新进入 closed：缺类型、空类型、非法类型均为 400；自报回归通过仍 409。
+    for payload, expected in (
+        ({"process_status": "closed"}, 400),
+        ({"process_status": "closed", "resolution_type": ""}, 400),
+        ({"process_status": "closed", "resolution_type": "   "}, 400),
+        ({"process_status": "closed", "resolution_type": "self_reported_fixed"}, 400),
+        ({"process_status": "closed", "resolution_type": 123}, 400),
+        ({"process_status": "closed", "resolution_type": None}, 400),
+        ({"process_status": "closed", "resolution_type": "knowledge_updated"}, 400),
+        ({
+            "process_status": "closed", "resolution_type": "knowledge_updated",
+            "resolution_note": " \t\n ",
+        }, 400),
+        ({
+            "process_status": "closed", "resolution_type": "regression_passed",
+            "resolution_note": "口头确认通过",
+        }, 409),
+    ):
+        rejected = client.patch(workflow_url, json=payload, headers=admin_headers)
+        assert rejected.status_code == expected, (payload, rejected.text)
+    unchanged = _get_feedback_db(item_id)
+    assert unchanged.process_status == "open"
+    assert unchanged.resolution_type is None
+    assert unchanged.resolved_at is None
+
+    # 非 regression_passed 的人工类型 + 非空说明即可关闭，无黄金样本也无需回归。
+    closed = client.patch(
+        workflow_url,
+        json={
+            "process_status": "closed", "resolution_type": "knowledge_updated",
+            "resolution_note": "已补充操作步骤并人工复核知识条目",
+        },
+        headers=admin_headers,
+    )
+    assert closed.status_code == 200, closed.text
+    closed_body = closed.json()
+    assert closed_body["process_status"] == "closed"
+    assert closed_body["resolution_type"] == "knowledge_updated"
+    assert closed_body["resolution_note"] == "已补充操作步骤并人工复核知识条目"
+    assert closed_body["golden_sample_id"] is None
+    assert closed_body["resolved_at"] is not None
+    assert closed_body["regression_evidence"] is None
+    resolved_at = closed_body["resolved_at"]
+
+    # 新的人工关闭记录不允许把最终类型或说明清空，且失败请求不落库。
+    assert client.patch(
+        workflow_url, json={"resolution_type": ""}, headers=admin_headers,
+    ).status_code == 400
+    assert client.patch(
+        workflow_url, json={"resolution_note": ""}, headers=admin_headers,
+    ).status_code == 400
+    assert client.patch(
+        workflow_url, json={"resolution_note": "   "}, headers=admin_headers,
+    ).status_code == 400
+
+    # 关闭后补转黄金样本只增加关联，不覆盖人工最终处置、说明或关闭时间。
+    converted = client.post(
+        f"{ADMIN}/{item_id}/golden-sample",
+        json={"expected_answer": "更新后的标准操作步骤"},
+        headers=admin_headers,
+    )
+    assert converted.status_code == 200, converted.text
+    converted_body = converted.json()
+    assert converted_body["ok"] is True
+    assert converted_body["created"] is True
+    assert converted_body["sample"]["status"] == "draft"
+    feedback = converted_body["feedback"]
+    assert feedback["golden_sample_id"] == converted_body["sample"]["id"]
+    assert feedback["process_status"] == "closed"
+    assert feedback["resolution_type"] == "knowledge_updated"
+    assert feedback["resolution_note"] == "已补充操作步骤并人工复核知识条目"
+    assert feedback["resolved_at"] == resolved_at
+    assert feedback["regression_evidence"] is None
+
+    # 再次转换幂等；详情读取仍是人工关闭结论（草稿样本尚无有效回归证据）。
+    again = client.post(
+        f"{ADMIN}/{item_id}/golden-sample",
+        json={"expected_answer": "不应重建的样本"},
+        headers=admin_headers,
+    )
+    assert again.status_code == 200, again.text
+    assert again.json()["created"] is False
+    assert again.json()["feedback"]["resolution_type"] == "knowledge_updated"
+    assert again.json()["feedback"]["resolved_at"] == resolved_at
+    detail = client.get(f"{ADMIN}/{item_id}", headers=admin_headers)
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["golden_sample_id"] == converted_body["sample"]["id"]
+    assert detail.json()["process_status"] == "closed"
+    assert detail.json()["resolution_type"] == "knowledge_updated"
+    assert detail.json()["regression_evidence"] is None
+
+
+def test_legacy_closed_records_are_readable_and_maintainable_without_retro_gates(
+    client, admin_headers,
+):
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    db = session_module.create_session()
+    try:
+        admin_id = db.query(User.id).filter(User.username == "admin").scalar()
+        sample = GoldenSample(
+            question="旧回归关联的草稿样本", status="draft", source_type="feedback",
+        )
+        db.add(sample)
+        db.commit()
+        db.refresh(sample)
+        sample_id = sample.id
+    finally:
+        db.close()
+
+    # 两类历史存量：旧人工关闭（无类型/无说明）与旧回归关闭（证据已不足）。
+    legacy_manual_id = _insert_feedback(
+        status="approved", process_status="closed",
+        created_at=now - timedelta(days=30), resolved_at=now - timedelta(days=25),
+    )
+    legacy_regression_id = _insert_feedback(
+        status="approved", process_status="closed",
+        resolution_type="regression_passed", resolution_note="旧版本回归关闭",
+        golden_sample_id=sample_id, created_at=now - timedelta(days=20),
+        resolved_at=now - timedelta(days=19),
+    )
+    manual_url = f"{ADMIN}/{legacy_manual_id}/workflow"
+    regression_url = f"{ADMIN}/{legacy_regression_id}/workflow"
+
+    manual_detail = client.get(f"{ADMIN}/{legacy_manual_id}", headers=admin_headers)
+    assert manual_detail.status_code == 200, manual_detail.text
+    manual_initial = manual_detail.json()
+    assert manual_initial["process_status"] == "closed"
+    assert manual_initial["resolution_type"] is None
+    assert manual_initial["resolution_note"] is None
+    assert manual_initial["golden_sample_id"] is None
+    assert manual_initial["resolved_at"] is not None
+    assert manual_initial["regression_evidence"] is None
+    manual_resolved_at = manual_initial["resolved_at"]
+
+    regression_detail = client.get(f"{ADMIN}/{legacy_regression_id}", headers=admin_headers)
+    assert regression_detail.status_code == 200, regression_detail.text
+    regression_initial = regression_detail.json()
+    assert regression_initial["process_status"] == "closed"
+    assert regression_initial["resolution_type"] == "regression_passed"
+    assert regression_initial["golden_sample_id"] == sample_id
+    assert regression_initial["resolved_at"] is not None
+    assert regression_initial["regression_evidence"] is None
+    regression_resolved_at = regression_initial["resolved_at"]
+
+    # 旧人工关闭：只改负责人/备注（及旧客户端整包 null 类型）不被追溯阻断。
+    manual_update = client.patch(
+        manual_url,
+        json={"assigned_to": admin_id, "resolution_note": "补充历史线下处理记录"},
+        headers=admin_headers,
+    )
+    assert manual_update.status_code == 200, manual_update.text
+    assert manual_update.json()["assigned_to"] == admin_id
+    assert manual_update.json()["process_status"] == "closed"
+    assert manual_update.json()["resolution_note"] == "补充历史线下处理记录"
+    assert manual_update.json()["resolved_at"] == manual_resolved_at
+    legacy_full_snapshot = client.patch(
+        manual_url,
+        json={
+            "process_status": "closed", "resolution_type": None,
+            "assigned_to": admin_id, "resolution_note": "整包回传保留历史无类型状态",
+        },
+        headers=admin_headers,
+    )
+    assert legacy_full_snapshot.status_code == 200, legacy_full_snapshot.text
+    assert legacy_full_snapshot.json()["resolution_type"] is None
+    assert legacy_full_snapshot.json()["resolved_at"] == manual_resolved_at
+    assert client.patch(
+        manual_url, json={"resolution_type": "not_a_real_type"}, headers=admin_headers,
+    ).status_code == 400
+
+    # 旧 regression_passed 即使样本仍草稿、无任何有效证据，也可备注维护且不丢类型。
+    regression_update = client.patch(
+        regression_url,
+        json={"assigned_to": admin_id, "resolution_note": "保留旧结论，仅补充线下记录"},
+        headers=admin_headers,
+    )
+    assert regression_update.status_code == 200, regression_update.text
+    regression_updated = regression_update.json()
+    assert regression_updated["process_status"] == "closed"
+    assert regression_updated["resolution_type"] == "regression_passed"
+    assert regression_updated["resolution_note"] == "保留旧结论，仅补充线下记录"
+    assert regression_updated["resolved_at"] == regression_resolved_at
+    assert regression_updated["regression_evidence"] is None
+    regression_full_snapshot = client.patch(
+        regression_url,
+        json={
+            "process_status": "closed", "resolution_type": "regression_passed",
+            "assigned_to": admin_id, "resolution_note": "旧客户端整包回传同一结论",
+        },
+        headers=admin_headers,
+    )
+    assert regression_full_snapshot.status_code == 200, regression_full_snapshot.text
+    assert regression_full_snapshot.json()["resolution_type"] == "regression_passed"
+    assert regression_full_snapshot.json()["resolved_at"] == regression_resolved_at
+    assert regression_full_snapshot.json()["regression_evidence"] is None
+
+    # 已有最终类型时禁止清空或改成非法类型，失败不改变存量结论。
+    assert client.patch(
+        regression_url, json={"resolution_type": ""}, headers=admin_headers,
+    ).status_code == 400
+    assert client.patch(
+        regression_url, json={"resolution_type": "self_reported_fixed"},
+        headers=admin_headers,
+    ).status_code == 400
+    assert _get_feedback_db(legacy_regression_id).resolution_type == "regression_passed"
+
+    # reopen 不校验旧证据；但之后重新进入 closed 并宣称回归通过须重新过门禁。
+    reopened = client.patch(
+        regression_url, json={"process_status": "verifying"}, headers=admin_headers,
+    )
+    assert reopened.status_code == 200, reopened.text
+    assert reopened.json()["resolved_at"] is None
+    assert reopened.json()["resolution_type"] == "regression_passed"
+    reclose = client.patch(
+        regression_url,
+        json={"process_status": "closed", "resolution_type": "regression_passed"},
+        headers=admin_headers,
+    )
+    assert reclose.status_code == 409, reclose.text
+    assert _get_feedback_db(legacy_regression_id).process_status == "verifying"
+
+
+def test_manual_closed_detail_returns_optional_valid_evidence_and_none_when_invalid(
+    client, admin_headers,
+):
+    session_id, _, message_id = _seed_conversation(user_id=1)
+    created = client.post(
+        CHAT,
+        json={
+            "kind": "not_helpful", "session_id": session_id, "message_id": message_id,
+            "type_code": "analysis_wrong", "content": "人工关闭后补录了有效回归证据",
+        },
+        headers=admin_headers,
+    ).json()
+    item_id = created["id"]
+    converted = client.post(
+        f"{ADMIN}/{item_id}/golden-sample",
+        json={"expected_answer": "正确的诊断结论"},
+        headers=admin_headers,
+    )
+    assert converted.status_code == 200, converted.text
+    sample_id = converted.json()["sample"]["id"]
+    approved_at = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=3)
+    db = session_module.create_session()
+    try:
+        sample = db.get(GoldenSample, sample_id)
+        sample.status = "approved"
+        sample.approved_at = approved_at
+        sample.updated_at = approved_at
+        db.commit()
+    finally:
+        db.close()
+    _record_full_run(sample_id, "reg-manual-evidence-valid")
+
+    # 最终处置类型是人工 knowledge_updated，不是 regression_passed。
+    closed = client.patch(
+        f"{ADMIN}/{item_id}/workflow",
+        json={
+            "process_status": "closed", "resolution_type": "knowledge_updated",
+            "resolution_note": "人工确认已修订知识库，另附有效回归作为佐证",
+        },
+        headers=admin_headers,
+    )
+    assert closed.status_code == 200, closed.text
+    assert closed.json()["resolution_type"] == "knowledge_updated"
+    evidence = closed.json()["regression_evidence"]
+    assert evidence is not None
+    assert evidence["run_id"] == "reg-manual-evidence-valid"
+    assert evidence["sample_id"] == sample_id
+    assert evidence["sample_version"] == 1
+    assert evidence["scope"] == FULL_REGRESSION
+    assert evidence["original_answer_config_verified"] is False
+    assert set(evidence["tested_config"]) >= {"model", "pipeline_version", "kb_version"}
+
+    detail = client.get(f"{ADMIN}/{item_id}", headers=admin_headers)
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["resolution_type"] == "knowledge_updated"
+    assert detail.json()["regression_evidence"] == evidence
+
+    # 样本后来不再是 approved：旧证据不再有效，详情默认返回 None。
+    db = session_module.create_session()
+    try:
+        sample = db.get(GoldenSample, sample_id)
+        sample.status = "draft"
+        sample.updated_at = approved_at
+        db.commit()
+    finally:
+        db.close()
+    invalidated_by_sample = client.get(f"{ADMIN}/{item_id}", headers=admin_headers)
+    assert invalidated_by_sample.status_code == 200
+    assert invalidated_by_sample.json()["resolution_type"] == "knowledge_updated"
+    assert invalidated_by_sample.json()["regression_evidence"] is None
+
+    # 样本恢复 approved，但最新全量回归中该样本失败：详情同样返回 None。
+    db = session_module.create_session()
+    try:
+        sample = db.get(GoldenSample, sample_id)
+        sample.status = "approved"
+        sample.updated_at = approved_at
+        db.commit()
+    finally:
+        db.close()
+    _record_full_run(sample_id, "reg-manual-evidence-invalid", passed=False)
+    invalidated_by_run = client.get(f"{ADMIN}/{item_id}", headers=admin_headers)
+    assert invalidated_by_run.status_code == 200
+    assert invalidated_by_run.json()["process_status"] == "closed"
+    assert invalidated_by_run.json()["resolution_type"] == "knowledge_updated"
+    assert invalidated_by_run.json()["regression_evidence"] is None
+
+    # 可选证据失效不影响对既有人工关闭记录的维护读取/备注更新。
+    note_update = client.patch(
+        f"{ADMIN}/{item_id}/workflow",
+        json={"resolution_note": "回归佐证已过期，人工处置结论与备注仍保留"},
+        headers=admin_headers,
+    )
+    assert note_update.status_code == 200, note_update.text
+    assert note_update.json()["resolution_type"] == "knowledge_updated"
+    assert note_update.json()["regression_evidence"] is None
+
+
+def test_feedback_stats_clusters_assignees_keep_ignored_out_of_open_and_closed(
+    client, admin_headers,
+):
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    db = session_module.create_session()
+    try:
+        admin_id = db.query(User.id).filter(User.username == "admin").scalar()
+        sample = GoldenSample(
+            question="指标口径用草稿样本", status="draft", source_type="feedback",
+        )
+        db.add(sample)
+        db.commit()
+        db.refresh(sample)
+        sample_id = sample.id
+    finally:
+        db.close()
+
+    # 同一批记录交叉校验 /stats、/clusters、/assignees 的待办与闭环口径。
+    _insert_feedback(
+        process_status="open", assigned_to=admin_id,
+        created_at=now - timedelta(hours=1),
+    )
+    _insert_feedback(
+        process_status="ignored", assigned_to=admin_id,
+        created_at=now - timedelta(days=4),
+    )
+    # 仅关联草稿黄金样本、仍未关闭：计入 golden，但不算 closed/resolved。
+    _insert_feedback(
+        process_status="verifying", assigned_to=admin_id, golden_sample_id=sample_id,
+        created_at=now - timedelta(hours=2),
+    )
+    # 人工关闭但没有任何黄金样本/回归：计入 closed，且不属于待办。
+    _insert_feedback(
+        process_status="closed", assigned_to=admin_id,
+        resolution_type="product_fix", resolution_note="人工关闭，无关联样本",
+        created_at=now - timedelta(hours=3),
+    )
+    # 非待办/非闭环记录（撤回）不进入这三项指标的活跃口径。
+    _insert_feedback(
+        process_status="open", status="withdrawn", is_active=False,
+        assigned_to=admin_id, created_at=now - timedelta(hours=1),
+    )
+
+    stats = client.get(f"{ADMIN}/stats?days=30", headers=admin_headers)
+    assert stats.status_code == 200, stats.text
+    summary = stats.json()["summary"]
+    assert summary["not_helpful"] == 4
+    assert summary["open_feedback"] == 2
+    assert summary["closed_feedback"] == 1
+    assert summary["golden_converted"] == 1
+    # ignored 不进 open 也不并入 closed：open + closed = 3 != not_helpful 4。
+    assert summary["open_feedback"] + summary["closed_feedback"] == 3
+
+    clusters = client.get(f"{ADMIN}/clusters?days=30&source=answer", headers=admin_headers)
+    assert clusters.status_code == 200, clusters.text
+    cluster_body = clusters.json()
+    assert cluster_body["negative_total"] == 4
+    assert cluster_body["closed"] == 1
+    assert cluster_body["ignored"] == 1
+    assert cluster_body["open_backlog"] == 2
+    assert cluster_body["golden_linked"] == 1
+    assert cluster_body["regression_linked"] == 0
+    by_status = {
+        item["status"]: item["count"] for item in cluster_body["by_process_status"]
+    }
+    assert by_status == {"open": 1, "ignored": 1, "verifying": 1, "closed": 1}
+    # 待办桶仅 open 精确状态；open_backlog 还含 triaged/planned/verifying 等，
+    # 但也不含 ignored/closed。ignored 在 by_process_status 中单独可见。
+    assert cluster_body["open_backlog"] == summary["open_feedback"]
+    assert cluster_body["closed"] == summary["closed_feedback"]
+    assert cluster_body["golden_linked"] == summary["golden_converted"]
+
+    assignees = client.get(f"{ADMIN}/assignees", headers=admin_headers)
+    assert assignees.status_code == 200, assignees.text
+    by_assignee = {item["id"]: item for item in assignees.json()["items"]}
+    assert by_assignee[admin_id]["open_feedback_count"] == 2
+    assert by_assignee[admin_id]["open_feedback_count"] == cluster_body["open_backlog"]

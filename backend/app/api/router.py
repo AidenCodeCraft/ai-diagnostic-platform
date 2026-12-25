@@ -6,7 +6,6 @@ from app.api.deps import require_admin, require_auth, require_module_access
 
 # ── Auth ─────────────────────────────────────────────────────
 from app.api.auth import router as auth_router
-from app.api.auth.api_keys import router as api_keys_router
 
 # ── Admin ────────────────────────────────────────────────────
 from app.api.admin import router as admin_router
@@ -14,17 +13,14 @@ from app.api.admin.users import router as users_router
 from app.api.admin.token_usage import router as token_usage_router
 from app.api.admin.conversations import router as admin_conversations_router
 from app.api.admin.feedback_review import router as feedback_review_router
-from app.api.admin.experiments import router as experiments_router
 from app.api.admin.regression_failures import router as regression_failures_router
 from app.api.admin.operations import router as operations_router
 from app.api.admin.knowledge_ops import router as knowledge_ops_router
 from app.api.admin.knowledge_candidates import router as admin_knowledge_candidates_router
+from app.api.admin.knowledge_inbox import router as admin_knowledge_inbox_router
 
 # ── Chat ─────────────────────────────────────────────────────
 from app.api.chat.chat_sessions import router as chat_sessions_router
-from app.api.chat.agents import router as agents_router
-from app.api.chat.agent_tasks import router as agent_tasks_router
-from app.api.chat.function_calling import router as function_calling_router
 from app.api.chat.images import router as images_router
 from app.api.chat.feedback import router as feedback_router
 
@@ -59,11 +55,9 @@ api_router = APIRouter()
 
 # Auth
 api_router.include_router(auth_router)
-api_router.include_router(api_keys_router)
 
 # Admin
 api_router.include_router(admin_router)
-api_router.include_router(experiments_router)
 api_router.include_router(regression_failures_router)
 api_router.include_router(operations_router)
 api_router.include_router(knowledge_ops_router)
@@ -82,6 +76,11 @@ api_router.include_router(
     admin_knowledge_candidates_router,
     dependencies=[Depends(require_module_access("quality"))],
 )
+# 统一知识收件箱只读聚合：与候选审核共用「内容与质量」读权限。
+api_router.include_router(
+    admin_knowledge_inbox_router,
+    dependencies=[Depends(require_module_access("quality"))],
+)
 # 反馈审核组里 POST 全是「通过/驳回/校验」这类修改语义，按 update 判权
 api_router.include_router(
     feedback_review_router,
@@ -90,9 +89,6 @@ api_router.include_router(
 
 # Chat
 api_router.include_router(chat_sessions_router)
-api_router.include_router(agents_router)
-api_router.include_router(agent_tasks_router)
-api_router.include_router(function_calling_router)
 api_router.include_router(images_router, dependencies=[Depends(require_auth)])
 api_router.include_router(feedback_router, dependencies=[Depends(require_auth)])
 

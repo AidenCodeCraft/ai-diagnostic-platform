@@ -1,4 +1,4 @@
-"""对话截图识别编排：校验 → 存储 → OCR → 路由 →（必要时）视觉 → 落库。
+"""对话截图识别编排：校验 → 存储 → OCR →（必要时）视觉 → 落库。
 
 同步执行（2~5 秒），失败不阻断提问：记录 status=failed 与原因，
 由证据块标注"截图识别失败"，用户仍可继续描述问题。
@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from app.core.logging_config import get_logger
-from app.models import ChatImageUpload, ChatSession
+from app.models import ChatImageUpload
 from app.services.diagnostics.log_storage import LogStorage
 from app.services.providers.vision import (
     DeepSeekVisionProvider,
@@ -76,35 +76,7 @@ class ChatImageService:
     ):
         self.db = db
         self.provider = provider or DeepSeekVisionProvider()
-        self._provider_explicit = provider is not None
         self.storage = storage or LogStorage()
-
-    def _resolve_experiment_provider(
-        self, session_id: Optional[int], user_id: Optional[int],
-    ) -> Optional[Dict[str, Any]]:
-        """截图识别场景的灰度路由；未命中/异常时保留默认视觉 Provider。"""
-        if self._provider_explicit:
-            return None
-        try:
-            from app.services.quality.experiment_service import resolve_routed_model
-
-            uid = user_id
-            if uid is None and session_id is not None:
-                session = self.db.query(ChatSession).filter(ChatSession.id == session_id).first()
-                uid = getattr(session, "user_id", None) if session is not None else None
-            identity = f"user:{uid}" if uid is not None else f"session:{session_id if session_id is not None else 'anonymous'}"
-            default_model = str(getattr(self.provider, "model", "") or "deepseek-flash")
-            route = resolve_routed_model(
-                self.db, "screenshot_ocr", identity,
-                {"model": default_model, "provider": "deepseek"},
-            )
-            if route.get("experiment_id") is not None and route.get("model"):
-                self.provider = DeepSeekVisionProvider(model=str(route["model"]))
-                return route
-            return None
-        except Exception:  # noqa: BLE001 - 实验路由失败不能阻断截图识别
-            logger.warning("[chat-image] resolve routed model failed; fallback to default", exc_info=True)
-            return None
 
     # ------------------------------------------------------------------
     # 上传与识别
@@ -145,7 +117,6 @@ class ChatImageService:
         self.db.commit()
         self.db.refresh(record)
 
-        route = self._resolve_experiment_provider(session_id, user_id)
         record.storage_ref = self._store(data, mime)
         self._recognize(record, data, mime)
         usage = dict(record.usage or {})
@@ -163,12 +134,6 @@ class ChatImageService:
             actual_model = getattr(self.provider, "model", None)
             if actual_model:
                 usage["model"] = str(actual_model)
-            if route:
-                usage.update({
-                    "experiment_id": route.get("experiment_id"),
-                    "variant_id": route.get("variant_id"),
-                    "traffic_route": route.get("reason"),
-                })
         if usage:
             record.usage = usage
         self.db.commit()

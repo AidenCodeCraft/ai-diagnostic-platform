@@ -33,7 +33,6 @@
 不适用场景：
   - 纯闲聊（由 _analyze_question 提前过滤）
   - 日志文件内容搜索（走 diagnosis_pipeline 独立管道）
-  - Function Calling 模式（走 function_calling_agent 独立管道）
 
 =============================================================================
 核心流程
@@ -70,6 +69,8 @@ import math
 import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Set, Tuple
+
+from app.services.inference import ScopedResultMemo
 
 logger = logging.getLogger(__name__)
 
@@ -598,6 +599,13 @@ class QueryPreprocessor:
         matched_layer = "无匹配"
         matched_term = ""
         total_attempted = 0
+        # One memo per _execute_plan invocation: duplicate (term, page_size)
+        # lookups reuse a deep-copied result, while failures are not cached.
+        search_memo = ScopedResultMemo()
+
+        def cached_search(term: str, page_size: int) -> Any:
+            key = (term, int(page_size))
+            return search_memo.get_or_load(key, lambda: search_fn(term, page_size))
 
         # 按层执行
         for layer in plan.layers:
@@ -606,7 +614,7 @@ class QueryPreprocessor:
             for term in layer.terms:
                 total_attempted += 1
                 try:
-                    result = search_fn(term, layer.page_size)
+                    result = cached_search(term, layer.page_size)
                     items = result.get("items", []) if isinstance(result, dict) else []
                 except Exception as e:
                     logger.warning("[QueryPreprocessor] 搜索失败: term=%s, error=%s", term, e)
@@ -651,7 +659,7 @@ class QueryPreprocessor:
             for term in plan.fallback_terms[:3]:
                 total_attempted += 1
                 try:
-                    result = search_fn(term, 3)
+                    result = cached_search(term, 3)
                     items = result.get("items", []) if isinstance(result, dict) else []
                 except Exception:
                     continue

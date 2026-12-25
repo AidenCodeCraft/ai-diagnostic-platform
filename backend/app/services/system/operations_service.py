@@ -4,7 +4,7 @@
 
 - 窗口按 UTC 自然日计算：``days > 0`` 时从 ``(今天 - days + 1)`` 的 00:00Z 到当前时刻；
   ``days == 0`` 表示全量（daily 从最早活动日到今天）。
-- 正式指标排除 mock / demo / fake 类模型或 provider；Mock 活动单独汇总在 ``mock``。
+- 正式指标排除 mock / demo / fake 类历史模型或 provider，不再提供 Mock 演示汇总。
 - 会话、回答、反馈、轨迹、Token 用量只统计未删除会话；回答反馈是快照，不依赖会话存在。
 - 黄金样本、回归运行、知识库文档存量是全局口径，不受窗口和模型过滤影响；零命中率按窗口统计。
 - ``model`` 过滤只影响会话/回答/反馈/轨迹/Token 相关的窗口指标与 ``models`` 列表。
@@ -21,7 +21,6 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from sqlalchemy.orm import Session
 
-from app.core.config import settings
 from app.models import (
     AnswerFeedback,
     ChatMessage,
@@ -91,43 +90,6 @@ def is_mock_name(value: Any) -> bool:
 
 def is_mock_row(provider: Any = None, model: Any = None) -> bool:
     return is_mock_name(provider) or is_mock_name(model)
-
-
-def _runtime_default_provider() -> str:
-    """返回当前生效的默认 LLM Provider，用于判断是否处于 Mock 演示模式。
-
-    聊天模型的后台配置（``system_config.json``）优先于启动环境
-    ``LLM_PROVIDER``；环境变量仍作为未写入后台配置时的默认值。
-    这样后台已切换为真实模型时，不会因容器环境仍保留 ``mock`` 而误报。
-    """
-
-    env_provider = str(getattr(settings, "LLM_PROVIDER", "") or "").strip()
-    try:
-        from app.services.knowledge import provider_registry as registry_module
-
-        cfg = registry_module._load_admin_config()
-        llm = cfg.get("llm") if isinstance(cfg, dict) else None
-        if isinstance(llm, dict):
-            models = llm.get("models")
-            if isinstance(models, list):
-                chosen = next(
-                    (
-                        item
-                        for item in models
-                        if isinstance(item, dict) and bool(item.get("isDefault"))
-                    ),
-                    next((item for item in models if isinstance(item, dict)), None),
-                )
-                if chosen is not None and str(chosen.get("model") or "").strip():
-                    provider = str(chosen.get("provider") or "").strip()
-                    if provider:
-                        return provider
-            legacy_provider = str(llm.get("provider") or "").strip()
-            if legacy_provider and str(llm.get("model") or "").strip():
-                return legacy_provider
-    except Exception:  # noqa: BLE001 - 配置不可读时退回启动环境默认值
-        pass
-    return env_provider
 
 
 def _doc_id_from_value(value: Any) -> Optional[int]:
@@ -408,7 +370,6 @@ class OperationsService:
         docs_stale_unused = min(docs_stale_unused, docs_unused)
 
         # ---- feedback ------------------------------------------------------
-        mock_feedback_activity = 0
         helpful = not_helpful = fb_total = pending_review = open_count = closed_count = 0
         golden_converted = resolution_num = withdrawn = 0
         fb_helpful_by_model: Dict[str, int] = defaultdict(int)
@@ -429,11 +390,9 @@ class OperationsService:
             )
             if not in_window(row.created_at):
                 continue
-            mock_row = is_mock_row(None, fb_model)
             if filter_cf and fb_model.casefold() != filter_cf:
                 continue
-            if mock_row:
-                mock_feedback_activity += 1
+            if is_mock_row(None, fb_model):
                 continue
             active = bool(row.is_active)
             kind = str(row.kind or "")
@@ -450,16 +409,19 @@ class OperationsService:
                 fb_model_total.add(fb_model)
                 if str(row.status or "") == "pending":
                     pending_review += 1
-                if str(row.process_status or "open") == "closed":
+                process_status = str(row.process_status or "open")
+                if process_status == "closed":
                     closed_count += 1
-                else:
+                elif process_status != "ignored":
                     open_count += 1
                     created = as_utc(row.created_at)
                     if created is not None and created < now - timedelta(days=3):
                         aged_open += 1
                 if row.golden_sample_id is not None:
                     golden_converted += 1
-                if str(row.process_status or "open") == "closed" or row.golden_sample_id is not None:
+                # 已解决只认人工最终关闭；ignored 既不是待办也不是已解决，
+                # 仅转样本/关联样本不等于闭环完成。
+                if process_status == "closed":
                     resolution_num += 1
         fb_total = helpful + not_helpful
         helpful_rate = rate(helpful, fb_total)
@@ -628,11 +590,6 @@ class OperationsService:
         )
         model_tokens: Dict[str, int] = defaultdict(int)
         model_cost: Dict[str, float] = defaultdict(float)
-        mock_tokens = 0
-        mock_cost = 0.0
-        mock_models_set: Set[str] = set()
-        mock_providers_set: Set[str] = set()
-        mock_sessions_set: Set[int] = set()
         for row in token_rows:
             if session_is_deleted(row.session_id):
                 continue
@@ -663,77 +620,11 @@ class OperationsService:
             except Exception:
                 cost_value = 0.0
             if is_mock_row(provider_name, model_name):
-                mock_tokens += token_count
-                mock_cost += cost_value
-                mock_models_set.add(model_name)
-                if provider_name:
-                    mock_providers_set.add(str(provider_name).strip())
-                if row.session_id is not None:
-                    mock_sessions_set.add(int(row.session_id))
                 continue
             model_tokens[model_name] += token_count
             model_cost[model_name] += cost_value
             if moment is not None:
                 daily_dates.add(moment.date())
-
-        # mock sessions / models / activity (session rows and answers marked mock)
-        mock_model_names: Set[str] = set(mock_models_set)
-        mock_sessions_count = len(mock_sessions_set)
-        for row in session_rows:
-            if bool(row.is_deleted):
-                continue
-            model_name = normalize_model(row.model)
-            if is_mock_row(None, model_name):
-                if filter_cf and model_name.casefold() != filter_cf:
-                    continue
-                if in_window(row.created_at):
-                    mock_model_names.add(model_name)
-                    mock_sessions_count += 1
-                    if row.id is not None:
-                        mock_sessions_set.add(int(row.id))
-        for mid, sid, role, model_name, _sources, created in message_meta:
-            if role != "assistant" or (sid is not None and session_is_deleted(sid)):
-                continue
-            if is_mock_row(None, model_name) and in_window(created):
-                if filter_cf and model_name.casefold() != filter_cf:
-                    continue
-                mock_model_names.add(model_name)
-                if sid is not None:
-                    mock_sessions_set.add(sid)
-        mock_sessions_count = len(mock_sessions_set)
-        if not mock_sessions_set:
-            # sessions without ids / feedback-only activity still count roughly
-            mock_sessions_count = mock_feedback_activity if mock_feedback_activity else 0
-
-        runtime_provider_raw = _runtime_default_provider()
-        runtime_mock = is_mock_name(runtime_provider_raw)
-        mock_activity = bool(mock_model_names) or bool(mock_sessions_set) or mock_tokens > 0 or bool(mock_feedback_activity)
-        mock_active = runtime_mock or mock_activity
-        mock_alert: Optional[str] = None
-        if runtime_mock:
-            mock_alert = "当前运行时 LLM Provider 为 Mock 演示模式，正式指标已排除 Mock 数据"
-        elif mock_activity:
-            mock_alert = "检测到 Mock 演示数据，已从正式指标中排除"
-        mock_model_name: Optional[str] = sorted(mock_model_names)[0] if mock_model_names else None
-        mock_provider_name: Optional[str] = None
-        if runtime_mock:
-            mock_provider_name = runtime_provider_raw
-        elif mock_providers_set:
-            mock_provider_name = sorted(mock_providers_set)[0]
-        elif mock_activity:
-            mock_provider_name = "mock"
-        mock_summary = {
-            "active": bool(mock_active),
-            "models": len(mock_model_names),
-            "sessions": int(mock_sessions_count),
-            "cost": round(float(mock_cost), 6),
-            "token": int(mock_tokens),
-            "alert": mock_alert,
-            "provider": mock_provider_name,
-            "model": mock_model_name,
-            "model_names": sorted(mock_model_names),
-            "feedback": int(mock_feedback_activity),
-        }
 
         # ---- models rows ---------------------------------------------------
         model_names: Set[str] = set(model_sessions) | set(model_answers) | set(fb_model_total) | set(model_tokens)
@@ -796,28 +687,6 @@ class OperationsService:
 
         # ---- alerts --------------------------------------------------------
         alerts: List[Dict[str, Any]] = []
-        if runtime_mock:
-            alerts.append(
-                {
-                    "key": "mock_mode",
-                    "severity": "high",
-                    "title": "运行时处于 Mock 演示模式",
-                    "hint": "当前 LLM Provider 配置为 Mock，回答与指标仅用于演示；正式运营请切换真实模型。",
-                    "count": int(mock_sessions_count),
-                    "route": "/admin/settings",
-                }
-            )
-        elif mock_activity:
-            alerts.append(
-                {
-                    "key": "mock_activity",
-                    "severity": "low",
-                    "title": "检测到 Mock 演示数据",
-                    "hint": "Mock 会话/模型数据已从正式漏斗、比率和模型明细中排除。",
-                    "count": int(mock_sessions_count),
-                    "route": "/admin/settings",
-                }
-            )
         if zero_hit_rate is not None and zero_hit_rate > 0.3:
             alerts.append(
                 {
@@ -880,7 +749,6 @@ class OperationsService:
             "models": models_out,
             "daily": daily_out,
             "alerts": alerts,
-            "mock": mock_summary,
         }
 
     def models(self, days: int = 30, model: Optional[str] = None) -> Dict[str, Any]:

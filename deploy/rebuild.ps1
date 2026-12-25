@@ -13,18 +13,18 @@
 #   这个脚本把两份静默降级都变成显式失败：先校验，再构建，构建后复查 config。
 #
 # 用法（在仓库任意目录执行均可）：
-#   .\deploy\rebuild.ps1                 # 重建 backend + worker + frontend 并重启
+#   .\deploy\rebuild.ps1                 # 重建 backend + worker + beat + frontend 并重启
 #   .\deploy\rebuild.ps1 -Only backend   # 只重建后端
 #   .\deploy\rebuild.ps1 -Check          # 只校验配置，不构建（改完 compose 先跑这个）
 #
 # 参数：
-#   -Only    backend | frontend | worker | all（默认 all）
+#   -Only    backend | frontend | worker | beat | all（默认 all）
 #   -Check   只校验合并后的 compose 配置，不构建、不重启
 #   -NoUp     只构建镜像，不重启容器
 # ============================================================================
 
 param(
-    [ValidateSet("all", "backend", "worker", "frontend")]
+    [ValidateSet("all", "backend", "worker", "beat", "frontend")]
     [string]$Only = "all",
     [switch]$Check,
     [switch]$NoUp
@@ -140,7 +140,7 @@ try {
     Step "3/4 构建镜像"
 
     [string[]]$services = switch ($Only) {
-        "all" { @("backend", "worker", "frontend") }
+        "all" { @("backend", "worker", "beat", "frontend") }
         default { @($Only) }
     }
 

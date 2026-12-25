@@ -1,13 +1,24 @@
 <template>
-  <div class="qa-wrap" @click.stop>
-    <button type="button" class="qa-trigger action-btn" :class="{ active: menuOpen, loading: !!loadingAction }"
-      :title="loadingAction ? progressLabel(loadingAction) : '快捷动作'" aria-haspopup="menu"
-      :aria-expanded="menuOpen" :aria-busy="!!loadingAction" :disabled="!!loadingAction" @click="menuOpen = !menuOpen">
-      {{ loadingAction ? progressLabel(loadingAction) : '⚡ 快捷动作' }}
-    </button>
-    <div v-if="menuOpen" class="qa-menu" role="menu">
-      <button v-for="item in menuItems" :key="item.key" type="button" role="menuitem" class="qa-menu-item"
-        :aria-busy="loadingAction === item.key" :disabled="loadingAction !== ''" @click="choose(item.key)">
+  <div class="qa-wrap" :class="{ 'qa-wrap-embedded': embedded }" @click.stop>
+    <template v-if="!embedded">
+      <button type="button" class="qa-trigger action-btn" :class="{ active: menuOpen, loading: !!loadingAction }"
+        :title="loadingAction ? progressLabel(loadingAction) : '快捷动作'" aria-haspopup="menu"
+        :aria-expanded="menuOpen" :aria-busy="!!loadingAction" :disabled="!!loadingAction" @click="menuOpen = !menuOpen">
+        {{ loadingAction ? progressLabel(loadingAction) : '⚡ 快捷动作' }}
+      </button>
+      <div v-if="menuOpen" class="qa-menu" role="menu">
+        <button v-for="item in menuItems" :key="item.key" type="button" role="menuitem" class="qa-menu-item"
+          :aria-busy="loadingAction === item.key" :disabled="loadingAction !== ''" @click="choose(item.key)">
+          {{ loadingAction === item.key ? progressLabel(item.key) : item.label }}
+        </button>
+      </div>
+    </template>
+    <!-- embedded：作为外部“更多”菜单的一组，直接渲染三项快捷动作，不再叠一层触发器/菜单。 -->
+    <div v-else class="qa-section" role="group" aria-label="快捷动作">
+      <div class="qa-section-label" aria-hidden="true">快捷动作</div>
+      <button v-for="item in menuItems" :key="item.key" type="button" role="menuitem" class="qa-embedded-item"
+        :data-testid="`quick-action-${item.key}`" :aria-busy="loadingAction === item.key"
+        :disabled="loadingAction !== ''" @click="choose(item.key)">
         {{ loadingAction === item.key ? progressLabel(item.key) : item.label }}
       </button>
     </div>
@@ -22,7 +33,6 @@
       <div v-if="result" class="qa-preview" data-testid="quick-action-preview">
         <div class="qa-warning" role="status">
           <template v-if="result.action === 'knowledge_draft'">知识草稿预览：需管理员审核；当前仅生成草稿，不会写入知识库。</template>
-          <template v-else-if="result.action === 'ticket_draft'">诊断摘要：可复制留存；当前未接入工单系统，不会创建或提交工单。</template>
           <template v-else-if="result.action === 'customer_reply'">客户回复草稿：请核实并编辑后，由你复制发送给客户；不会发送给 AI，也不会自动发送给客户。</template>
           <template v-else>AI 生成草稿：请核对并编辑后，明确选择复制、填入输入框或发送给 AI。</template>
         </div>
@@ -51,15 +61,16 @@ const props = defineProps<{
   sessionId?: number
   messageId?: number | string | null
   question?: string
-  versionCount?: number
+  /** 嵌入回答操作栏“更多”菜单：只渲染三项动作，不渲染自己的触发器和浮层。 */
+  embedded?: boolean
 }>()
 const emit = defineEmits<{
   (e: 'fill', text: string): void
   (e: 'send', text: string): void
-  (e: 'compare'): void
+  (e: 'done'): void
 }>()
 
-type ActionKey = QuickActionType | 'compare'
+type ActionKey = QuickActionType
 const menuOpen = ref(false)
 const loadingAction = ref<'' | ActionKey>('')
 const menuError = ref('')
@@ -69,42 +80,25 @@ const previewOpen = ref(false)
 const result = ref<QuickActionResult | null>(null)
 /** 所有快捷动作结果都只是草稿；允许在明确复制/填入/发送前先修订。 */
 const draftText = ref('')
-/**
- * ticket_draft 保留旧 action key 兼容接口，但未接入任何工单系统：
- * 展示层统一称“诊断摘要”，不沿用旧后端可能返回的“工单草稿”标题。
- */
-const dialogTitle = computed(() => {
-  if (result.value?.action === 'ticket_draft') return '诊断摘要预览'
-  return result.value?.title || '快捷动作预览'
-})
+const dialogTitle = computed(() => result.value?.title || '快捷动作预览')
 
-const menuItems = computed(() => {
-  const base: Array<{ key: ActionKey; label: string }> = [
-    { key: 'checklist', label: '生成排查清单' },
-    { key: 'followup', label: '继续问这个问题' },
-    { key: 'customer_reply', label: '客户可读回复' },
-    { key: 'knowledge_draft', label: '知识草稿（需管理员审核）' },
-    { key: 'ticket_draft', label: '复制诊断摘要' },
-  ]
-  if ((props.versionCount || 0) > 1) base.push({ key: 'compare', label: '版本对比' })
-  return base
-})
-/** 只有面向 AI 的追问类草稿才允许填回聊天输入框或发送给 AI。 */
-const canUseInChat = computed(() => !!result.value && ['checklist', 'followup'].includes(result.value.action))
+const menuItems: Array<{ key: ActionKey; label: string }> = [
+  { key: 'checklist', label: '生成排查清单' },
+  { key: 'customer_reply', label: '客户可读回复' },
+  { key: 'knowledge_draft', label: '知识草稿（需管理员审核）' },
+]
+/** 只有面向 AI 的排查清单草稿才允许填回聊天输入框或发送给 AI。 */
+const canUseInChat = computed(() => !!result.value && result.value.action === 'checklist')
 const copyLabel = computed(() => {
   const action = result.value?.action
   if (action === 'customer_reply') return '复制给客户的回复'
   if (action === 'knowledge_draft') return '复制知识草稿'
-  if (action === 'ticket_draft') return '复制诊断摘要'
   return '复制草稿'
 })
 const progressLabels: Record<ActionKey, string> = {
   checklist: '正在生成排查清单…',
-  followup: '正在生成追问建议…',
   customer_reply: '正在生成客户回复…',
   knowledge_draft: '正在生成知识草稿…',
-  ticket_draft: '正在整理诊断摘要…',
-  compare: '正在处理对比…',
 }
 function progressLabel(key: ActionKey): string {
   return progressLabels[key] || '正在生成…'
@@ -127,16 +121,19 @@ function describeError(e: any): string {
   const d = e?.response?.data?.detail
   return typeof d === 'string' ? d : (e?.message || '未知错误')
 }
-function closePreview(force = true) {
-  if (!force) previewOpen.value = false
-  else previewOpen.value = false
+/** 关闭草稿预览；嵌入模式通知父级“更多”菜单随之收起。 */
+function finishPreview() {
+  previewOpen.value = false
+  if (props.embedded) emit('done')
+}
+function closePreview() {
+  finishPreview()
 }
 async function choose(key: ActionKey) {
   if (loadingAction.value) return
   menuError.value = ''
   lastFailedAction.value = null
   clearErrorToast()
-  if (key === 'compare') { menuOpen.value = false; emit('compare'); return }
   if (!props.sessionId || props.messageId === null || props.messageId === undefined) {
     menuError.value = '快捷动作不可用：消息尚未保存到会话'
     return
@@ -187,21 +184,20 @@ async function confirmCopy() {
   const ok = await copyText(text)
   if (!ok) { ElMessage.error('复制失败，请手动选择编辑框里的内容'); return }
   if (result.value.action === 'knowledge_draft') ElMessage.success('已复制知识草稿（尚未写入知识库，需管理员审核）')
-  else if (result.value.action === 'ticket_draft') ElMessage.success('已复制诊断摘要（当前未接入工单系统，不会创建工单）')
   else if (result.value.action === 'customer_reply') ElMessage.success('已复制给客户的回复；不会自动发送给客户')
   else ElMessage.success('草稿已复制到剪贴板')
-  previewOpen.value = false
+  finishPreview()
 }
 function confirmFill() {
   if (!result.value || !canUseInChat.value || !draftText.value.trim()) return
   emit('fill', draftText.value)
-  previewOpen.value = false
+  finishPreview()
   ElMessage.success('已填入输入框，可继续编辑后发送')
 }
 function confirmSend() {
   if (!result.value || !canUseInChat.value || !draftText.value.trim()) return
   const text = draftText.value
-  previewOpen.value = false
+  finishPreview()
   emit('send', text)
 }
 onBeforeUnmount(clearErrorToast)
@@ -209,6 +205,13 @@ onBeforeUnmount(clearErrorToast)
 
 <style scoped>
 .qa-wrap { position: relative; display: inline-flex; align-items: center; flex-wrap: wrap; }
+.qa-wrap-embedded { position: static; display: flex; flex-direction: column; align-items: stretch; }
+.qa-section { display: flex; flex-direction: column; min-width: 100%; }
+.qa-section-label { padding: 6px 10px 2px; font-size: 11px; color: var(--chat-source-muted, #6b7280); white-space: nowrap; }
+.qa-embedded-item { width: 100%; display: flex; border: 0; background: transparent; text-align: left; font-size: 12px; color: inherit; padding: 7px 10px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
+.qa-embedded-item:hover { background: var(--chat-popup-hover, #f3f4f6); }
+.qa-embedded-item:focus-visible { outline: none; background: var(--chat-popup-hover, #f3f4f6); box-shadow: inset 0 0 0 2px rgba(37, 99, 235, 0.45); }
+.qa-embedded-item:disabled { opacity: .55; cursor: not-allowed; }
 .qa-trigger { width: auto !important; padding: 0 8px; gap: 4px; font-size: 12px; white-space: nowrap; }
 .qa-trigger:disabled { cursor: progress; opacity: .75; }
 .qa-menu { position: absolute; left: 0; top: 100%; z-index: 40; min-width: 210px; background: var(--el-bg-color-overlay, #fff); border: 1px solid #d1d5db; border-radius: 8px; padding: 4px; box-shadow: 0 8px 24px rgba(0, 0, 0, .14); display: flex; flex-direction: column; }

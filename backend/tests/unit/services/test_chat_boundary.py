@@ -187,41 +187,6 @@ def test_rag_prompt_imports():
 
 
 # ═══════════════════════════════════════════════════════════
-# FunctionCalling Agent 边界测试
-# ═══════════════════════════════════════════════════════════
-
-def test_function_calling_extract_tool_calls_json():
-    from app.services.chat.function_calling_agent import FunctionCallingAgent
-    agent = FunctionCallingAgent.__new__(FunctionCallingAgent)
-    response = '```json\n{"tool_calls": [{"name": "search_knowledge", "arguments": {"query": "USB"}}]}\n```'
-    calls = agent._extract_tool_calls(response)
-    assert len(calls) == 1
-    assert calls[0]["name"] == "search_knowledge"
-
-
-def test_function_calling_extract_no_tool_calls():
-    from app.services.chat.function_calling_agent import FunctionCallingAgent
-    agent = FunctionCallingAgent.__new__(FunctionCallingAgent)
-    response = "这是一个普通的回复，不需要调用工具。"
-    calls = agent._extract_tool_calls(response)
-    assert calls == []
-
-
-def test_function_calling_extract_invalid_json():
-    from app.services.chat.function_calling_agent import FunctionCallingAgent
-    agent = FunctionCallingAgent.__new__(FunctionCallingAgent)
-    response = '```json\n{invalid json content}\n```'
-    calls = agent._extract_tool_calls(response)
-    assert calls == []
-
-
-def test_function_calling_max_iterations():
-    from app.services.chat.function_calling_agent import MAX_TOOL_CALLS
-    assert MAX_TOOL_CALLS > 0
-    assert MAX_TOOL_CALLS <= 10
-
-
-# ═══════════════════════════════════════════════════════════
 # Knowledge Search 边界测试
 # ═══════════════════════════════════════════════════════════
 
@@ -268,3 +233,74 @@ def test_knowledge_extract_snippet():
     content = "This is a very long text with USB keyword somewhere in the middle of the document"
     snippet = KnowledgeService._extract_snippet(content, "USB")
     assert "USB" in snippet
+
+
+class TestDiagnosticAgentNoExtraLlm:
+    """主链（enrich_messages）只负责检索/组装提示词，不私自调用第二个模型。"""
+
+    @staticmethod
+    def _forbid_model_call(*args, **kwargs):
+        raise AssertionError("DiagnosticChatAgent main chain must not call an LLM")
+
+    def _forbid_all_models(self, monkeypatch):
+        from app.services.chat import diagnostic_chat_agent as dca
+        from app.services.infrastructure.llm_service import LLMService
+        from app.services.knowledge.provider_registry import ProviderRegistry
+
+        monkeypatch.setattr(dca, "analyze_and_ask_with_llm", self._forbid_model_call)
+        monkeypatch.setattr(
+            ProviderRegistry, "get_provider",
+            lambda *a, **k: self._forbid_model_call(),
+        )
+        monkeypatch.setattr(LLMService, "generate_summary", self._forbid_model_call)
+
+    def test_no_knowledge_branch_uses_deterministic_rules_only(self, db_session, monkeypatch):
+        from app.services.chat import diagnostic_chat_agent as dca
+        from app.services.chat.clarification import ClarificationService
+
+        self._forbid_all_models(monkeypatch)
+        monkeypatch.setattr(ClarificationService, "analyze", lambda self, text: [])
+        monkeypatch.setattr(
+            dca, "check_and_generate_proactive_questions", lambda *a, **k: "",
+        )
+
+        agent = dca.DiagnosticChatAgent(db_session, "actual-model")
+        monkeypatch.setattr(agent, "_retrieve_knowledge", lambda *a, **k: ("", []))
+        monkeypatch.setattr(agent, "_apply_domain_gate", lambda *a, **k: None)
+
+        messages, direct_reply = agent.enrich_messages(
+            session_id=1,
+            user_message="分析一下日志里的USB timeout错误",
+            existing_messages=[{"role": "system", "content": "base"}],
+        )
+
+        assert direct_reply is None
+        assert agent.conclusion == dca.CONCLUSION_NO_KB
+        assert messages[-1]["role"] == "user"
+        assert isinstance(agent._analyze_question("设备黑屏了"), dict)
+
+    def test_rag_branch_keeps_strict_contract_without_extra_model_call(self, db_session, monkeypatch):
+        from app.services.chat import diagnostic_chat_agent as dca
+
+        self._forbid_all_models(monkeypatch)
+        agent = dca.DiagnosticChatAgent(db_session, "actual-model")
+        monkeypatch.setattr(
+            agent, "_retrieve_knowledge",
+            lambda *a, **k: ("## USB timeout 处理\n\n检查 USB 连接状态", [{"title": "USB"}]),
+        )
+        monkeypatch.setattr(agent, "_apply_domain_gate", lambda *a, **k: None)
+        agent.references = []
+        agent._candidates = []
+        agent._last_search_partial = False
+
+        messages, direct_reply = agent.enrich_messages(
+            session_id=1,
+            user_message="USB timeout 怎么处理",
+            existing_messages=[{"role": "system", "content": "base"}],
+        )
+
+        assert direct_reply is None
+        assert agent.conclusion == dca.CONCLUSION_ANSWERED
+        assert "铁则" in messages[0]["content"]
+        assert "检查 USB 连接状态" in messages[-1]["content"]
+        assert "唯一事实来源" in messages[-1]["content"]

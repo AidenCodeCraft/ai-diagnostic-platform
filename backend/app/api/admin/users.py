@@ -15,7 +15,7 @@ from app.api.deps import (
 )
 from app.database import session as session_module
 from app.models import (
-    AgentTask, Analysis, ApiKey, ChatImageUpload, ChatSession, ClientLogEntry,
+    AgentTask, Analysis, ChatImageUpload, ChatSession, ClientLogEntry,
     GoldenSample, Log, SampleReview, User,
 )
 from app.schemas import (
@@ -308,7 +308,6 @@ def delete_user(
         # 先清理/解除引用再删用户。历史迁移里的外键没有 ON DELETE 规则，
         # 直接 delete 会触发 ForeignKeyViolation → 500（线上 client_log_entries
         # 是实际触发点）。这里显式处理，避免依赖各环境约束是否带级联。
-        db.execute(delete(ApiKey).where(ApiKey.user_id == user_id))
         db.execute(update(ChatSession).where(ChatSession.user_id == user_id).values(user_id=None))
         db.execute(update(ChatImageUpload).where(ChatImageUpload.user_id == user_id).values(user_id=None))
         db.execute(update(Log).where(Log.upload_user_id == user_id).values(upload_user_id=None))

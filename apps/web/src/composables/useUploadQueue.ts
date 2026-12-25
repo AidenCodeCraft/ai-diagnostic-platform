@@ -124,7 +124,7 @@ export interface UploadReselectRequest {
 }
 /**
  * 页面刷新后内存中的 File/Blob 句柄会丢失，已持久化的进度元数据不能直接续传。
- * 输入区接线方可注册此处理器来打开文件选择器（或在 UploadQueueDrawer 监听 reselect 事件）。
+ * 输入区接线方可注册此处理器来打开文件选择器（或监听 reselect 事件重新选择文件）。
  */
 export function registerUploadReselectHandler(
   handler: ((request: UploadReselectRequest) => void | Promise<void>) | null,
@@ -172,10 +172,14 @@ function statusFromFile(fa: FileAttachment): QueueStatus {
   if (fa.status === 'uploading') return fa.progress >= 100 ? 'verifying' : 'uploading'
   if (fa.status === 'parsing') {
     if (fa.ingest?.failed) return 'failed'
-    if (fa.ingest?.total && fa.ingest.done >= fa.ingest.total) return 'analyzing'
+    // 日志导入预处理完成即上传链路结束；真正的分析进度只由诊断任务中心展示。
+    if (fa.ingest?.total && fa.ingest.done >= fa.ingest.total) return 'completed'
     return 'queued_parse'
   }
   if (fa.status === 'done') return 'completed'
+  // 已上传且导入预处理完成后的失败属于真实分析任务失败（任务中心/对话消息会展示），
+  // 本地上传队列不得把它重新标成“上传失败”，也不提供伪装的重传。
+  if (fa.ingest && !fa.ingest.failed && fa.ingest.total && fa.ingest.done >= fa.ingest.total) return 'completed'
   return 'failed'
 }
 function statusLabelFromIngest(fa: FileAttachment): string {
@@ -206,8 +210,8 @@ function upsertFromRaw(id: string, ref: RawRef): UploadQueueItem {
     next = {
       id, kind: 'file', name: fa.name, size: fa.file?.size || 0,
       status, progress: status === 'completed' ? 100 : progress, speedBps: speed,
-      error: fa.error || ingestStage || (fa.ingest?.failed ? '预处理失败' : undefined),
-      stage: parsingStage || undefined,
+      error: status === 'completed' ? undefined : fa.error || ingestStage || (fa.ingest?.failed ? '预处理失败' : undefined),
+      stage: status === 'completed' ? undefined : parsingStage || undefined,
       retryCount: prevItem?.retryCount || 0, nextRetryAt: prevItem?.nextRetryAt || 0,
       chatId: ref.chatId, updatedAt: t,
     }

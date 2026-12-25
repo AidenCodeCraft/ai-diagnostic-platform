@@ -35,9 +35,8 @@ export default {
   },
 
   userMenu: {
-    downloadClient: 'Download App',
     settings: 'Settings',
-    helpAndFeedback: 'Help & Feedback',
+    help: 'Help',
     logout: 'Logout',
     changePassword: 'Change Password',
     clearData: 'Clear All Chat Data',
@@ -262,13 +261,9 @@ export default {
   },
 
   help: {
-    title: 'Help & Feedback',
+    title: 'Help',
     faq: 'FAQ',
-    feedback: 'Feedback',
     aboutUs: 'About Us',
-    feedbackDesc: 'We value your feedback. For suggestions, issues, or feature requests, contact us via:',
-    email: 'Email',
-    community: 'Community',
     aboutDesc: 'An AI-powered intelligent fault diagnosis platform for embedded development, testing, and support teams.',
     techStack: 'Tech Stack',
     faq1Q: 'How to use this platform for log diagnosis?',
@@ -281,19 +276,6 @@ export default {
     faq4A: 'Click "Knowledge Base" in the sidebar. You can create notes, upload manuals/FAQs/datasheets. The system auto-chunks and indexes documents for hybrid search.',
     faq5Q: 'How long is chat history stored?',
     faq5A: 'Chat history is stored persistently on the server. You can clear chat data at any time in Settings.',
-  },
-
-  download: {
-    title: 'Download App',
-    subtitle: 'Choose your platform to use AI Diagnostic Platform anywhere',
-    desktop: 'Desktop',
-    desktopDesc: 'Available for Windows, macOS, Linux',
-    mobile: 'Mobile',
-    mobileDesc: 'Available for iOS, Android',
-    comingSoon: 'Coming Soon',
-    webHint: 'You can also use the',
-    webVersion: 'Web version',
-    noInstall: 'directly, no installation needed.',
   },
 
   error: {

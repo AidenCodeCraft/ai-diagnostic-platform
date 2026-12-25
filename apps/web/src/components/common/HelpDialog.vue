@@ -4,7 +4,7 @@
     <transition name="help-modal">
       <div v-if="visible" class="help-dialog">
         <div class="help-header">
-          <h3>帮助与反馈</h3>
+          <h3>帮助</h3>
           <button class="help-close" @click="$emit('close')">&times;</button>
         </div>
         <div class="help-layout">
@@ -32,24 +32,6 @@
                     <svg :class="{ rotated: item.open }" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
                   </div>
                   <div v-show="item.open" class="faq-a">{{ item.a }}</div>
-                </div>
-              </div>
-            </div>
-
-            <!-- 意见反馈 -->
-            <div v-show="activeTab === 'feedback'" class="help-section">
-              <h4>意见反馈</h4>
-              <p class="help-desc">我们非常重视您的反馈。如有任何建议、问题或功能需求，请通过以下方式联系我们：</p>
-              <div class="contact-methods">
-                <div class="contact-card">
-                  <div class="contact-icon">📧</div>
-                  <div class="contact-label">邮箱</div>
-                  <div class="contact-value">support@ai-diagnostic.com</div>
-                </div>
-                <div class="contact-card">
-                  <div class="contact-icon">💬</div>
-                  <div class="contact-label">反馈社区</div>
-                  <div class="contact-value">GitHub Issues</div>
                 </div>
               </div>
             </div>
@@ -83,7 +65,6 @@ const activeTab = ref('faq')
 
 const tabs = [
   { key: 'faq', label: '常见问题', icon: '❓' },
-  { key: 'feedback', label: '意见反馈', icon: '💡' },
   { key: 'about', label: '关于我们', icon: 'ℹ️' },
 ]
 
@@ -267,26 +248,6 @@ watch(() => activeTab.value, () => {
   line-height: 1.7;
 }
 
-/* Contact */
-.contact-methods {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-  margin-top: 8px;
-}
-
-.contact-card {
-  padding: 16px;
-  background: #f9fafb;
-  border: 1px solid #e5e7eb;
-  border-radius: 10px;
-  text-align: center;
-}
-
-.contact-icon { font-size: 24px; margin-bottom: 6px; }
-.contact-label { font-size: 12px; color: #9ca3af; margin-bottom: 4px; }
-.contact-value { font-size: 13px; color: #374151; font-weight: 500; word-break: break-all; }
-
 /* About */
 .about-grid {
   display: flex;
@@ -379,19 +340,6 @@ html[data-theme='dark'] .faq-q svg {
 
 html[data-theme='dark'] .faq-a {
   color: #aeb4c0;
-}
-
-html[data-theme='dark'] .contact-card {
-  background: #222326;
-  border-color: #3f4147;
-}
-
-html[data-theme='dark'] .contact-label {
-  color: #9298a5;
-}
-
-html[data-theme='dark'] .contact-value {
-  color: #e7e9ee;
 }
 
 html[data-theme='dark'] .about-row {

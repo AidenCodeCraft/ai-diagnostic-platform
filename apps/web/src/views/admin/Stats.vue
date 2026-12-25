@@ -1,8 +1,11 @@
 <template>
-  <div class="admin-page stats-page">
-    <div class="page-head">
-      <h2 class="page-title">回答质量统计</h2>
+  <div class="admin-page stats-page satisfaction-page" :class="{ embedded }">
+    <div v-if="!embedded" class="page-head">
+      <h2 class="page-title">用户满意度</h2>
     </div>
+    <p class="satisfaction-scope">
+      基于用户主动提交的有帮助 / 无帮助反馈，反映主观使用体验，不等同于标准答案正确率。
+    </p>
 
     <!-- 时间范围与刷新：位于标题下方，样式与「运行监控」工具栏一致 -->
     <div class="monitor-toolbar">
@@ -64,7 +67,6 @@
           <tbody>
             <tr v-for="(row, idx) in modelRows" :key="(row.model || 'model') + '-' + idx">
               <td class="model-cell">
-                <span v-if="row.is_mock" class="demo-tag" title="Mock 演示模型流量，不计入正式统计">演示</span>
                 <span>{{ row.model || '未知模型' }}</span>
               </td>
               <td>{{ formatNumber(row.helpful) }}</td>
@@ -76,7 +78,7 @@
         </table>
       </div>
       <p v-if="modelRows.length" class="model-foot">
-        好评率 = 有帮助 ÷（有帮助 + 无帮助），无有效评价时显示 —；标记「演示」的为 Mock 演示模型流量，不计入正式质量统计。
+        好评率 = 有帮助 ÷（有帮助 + 无帮助），无有效评价时显示 —。
       </p>
     </div>
 
@@ -198,6 +200,9 @@
 import { computed, ref } from 'vue'
 import { getFeedbackStats, type FeedbackStats, type FeedbackTrendPoint as ApiTrendPoint } from '@/api/feedback'
 import { formatNumber, formatUtcDateTime } from '@/utils/format'
+import { isHiddenMockModel } from '@/utils/publicModel'
+
+withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false })
 
 /** 可选扩展：后端新增的按回答模型评价拆分（旧响应没有该字段） */
 interface ModelBreakdownRow {
@@ -207,7 +212,6 @@ interface ModelBreakdownRow {
   total?: number
   helpful_rate?: number | null
   pending_review?: number
-  is_mock?: boolean
 }
 
 type StatsWithModels = FeedbackStats & { model_breakdown?: ModelBreakdownRow[] }
@@ -231,7 +235,9 @@ const helpfulRateText = computed(() => {
 })
 
 /** 按回答模型：旧接口 / mock 没有 model_breakdown 时按空数组处理，不影响原有渲染 */
-const modelRows = computed<ModelBreakdownRow[]>(() => stats.value?.model_breakdown ?? [])
+const modelRows = computed<ModelBreakdownRow[]>(() =>
+  (stats.value?.model_breakdown ?? []).filter(row => !isHiddenMockModel(row)),
+)
 
 /** 好评率：total 为 0 显示 —；只有后端给了有效 rate 才用，否则按有帮助/无帮助兜底计算 */
 function modelRateText(row: ModelBreakdownRow): string {
@@ -387,6 +393,19 @@ fetchStats()
 </script>
 
 <style scoped>
+.satisfaction-page.embedded {
+  padding: 0;
+  background: transparent;
+}
+
+.satisfaction-scope {
+  margin: 6px 0 12px;
+  max-width: 920px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--chat-source-muted);
+}
+
 .page-head {
   display: flex;
   align-items: center;
@@ -539,24 +558,6 @@ fetchStats()
   font-weight: 600;
   white-space: normal !important;
   overflow-wrap: anywhere;
-}
-
-.demo-tag {
-  display: inline-block;
-  margin-right: 6px;
-  padding: 0 6px;
-  border-radius: 4px;
-  border: 1px solid rgba(245, 158, 11, 0.5);
-  background: rgba(245, 158, 11, 0.16);
-  color: #b45309;
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 18px;
-  vertical-align: 1px;
-}
-
-[data-theme='dark'] .demo-tag {
-  color: #fbbf24;
 }
 
 .model-foot {

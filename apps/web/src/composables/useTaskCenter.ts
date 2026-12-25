@@ -2,108 +2,57 @@ import { computed, getCurrentScope, onScopeDispose, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { workspaceApi, type TaskStatus, type WorkspaceTask, type TaskListParams } from '@/api/workspace'
 import { mergePageById, normalizePageTotal, resolveHasMore } from '@/utils/pagedList'
+import {
+  isActiveTask, isTaskUnread, normalizeTask, normalizeTaskStatus,
+} from '@/utils/taskState'
 
 export type TaskCenterUserKey = string | number | null | undefined
-
-export interface TaskUnreadRecord {
-  id: number
-  title: string
-  status: 'completed' | 'failed'
-  updatedAt: string
-  recordedAt: number
-}
 
 export interface TaskCenterCounts {
   activeCount: number
   unreadCount: number
 }
 
-export const TASK_UNREAD_STORAGE_PREFIX = 'dsh_task_center_unread_v1'
-export const TASK_UNREAD_LIMIT = 200
 export const TASK_POLL_INTERVAL_MS = 5000
 export const TASK_PAGE_SIZE = 50
 
 export interface UseTaskCenterOptions {
-  /** 当前登录用户标识；null/undefined 时不发请求、不落任何共享键。 */
+  /** 当前登录用户标识；null/undefined 时不发请求。 */
   userId: () => TaskCenterUserKey
-  /** 抽屉是否打开。只有关闭期间发生的完成/失败才额外记为本地未读。 */
-  isOpen?: () => boolean
+  /** 轮询间隔（毫秒），默认 5000。 */
   intervalMs?: number
-  storage?: Storage | null
-  now?: () => number
 }
 
 function hasUserKey(key: TaskCenterUserKey): boolean {
   return key !== null && key !== undefined && String(key).trim() !== ''
 }
 
-export function taskUnreadStorageKey(userId: TaskCenterUserKey): string | null {
-  return hasUserKey(userId)
-    ? `${TASK_UNREAD_STORAGE_PREFIX}:${encodeURIComponent(String(userId))}`
-    : null
+function parseServerCount(raw: unknown): number | null {
+  if (raw === null || raw === undefined || raw === '') return null
+  const n = Number(raw)
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : null
 }
 
-function isTerminalUnreadStatus(status: TaskStatus | string | undefined): status is 'completed' | 'failed' {
-  return status === 'completed' || status === 'failed'
+function normalizeItems(raw: unknown): WorkspaceTask[] {
+  if (!Array.isArray(raw)) return []
+  return raw.map(normalizeTask).filter((task): task is WorkspaceTask => task !== null)
 }
 
-function isActiveStatus(status: TaskStatus | string | undefined): boolean {
-  return status === 'queued' || status === 'running'
-}
-
-function readStoredRecords(storage: Storage | null, key: string | null): TaskUnreadRecord[] {
-  if (!storage || !key) return []
-  try {
-    const raw = storage.getItem(key)
-    if (!raw) return []
-    const parsed = JSON.parse(raw)
-    const entries: unknown = Array.isArray(parsed) ? parsed : parsed?.entries
-    if (!Array.isArray(entries)) return []
-    const seen = new Set<number>()
-    const result: TaskUnreadRecord[] = []
-    for (const entry of entries) {
-      if (!entry || typeof entry !== 'object') continue
-      const e = entry as Record<string, unknown>
-      const id = Number(e.id)
-      if (!Number.isFinite(id) || seen.has(id)) continue
-      if (e.status !== 'completed' && e.status !== 'failed') continue
-      seen.add(id)
-      result.push({
-        id,
-        title: String(e.title ?? '诊断任务').slice(0, 500),
-        status: e.status,
-        updatedAt: String(e.updatedAt ?? ''),
-        recordedAt: Number.isFinite(Number(e.recordedAt)) ? Number(e.recordedAt) : 0,
-      })
-      if (result.length >= TASK_UNREAD_LIMIT) break
-    }
-    return result
-  } catch {
-    return []
-  }
-}
-
-function sameRecords(a: TaskUnreadRecord[], b: TaskUnreadRecord[]): boolean {
-  return a.length === b.length && a.every((item, index) =>
-    item.id === b[index].id && item.status === b[index].status && item.title === b[index].title
-    && item.updatedAt === b[index].updatedAt && item.recordedAt === b[index].recordedAt)
-}
-
+/**
+ * 诊断任务中心数据源：只读取后端真实 Analysis 任务（GET /workspace/tasks）。
+ * - 未读/活跃角标以后端返回的 unread_count / active_count 为准，不在本地推断或持久化未读。
+ * - 响应缺失计数字段时（旧形状），仅以本次列表的 is_read / 状态回退展示，不写回任何假数据。
+ * - 任何写操作后的状态都只能来自后端响应 + 重新拉取，失败时不乐观改列表。
+ */
 export function useTaskCenter(options: UseTaskCenterOptions) {
   const intervalMs = options.intervalMs ?? TASK_POLL_INTERVAL_MS
-  let storage: Storage | null = null
-  if (options.storage !== undefined) {
-    storage = options.storage
-  } else {
-    try { storage = typeof window !== 'undefined' ? window.localStorage : null } catch { storage = null }
-  }
 
   const userKey = computed<TaskCenterUserKey>(() => options.userId())
-  const storageKey = computed<string | null>(() => taskUnreadStorageKey(userKey.value))
   const items = ref<WorkspaceTask[]>([])
   const total = ref(0)
-  const serverUnreadTotal = ref(0)
-  const unreadRecords = ref<TaskUnreadRecord[]>(readStoredRecords(storage, storageKey.value))
+  /** null 表示后端本次响应未提供该计数；0 是有效真值，不能与缺失混淆。 */
+  const serverUnreadTotal = ref<number | null>(null)
+  const serverActiveTotal = ref<number | null>(null)
   const loading = ref(false)
   const loadingMore = ref(false)
   const error = ref('')
@@ -113,7 +62,7 @@ export function useTaskCenter(options: UseTaskCenterOptions) {
   const nextOffset = ref(0)
   /** 最后一次成功覆盖到的页码（请求使用 page/page_size，后端据此返回 has_more） */
   const currentPage = ref(0)
-  /** 任务列表的状态筛选（服务端筛选）；未读计数始终是全局的 */
+  /** 任务列表的状态筛选（服务端筛选）；未读/活跃计数始终是全局的 */
   const statusFilter = ref<TaskStatus | ''>('')
   const paused = ref(false)
   const notifyPermission = ref<NotificationPermission | 'unsupported'>(
@@ -124,57 +73,21 @@ export function useTaskCenter(options: UseTaskCenterOptions) {
   let timer: ReturnType<typeof setInterval> | null = null
   let requestSeq = 0
   let active = false
+  /** 仅用于判断“本次轮询是否刚完成”，以发送浏览器通知；不作为任务真值。 */
   const knownStatuses = new Map<number, TaskStatus>()
   const notifiedIds = new Set<number>()
 
-  const unreadIdSet = computed(() => new Set(unreadRecords.value.map(record => record.id)))
-  const activeCount = computed(() => items.value.filter(task => isActiveStatus(task.status)).length)
+  const activeCount = computed(() => {
+    if (serverActiveTotal.value !== null) return serverActiveTotal.value
+    return items.value.filter(task => isActiveTask(task.status)).length
+  })
   const unreadCount = computed(() => {
-    const ids = new Set<number>(unreadIdSet.value)
-    for (const task of items.value) {
-      if (task.is_read === false) ids.add(task.id)
-    }
-    // 后端可能统计到 limit 之外的历史未读；保留该计数作为下界，且与本地合并去重。
-    return Math.max(ids.size, serverUnreadTotal.value)
+    if (serverUnreadTotal.value !== null) return serverUnreadTotal.value
+    return items.value.filter(task => isTaskUnread(task)).length
   })
 
   function isUnread(task: WorkspaceTask): boolean {
-    return unreadIdSet.value.has(task.id) || task.is_read === false
-  }
-
-  function persistRecords(next: TaskUnreadRecord[]) {
-    if (!storage || !storageKey.value) return
-    try {
-      storage.setItem(storageKey.value, JSON.stringify({ version: 1, entries: next.slice(0, TASK_UNREAD_LIMIT) }))
-    } catch { /* 隐私模式或配额不足时仍保留内存态，不阻断轮询 */ }
-  }
-
-  function commitRecords(next: TaskUnreadRecord[]) {
-    const trimmed = next.slice(0, TASK_UNREAD_LIMIT)
-    if (sameRecords(trimmed, unreadRecords.value)) return
-    unreadRecords.value = trimmed
-    persistRecords(trimmed)
-  }
-
-  function makeRecord(task: WorkspaceTask, now: number): TaskUnreadRecord {
-    return {
-      id: task.id,
-      title: String(task.title || '诊断任务').slice(0, 500),
-      status: task.status === 'failed' ? 'failed' : 'completed',
-      updatedAt: String(task.updated_at || task.completed_at || ''),
-      recordedAt: now,
-    }
-  }
-
-  function upsertRecord(list: TaskUnreadRecord[], task: WorkspaceTask, now: number): TaskUnreadRecord[] {
-    if (!isTerminalUnreadStatus(task.status)) return list
-    const record = makeRecord(task, now)
-    return [record, ...list.filter(item => item.id !== task.id)].slice(0, TASK_UNREAD_LIMIT)
-  }
-
-  function removeRecord(id: number) {
-    if (!unreadRecords.value.some(item => item.id === id)) return
-    commitRecords(unreadRecords.value.filter(item => item.id !== id))
+    return isTaskUnread(task)
   }
 
   function clearTimer() {
@@ -202,38 +115,26 @@ export function useTaskCenter(options: UseTaskCenterOptions) {
       && Number.isFinite(Number(data.total))
   }
 
-  function updateServerUnread(raw: unknown) {
-    const reportedUnread = Number(raw)
-    serverUnreadTotal.value = Number.isFinite(reportedUnread) && reportedUnread > 0 ? Math.floor(reportedUnread) : 0
+  function updateServerCounts(data: any) {
+    const unread = parseServerCount(data?.unread_count)
+    if (unread !== null) serverUnreadTotal.value = unread
+    const active = parseServerCount(data?.active_count)
+    if (active !== null) serverActiveTotal.value = active
   }
 
-  /** 依据本轮实际看到的后端任务推进状态流转、本地未读与完成通知。 */
-  function applyTransitions(next: WorkspaceTask[], closed: boolean): TaskUnreadRecord[] {
-    let nextUnread = unreadRecords.value
-    const now = options.now?.() ?? Date.now()
+  /** 仅用于完成通知；未读真假始终由后端 is_read 决定。 */
+  function observeForNotification(next: WorkspaceTask[]) {
     for (const task of next) {
       const prev = knownStatuses.get(task.id)
-      const terminal = isTerminalUnreadStatus(task.status)
-      const justFinishedWhileClosed = terminal && closed && !!prev && isActiveStatus(prev) && prev !== task.status
-      if (terminal) {
-        // 关闭期间由活动态转入完成/失败必须落本地未读，即使后端已标记已读或省略 unread_count。
-        if (justFinishedWhileClosed || task.is_read === false) {
-          nextUnread = upsertRecord(nextUnread, task, now)
-        }
-      } else {
-        // 重试/重新排队或取消后，不再保留旧的终态未读。
-        nextUnread = nextUnread.filter(item => item.id !== task.id)
-      }
-      if (task.status === 'completed' && prev && prev !== 'completed' && task.is_read === false && !notifiedIds.has(task.id)) {
+      if (task.status === 'completed' && prev && prev !== 'completed' && isUnread(task) && !notifiedIds.has(task.id)) {
         notifiedIds.add(task.id)
         if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
           try { new Notification('诊断任务已完成', { body: task.title || '点击任务中心查看结果' }) } catch { /* 通知失败不影响任务状态 */ }
         }
       }
       if (prev === 'completed' && task.status !== 'completed') notifiedIds.delete(task.id)
-      knownStatuses.set(task.id, task.status)
+      knownStatuses.set(task.id, normalizeTaskStatus(task.status))
     }
-    return nextUnread
   }
 
   async function load(showErrorToast = false): Promise<void> {
@@ -250,10 +151,8 @@ export function useTaskCenter(options: UseTaskCenterOptions) {
       const res = await workspaceApi.listTasks(taskQueryParams(filter, 1))
       if (!active || token !== requestSeq || requestKey !== userKey.value || filter !== statusFilter.value) return
       const data = res.data
-      const freshMerged = mergePageById<WorkspaceTask>([], data?.items)
-      const fresh = freshMerged.items
-      const closed = !(options.isOpen?.() ?? false)
-      commitRecords(applyTransitions(fresh, closed))
+      const fresh = normalizeItems(data?.items)
+      const freshMerged = mergePageById<WorkspaceTask>([], fresh)
       const knownTotal = hasKnownTotal(data)
       const totalValue = normalizePageTotal(data?.total, Math.max(total.value, fresh.length))
       total.value = totalValue
@@ -283,7 +182,8 @@ export function useTaskCenter(options: UseTaskCenterOptions) {
           nextOffset: coverage, total: totalValue, received: freshMerged.received, loaded: merged.length,
         })
       }
-      updateServerUnread(data?.unread_count)
+      updateServerCounts(data)
+      observeForNotification(fresh)
     } catch (e: any) {
       if (!active || token !== requestSeq || requestKey !== userKey.value || filter !== statusFilter.value) return
       error.value = '任务加载失败：' + describeError(e)
@@ -311,8 +211,9 @@ export function useTaskCenter(options: UseTaskCenterOptions) {
       const res = await workspaceApi.listTasks(taskQueryParams(filter, nextPage))
       if (!active || token !== requestSeq || requestKey !== userKey.value || filter !== statusFilter.value) return
       const data = res.data
-      const pageMerged = mergePageById<WorkspaceTask>([], data?.items)
-      const merged = mergePageById<WorkspaceTask>(items.value, pageMerged.items)
+      const pageItems = normalizeItems(data?.items)
+      const pageMerged = mergePageById<WorkspaceTask>([], pageItems)
+      const merged = mergePageById<WorkspaceTask>(items.value, pageItems)
       items.value = merged.items
       currentPage.value = nextPage
       const totalValue = normalizePageTotal(data?.total, Math.max(total.value, merged.items.length))
@@ -330,9 +231,8 @@ export function useTaskCenter(options: UseTaskCenterOptions) {
           received: pageMerged.received, loaded: merged.items.length,
         })
         : false
-      const closed = !(options.isOpen?.() ?? false)
-      commitRecords(applyTransitions(pageMerged.items, closed))
-      updateServerUnread(data?.unread_count)
+      updateServerCounts(data)
+      observeForNotification(pageItems)
     } catch (e: any) {
       if (!active || token !== requestSeq || requestKey !== userKey.value || filter !== statusFilter.value) return
       loadMoreError.value = '加载更多失败：' + describeError(e)
@@ -412,29 +312,30 @@ export function useTaskCenter(options: UseTaskCenterOptions) {
     }
   }
 
+  /**
+   * 应用后端写操作返回的真实任务对象（仅由调用方在后端成功后调用）。
+   * 不创建任务、不推导状态；计数按前后差异调整，调用方随后 refresh 以后端全局计数为准。
+   */
   function applyUpdated(updated: WorkspaceTask) {
-    if (!updated || updated.id === undefined) { void load(false); return }
-    const previous = items.value.find(task => task.id === updated.id)
-    const previousWasUnread = previous?.is_read === false
-    const merged: WorkspaceTask = { ...(previous || {}), ...updated } as WorkspaceTask
-    items.value = items.value.map(task => task.id === updated.id ? { ...task, ...updated } : task)
+    const normalized = normalizeTask(updated)
+    if (!normalized) { void load(false); return }
+    const previous = items.value.find(task => task.id === normalized.id)
+    const merged: WorkspaceTask = { ...(previous || {}), ...normalized } as WorkspaceTask
+    items.value = items.value.map(task => task.id === normalized.id ? { ...task, ...normalized } : task)
 
-    if (previousWasUnread && merged.is_read === true) {
-      serverUnreadTotal.value = Math.max(0, serverUnreadTotal.value - 1)
-    } else if (!previousWasUnread && merged.is_read === false) {
-      serverUnreadTotal.value += 1
+    if (previous) {
+      if (serverUnreadTotal.value !== null) {
+        const before = isTaskUnread(previous)
+        const after = isTaskUnread(merged)
+        if (before !== after) serverUnreadTotal.value = Math.max(0, serverUnreadTotal.value + (after ? 1 : -1))
+      }
+      if (serverActiveTotal.value !== null) {
+        const before = isActiveTask(previous.status)
+        const after = isActiveTask(merged.status)
+        if (before !== after) serverActiveTotal.value = Math.max(0, serverActiveTotal.value + (after ? 1 : -1))
+      }
     }
-
-    if (isActiveStatus(merged.status) || merged.status === 'cancelled') {
-      removeRecord(merged.id)
-    }
-    if (merged.is_read === true) {
-      removeRecord(merged.id)
-    } else if (merged.is_read === false && isTerminalUnreadStatus(merged.status)) {
-      const now = options.now?.() ?? Date.now()
-      commitRecords(upsertRecord(unreadRecords.value, merged, now))
-    }
-    if (merged.status) knownStatuses.set(merged.id, merged.status)
+    knownStatuses.set(merged.id, normalizeTaskStatus(merged.status))
   }
 
   watch(userKey, () => {
@@ -443,7 +344,8 @@ export function useTaskCenter(options: UseTaskCenterOptions) {
     notifiedIds.clear()
     items.value = []
     total.value = 0
-    serverUnreadTotal.value = 0
+    serverUnreadTotal.value = null
+    serverActiveTotal.value = null
     loading.value = false
     loadingMore.value = false
     loadMoreError.value = ''
@@ -452,7 +354,6 @@ export function useTaskCenter(options: UseTaskCenterOptions) {
     currentPage.value = 0
     statusFilter.value = ''
     error.value = ''
-    unreadRecords.value = readStoredRecords(storage, storageKey.value)
     if (active && hasUserKey(userKey.value)) void load(false)
   })
 
@@ -461,8 +362,8 @@ export function useTaskCenter(options: UseTaskCenterOptions) {
   return {
     items, total, unreadCount, activeCount, loading, error, paused,
     loadingMore, loadMoreError, hasMore, statusFilter, loadMore, setStatusFilter,
-    notifyPermission, notifySupport, unreadRecords, storageKey,
+    notifyPermission, notifySupport,
     start, stop, refresh, onOpen, togglePause, enableNotify, applyUpdated,
-    isUnread, removeRecord, hasUserKey,
+    isUnread, hasUserKey,
   }
 }
