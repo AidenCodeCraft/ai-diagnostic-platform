@@ -3,12 +3,12 @@
     <div class="page-head">
       <div>
         <h2 class="page-title">失败归因工作台</h2>
-        <p class="page-hint">对照标准答案、实际回答、命中知识与模型版本；先归因，再修复并记录针对失败样本的重跑。</p>
       </div>
     </div>
 
     <div class="failure-toolbar">
-      <el-input v-model="filters.run_id" placeholder="回归 Run ID" clearable style="width: 240px" @keyup.enter="applyFilters" />
+      <el-input v-model="filters.run_id" placeholder="回归 Run ID" clearable style="width: 240px"
+        @keyup.enter="applyFilters" />
       <el-select v-model="filters.stage" placeholder="失败阶段" clearable style="width: 140px" @change="applyFilters">
         <el-option label="检索阶段" value="retrieval" />
         <el-option label="生成阶段" value="generation" />
@@ -44,7 +44,8 @@
         </el-table-column>
         <el-table-column label="阶段" width="92">
           <template #default="{ row }">
-            <el-tag size="small" :type="row.stage === 'retrieval' ? 'warning' : 'info'">{{ stageLabel(row.stage) }}</el-tag>
+            <el-tag size="small" :type="row.stage === 'retrieval' ? 'warning' : 'info'">{{ stageLabel(row.stage)
+            }}</el-tag>
           </template>
         </el-table-column>
         <el-table-column prop="question" label="问题" min-width="220" show-overflow-tooltip>
@@ -52,7 +53,9 @@
         </el-table-column>
         <el-table-column label="归因" width="140">
           <template #default="{ row }">
-            <el-tag v-if="row.cause_code" size="small" :type="row.cause_code === 'service_error' ? 'warning' : 'danger'">{{ causeLabel(row.cause_code) }}</el-tag>
+            <el-tag v-if="row.cause_code" size="small"
+              :type="row.cause_code === 'service_error' ? 'warning' : 'danger'">{{ causeLabel(row.cause_code)
+              }}</el-tag>
             <span v-else class="muted">待归因</span>
           </template>
         </el-table-column>
@@ -72,9 +75,9 @@
       </el-table>
       <div v-if="!loading && items.length === 0" class="empty-hint">当前筛选暂无回归失败样本。若刚完成回归，请点击刷新从回归记录回填。</div>
       <div class="conv-pager">
-        <el-pagination background layout="slot, prev, pager, next, sizes" :total="total"
-          :page-size="filters.page_size" :page-sizes="[10, 20, 50]" :current-page="filters.page"
-          @size-change="onSizeChange" @current-change="onPageChange">
+        <el-pagination background layout="slot, prev, pager, next, sizes" :total="total" :page-size="filters.page_size"
+          :page-sizes="[10, 20, 50]" :current-page="filters.page" @size-change="onSizeChange"
+          @current-change="onPageChange">
           <span class="pager-total">共 {{ total }} 条</span>
         </el-pagination>
       </div>
@@ -96,19 +99,29 @@
           <div><span>提示词版本</span><b>{{ detail.prompt_version || detail.trace?.prompt_version || '—' }}</b></div>
           <div><span>Trace</span><b>{{ detail.trace_id || detail.trace?.id || '—' }}</b></div>
         </div>
-        <div class="question-line"><span>问题</span><p>{{ detail.question || detail.sample?.question || '—' }}</p></div>
+        <div class="question-line"><span>问题</span>
+          <p>{{ detail.question || detail.sample?.question || '—' }}</p>
+        </div>
 
         <h4 class="section-title">标准答案 vs 实际回答</h4>
         <p class="diff-legend"><i class="legend-changed"></i> 高亮为差异内容；仅展示文本差异，不包含思考过程。</p>
         <div class="compare-grid">
           <div class="compare-pane">
-            <div class="pane-head">标准答案 <small>{{ detail.expected_answer || detail.sample?.expected_answer ? '' : '（未配置标准答案）' }}</small></div>
-            <p class="compare-text"><template v-for="(part, idx) in diff.expected" :key="'e' + idx"><mark v-if="part.changed" class="diff-changed">{{ part.text }}</mark><span v-else>{{ part.text }}</span></template><span v-if="!diff.expected.length" class="muted">—</span></p>
-            <div class="expected-note">期望结论：{{ detail.expected_conclusion || detail.sample?.expected_conclusion || '—' }} · 失败详情期望：{{ detail.expected || '—' }}</div>
+            <div class="pane-head">标准答案 <small>{{ detail.expected_answer || detail.sample?.expected_answer ? '' :
+              '（未配置标准答案）' }}</small></div>
+            <p class="compare-text"><template v-for="(part, idx) in diff.expected" :key="'e' + idx"><mark
+                  v-if="part.changed" class="diff-changed">{{ part.text }}</mark><span v-else>{{ part.text
+                  }}</span></template><span v-if="!diff.expected.length" class="muted">—</span></p>
+            <div class="expected-note">期望结论：{{ detail.expected_conclusion || detail.sample?.expected_conclusion || '—'
+            }} ·
+              失败详情期望：{{ detail.expected || '—' }}</div>
           </div>
           <div class="compare-pane">
-            <div class="pane-head">实际回答 <small>{{ detail.actual_conclusion || detail.trace?.conclusion ? '结论：' + (detail.actual_conclusion || detail.trace?.conclusion) : '' }}</small></div>
-            <p class="compare-text"><template v-for="(part, idx) in diff.actual" :key="'a' + idx"><mark v-if="part.changed" class="diff-changed">{{ part.text }}</mark><span v-else>{{ part.text }}</span></template><span v-if="!diff.actual.length" class="muted">—</span></p>
+            <div class="pane-head">实际回答 <small>{{ detail.actual_conclusion || detail.trace?.conclusion ? '结论：' +
+              (detail.actual_conclusion || detail.trace?.conclusion) : '' }}</small></div>
+            <p class="compare-text"><template v-for="(part, idx) in diff.actual" :key="'a' + idx"><mark
+                  v-if="part.changed" class="diff-changed">{{ part.text }}</mark><span v-else>{{ part.text
+                  }}</span></template><span v-if="!diff.actual.length" class="muted">—</span></p>
           </div>
         </div>
 
@@ -116,7 +129,8 @@
         <div v-if="knowledgeHits.length" class="knowledge-hits">
           <div v-for="(hit, idx) in knowledgeHits" :key="idx" class="hit-card">
             <b>#{{ idx + 1 }} {{ hit.title || hit.doc_title || ('文档 #' + (hit.doc_id ?? '—')) }}</b>
-            <span v-if="hit.section || hit.section_title" class="hit-section">{{ hit.section || hit.section_title }}</span>
+            <span v-if="hit.section || hit.section_title" class="hit-section">{{ hit.section || hit.section_title
+            }}</span>
             <span v-if="hit.score != null" class="hit-score">score {{ Number(hit.score).toFixed(3) }}</span>
             <p v-if="hit.text || hit.content">{{ hit.text || hit.content }}</p>
           </div>
@@ -137,7 +151,8 @@
               </el-select>
             </el-form-item>
             <el-form-item label="负责人用户 ID（可选）">
-              <el-input-number v-model="form.assigned_to" :min="1" :max="2147483647" :value-on-clear="null" controls-position="right" />
+              <el-input-number v-model="form.assigned_to" :min="1" :max="2147483647" :value-on-clear="null"
+                controls-position="right" />
             </el-form-item>
           </div>
           <el-form-item label="归因说明">
@@ -149,7 +164,8 @@
             <el-button :disabled="saving" @click="detailVisible = false">关闭</el-button>
             <el-button type="warning" plain :loading="rerunning" @click="rerunSingle">只重跑本失败项</el-button>
           </div>
-          <p v-if="rerunSummary" class="rerun-link" :class="{ 'rerun-executed': rerunSummary.executed }">{{ rerunSummary.text }}</p>
+          <p v-if="rerunSummary" class="rerun-link" :class="{ 'rerun-executed': rerunSummary.executed }">{{
+            rerunSummary.text }}</p>
           <p v-if="rerunLimitation" class="rerun-limitation">{{ rerunLimitation }}</p>
         </el-form>
       </div>
@@ -443,47 +459,297 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.failure-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 12px; }
-.failure-summary { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; margin-bottom: 12px; padding: 10px 14px; border-radius: 8px; background: var(--chat-popup-bg); border: 1px solid var(--chat-popup-border); font-size: 13px; color: var(--chat-layout-text); }
-.failure-summary b { font-variant-numeric: tabular-nums; }
-.failure-boundary { flex: 1 1 320px; color: #b88230; font-size: 12px; line-height: 1.5; }
-.table-wrap { background: var(--chat-popup-bg); border: 1px solid var(--chat-popup-border); border-radius: 10px; padding: 12px; overflow-x: auto; }
-.conv-pager { display: flex; justify-content: flex-end; margin-top: 12px; }
-.pager-total { margin-right: 10px; color: var(--chat-sidebar-section, #909399); font-size: 13px; }
-.muted { color: #909399; }
-.detail-loading, .empty-block { padding: 24px 12px; text-align: center; color: #909399; font-size: 13px; }
-.detail-error { padding: 12px; border-radius: 6px; background: #fef0f0; color: #f56c6c; }
-.failure-detail { display: flex; flex-direction: column; gap: 10px; }
-.meta-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; padding: 12px; border-radius: 8px; background: var(--adm-page-bg, #f5f7fa); }
-.meta-grid > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.meta-grid span { font-size: 12px; color: #909399; }
-.meta-grid b { font-size: 13px; color: var(--chat-layout-text, #303133); overflow-wrap: anywhere; font-weight: 500; }
-.question-line { display: flex; gap: 12px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--chat-popup-border); }
-.question-line span { flex: 0 0 42px; font-size: 12px; color: #909399; padding-top: 2px; }
-.question-line p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; color: var(--chat-layout-text, #303133); }
-.section-title { margin: 10px 0 0; font-size: 14px; color: var(--chat-layout-text, #303133); }
-.diff-legend { margin: 0; font-size: 12px; color: #909399; }
-.legend-changed { display: inline-block; width: 10px; height: 10px; margin-right: 4px; border-radius: 2px; background: #fde2e2; border: 1px solid #f56c6c; vertical-align: -1px; }
-.compare-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.compare-pane { min-width: 0; border: 1px solid var(--chat-popup-border); border-radius: 8px; overflow: hidden; }
-.pane-head { padding: 8px 10px; font-size: 13px; font-weight: 600; background: var(--adm-page-bg, #f5f7fa); color: var(--chat-layout-text, #303133); }
-.pane-head small { display: block; margin-top: 2px; font-size: 12px; font-weight: 400; color: #909399; }
-.compare-text { margin: 0; padding: 10px; min-height: 90px; max-height: 260px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; line-height: 1.7; color: var(--chat-layout-text, #303133); }
-.diff-changed { padding: 0 1px; border-radius: 2px; background: #fde2e2; color: #c45656; }
-.expected-note { padding: 8px 10px; border-top: 1px dashed var(--chat-popup-border); font-size: 12px; line-height: 1.5; color: #909399; overflow-wrap: anywhere; }
-.knowledge-hits { display: flex; flex-direction: column; gap: 8px; }
-.hit-card { padding: 10px; border: 1px solid var(--chat-popup-border); border-radius: 8px; font-size: 13px; line-height: 1.6; }
-.hit-card b { color: var(--chat-layout-text, #303133); }
-.hit-section { margin-left: 8px; color: #606266; }
-.hit-score { margin-left: 8px; color: #409eff; font-variant-numeric: tabular-nums; }
-.hit-card p { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--chat-sidebar-nav-text, #606266); max-height: 160px; overflow: auto; }
-.attribution-form { padding: 12px; border: 1px solid var(--chat-popup-border); border-radius: 8px; }
-.form-row { display: flex; flex-wrap: wrap; gap: 0 16px; }
-.form-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.rerun-link { margin: 10px 0 0; font-size: 12px; color: #b88230; overflow-wrap: anywhere; }
-.rerun-link.rerun-executed { color: #529b2e; }
-.rerun-limitation { margin: 4px 0 0; font-size: 12px; line-height: 1.5; color: #909399; overflow-wrap: anywhere; }
+.failure-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.failure-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  align-items: center;
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: var(--chat-popup-bg);
+  border: 1px solid var(--chat-popup-border);
+  font-size: 13px;
+  color: var(--chat-layout-text);
+}
+
+.failure-summary b {
+  font-variant-numeric: tabular-nums;
+}
+
+.failure-boundary {
+  flex: 1 1 320px;
+  color: #b88230;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.table-wrap {
+  background: var(--chat-popup-bg);
+  border: 1px solid var(--chat-popup-border);
+  border-radius: 10px;
+  padding: 12px;
+  overflow-x: auto;
+}
+
+.conv-pager {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+
+.pager-total {
+  margin-right: 10px;
+  color: var(--chat-sidebar-section, #909399);
+  font-size: 13px;
+}
+
+.muted {
+  color: #909399;
+}
+
+.detail-loading,
+.empty-block {
+  padding: 24px 12px;
+  text-align: center;
+  color: #909399;
+  font-size: 13px;
+}
+
+.detail-error {
+  padding: 12px;
+  border-radius: 6px;
+  background: #fef0f0;
+  color: #f56c6c;
+}
+
+.failure-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.meta-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 14px;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--adm-page-bg, #f5f7fa);
+}
+
+.meta-grid>div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.meta-grid span {
+  font-size: 12px;
+  color: #909399;
+}
+
+.meta-grid b {
+  font-size: 13px;
+  color: var(--chat-layout-text, #303133);
+  overflow-wrap: anywhere;
+  font-weight: 500;
+}
+
+.question-line {
+  display: flex;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--chat-popup-border);
+}
+
+.question-line span {
+  flex: 0 0 42px;
+  font-size: 12px;
+  color: #909399;
+  padding-top: 2px;
+}
+
+.question-line p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+  color: var(--chat-layout-text, #303133);
+}
+
+.section-title {
+  margin: 10px 0 0;
+  font-size: 14px;
+  color: var(--chat-layout-text, #303133);
+}
+
+.diff-legend {
+  margin: 0;
+  font-size: 12px;
+  color: #909399;
+}
+
+.legend-changed {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 4px;
+  border-radius: 2px;
+  background: #fde2e2;
+  border: 1px solid #f56c6c;
+  vertical-align: -1px;
+}
+
+.compare-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.compare-pane {
+  min-width: 0;
+  border: 1px solid var(--chat-popup-border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.pane-head {
+  padding: 8px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  background: var(--adm-page-bg, #f5f7fa);
+  color: var(--chat-layout-text, #303133);
+}
+
+.pane-head small {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 400;
+  color: #909399;
+}
+
+.compare-text {
+  margin: 0;
+  padding: 10px;
+  min-height: 90px;
+  max-height: 260px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--chat-layout-text, #303133);
+}
+
+.diff-changed {
+  padding: 0 1px;
+  border-radius: 2px;
+  background: #fde2e2;
+  color: #c45656;
+}
+
+.expected-note {
+  padding: 8px 10px;
+  border-top: 1px dashed var(--chat-popup-border);
+  font-size: 12px;
+  line-height: 1.5;
+  color: #909399;
+  overflow-wrap: anywhere;
+}
+
+.knowledge-hits {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hit-card {
+  padding: 10px;
+  border: 1px solid var(--chat-popup-border);
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.hit-card b {
+  color: var(--chat-layout-text, #303133);
+}
+
+.hit-section {
+  margin-left: 8px;
+  color: #606266;
+}
+
+.hit-score {
+  margin-left: 8px;
+  color: #409eff;
+  font-variant-numeric: tabular-nums;
+}
+
+.hit-card p {
+  margin: 6px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--chat-sidebar-nav-text, #606266);
+  max-height: 160px;
+  overflow: auto;
+}
+
+.attribution-form {
+  padding: 12px;
+  border: 1px solid var(--chat-popup-border);
+  border-radius: 8px;
+}
+
+.form-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 16px;
+}
+
+.form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.rerun-link {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: #b88230;
+  overflow-wrap: anywhere;
+}
+
+.rerun-link.rerun-executed {
+  color: #529b2e;
+}
+
+.rerun-limitation {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #909399;
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 700px) {
-  .compare-grid, .meta-grid { grid-template-columns: 1fr; }
+
+  .compare-grid,
+  .meta-grid {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

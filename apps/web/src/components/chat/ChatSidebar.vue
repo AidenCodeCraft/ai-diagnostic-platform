@@ -9,7 +9,8 @@
             <path d="m21 21-4.35-4.35" />
           </svg>
         </button>
-        <button class="sidebar-icon-btn" :title="collapsed ? '展开侧栏' : '收起侧栏'" @click="$emit('update:collapsed', !collapsed)">
+        <button class="sidebar-icon-btn" :title="collapsed ? '展开侧栏' : '收起侧栏'"
+          @click="$emit('update:collapsed', !collapsed)">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
             stroke-linecap="round" stroke-linejoin="round">
             <rect x="3" y="3" width="18" height="18" rx="2" />
@@ -21,15 +22,13 @@
       <!-- 搜索框 -->
       <div v-show="!collapsed && showSearch" class="sidebar-search">
         <div class="search-input-wrap">
-          <svg class="search-input-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
-          <input
-            ref="searchInputRef"
-            v-model="searchQuery"
-            class="search-input"
-            placeholder="搜索对话..."
-            @input="$emit('searchChats', ($event.target as HTMLInputElement).value)"
-            @keydown.escape="closeSearch"
-          />
+          <svg class="search-input-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            stroke-width="2">
+            <circle cx="11" cy="11" r="8" />
+            <path d="m21 21-4.35-4.35" />
+          </svg>
+          <input ref="searchInputRef" v-model="searchQuery" class="search-input" placeholder="搜索对话..."
+            @input="$emit('searchChats', ($event.target as HTMLInputElement).value)" @keydown.escape="closeSearch" />
           <button v-if="searchQuery" class="search-clear" @click="clearSearch">&times;</button>
         </div>
       </div>
@@ -52,8 +51,9 @@
         </div>
         <div v-if="isAdmin" class="nav-item admin-entry" @click="$emit('navigate', '/admin')">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="12" cy="12" r="3"/>
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+            <circle cx="12" cy="12" r="3" />
+            <path
+              d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
           </svg><span>后台管理</span>
         </div>
       </div>
@@ -61,25 +61,11 @@
       <div class="sidebar-history" v-show="!collapsed">
         <template v-for="group in displayGroups" :key="group.label">
           <div class="history-group-title">{{ group.label }}</div>
-          <div
-            v-for="chat in group.chats"
-            :key="chat.id"
-            class="history-item"
-            :class="{ active: chat.id === activeChatId }"
-            @click="$emit('selectChat', chat.id)"
-          >
-            <input
-              v-if="renamingId === chat.id"
-              :ref="setRenameRef"
-              v-model="renameText"
-              class="rename-input"
-              maxlength="200"
-              @click.stop
-              @dblclick.stop
-              @keydown.enter.prevent="commitRename"
-              @keydown.esc.prevent="cancelRename"
-              @blur="commitRename"
-            />
+          <div v-for="chat in group.chats" :key="chat.id" class="history-item"
+            :class="{ active: chat.id === activeChatId }" @click="$emit('selectChat', chat.id)">
+            <input v-if="renamingId === chat.id" :ref="setRenameRef" v-model="renameText" class="rename-input"
+              maxlength="200" @click.stop @dblclick.stop @keydown.enter.prevent="commitRename"
+              @keydown.esc.prevent="cancelRename" @blur="commitRename" />
             <span v-else class="history-title">{{ chat.title }}</span>
             <span v-if="sendingIds && sendingIds.includes(chat.id)" class="streaming-badge" title="回答生成中">
               <span class="streaming-dot" />回答中
@@ -93,7 +79,6 @@
             </button>
           </div>
         </template>
-        <div v-if="chats.length === 0" class="empty-hint">暂无对话记录</div>
       </div>
 
       <div class="sidebar-user" v-show="!collapsed" @click="$emit('toggleUserMenu')">
@@ -434,8 +419,15 @@ function closeSearch() {
 }
 
 @keyframes streamingPulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.3; }
+
+  0%,
+  100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.3;
+  }
 }
 
 .history-more-btn {

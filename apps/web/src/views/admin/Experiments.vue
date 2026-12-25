@@ -3,7 +3,6 @@
     <div class="page-head">
       <div>
         <h2 class="page-title">模型实验台</h2>
-        <p class="page-hint">对同一批黄金样本并行比较候选模型/提示词版本的质量、失败率、P95 延迟与成本；门禁不通过时不建议扩大到线上流量。</p>
       </div>
       <div class="head-actions">
         <el-button :loading="loading" @click="loadExperiments">刷新</el-button>
@@ -11,10 +10,12 @@
       </div>
     </div>
 
-    <p v-if="adoptionState && adoptionState.traffic?.available !== true" class="page-env-banner" role="status" data-testid="traffic-global-off">
+    <p v-if="adoptionState && adoptionState.traffic?.available !== true" class="page-env-banner" role="status"
+      data-testid="traffic-global-off">
       线上自动分流未开启，仍可离线实验。
       <template v-if="adoptionState.traffic?.reason">后端说明：{{ adoptionState.traffic.reason }}</template>
-      <template v-else>需由后端配置 {{ adoptionState.traffic?.env_switch || 'EXPERIMENT_TRAFFIC_ENABLED' }}=true 后才可启用。</template>
+      <template v-else>需由后端配置 {{ adoptionState.traffic?.env_switch || 'EXPERIMENT_TRAFFIC_ENABLED' }}=true
+        后才可启用。</template>
     </p>
 
     <section class="routing-panel" data-testid="routing-panel" aria-label="默认聊天模型路由">
@@ -24,15 +25,19 @@
           <p class="routing-sub">实验胜者需显式采纳后才会成为默认聊天路由；采纳或回滚只改变默认聊天路由，不会自动开始或停止线上实验分流。</p>
         </div>
         <div class="routing-actions">
-          <el-button size="small" :loading="adoptionLoading" data-testid="adoption-refresh" @click="loadAdoption">刷新路由状态</el-button>
+          <el-button size="small" :loading="adoptionLoading" data-testid="adoption-refresh"
+            @click="loadAdoption">刷新路由状态</el-button>
           <el-button v-if="adoptionState?.active && adoptionState.rollback?.available" size="small" type="warning" plain
-            data-testid="rollback-adoption" :loading="rollbackLoading" :disabled="rollbackLoading || adopting || adoptionLoading"
+            data-testid="rollback-adoption" :loading="rollbackLoading"
+            :disabled="rollbackLoading || adopting || adoptionLoading"
             @click="rollbackDefaultRoute">一键回滚默认路由</el-button>
         </div>
       </div>
-      <div v-if="adoptionLoading && !adoptionState" class="empty-hint" data-testid="adoption-loading">正在加载当前默认模型路由…</div>
+      <div v-if="adoptionLoading && !adoptionState" class="empty-hint" data-testid="adoption-loading">正在加载当前默认模型路由…
+      </div>
       <div v-else-if="adoptionError && !adoptionState" class="error-box" role="alert" data-testid="adoption-error">
-        {{ adoptionError }} <el-button link type="primary" data-testid="adoption-retry" @click="loadAdoption">重试</el-button>
+        {{ adoptionError }} <el-button link type="primary" data-testid="adoption-retry"
+          @click="loadAdoption">重试</el-button>
       </div>
       <template v-else-if="adoptionState">
         <p v-if="adoptionError" class="routing-stale-warning" role="status" data-testid="adoption-stale">
@@ -45,11 +50,14 @@
           </div>
           <div class="routing-item">
             <span>默认聊天路由模型</span>
-            <b data-testid="adoption-active-model">{{ adoptionState.active.provider || '自动路由' }} / {{ adoptionState.active.model }}<template v-if="adoptionState.active.prompt_version"> · prompt {{ adoptionState.active.prompt_version }}</template></b>
+            <b data-testid="adoption-active-model">{{ adoptionState.active.provider || '自动路由' }} / {{
+              adoptionState.active.model }}<template v-if="adoptionState.active.prompt_version"> · prompt {{
+                adoptionState.active.prompt_version }}</template></b>
           </div>
           <div class="routing-item">
             <span>来源实验</span>
-            <b data-testid="adoption-active-source">{{ adoptionState.active.experiment_name }}（#{{ adoptionState.active.experiment_id }} · 变体 #{{ adoptionState.active.variant_id }}）</b>
+            <b data-testid="adoption-active-source">{{ adoptionState.active.experiment_name }}（#{{
+              adoptionState.active.experiment_id }} · 变体 #{{ adoptionState.active.variant_id }}）</b>
           </div>
           <div class="routing-item">
             <span>采用时间</span>
@@ -62,15 +70,20 @@
         </div>
         <p v-else class="routing-empty" data-testid="adoption-empty">尚未采纳实验胜者；当前默认聊天路由沿用系统原默认模型。</p>
         <p v-if="adoptionState.active?.note" class="routing-note">采纳备注：{{ adoptionState.active.note }}</p>
-        <p v-if="adoptionState.active ? adoptionState.rollback?.available : false" class="routing-rollback-hint" data-testid="rollback-target">
+        <p v-if="adoptionState.active ? adoptionState.rollback?.available : false" class="routing-rollback-hint"
+          data-testid="rollback-target">
           可回滚到：{{ rollbackTargetText }}
         </p>
         <details v-if="adoptionState.history?.length" class="routing-history">
           <summary>采用审计记录（{{ adoptionState.history.length }}）</summary>
           <ul>
             <li v-for="row in adoptionState.history.slice(0, 8)" :key="row.adoption_id">
-              <b>版本 v{{ row.adoption_id }}</b> · {{ adoptionStatusLabel(row.status) }} · {{ row.provider || '自动路由' }} / {{ row.model }} ·
-              {{ row.experiment_name }}（#{{ row.experiment_id }}）· {{ formatTime(row.adopted_at) }}<span v-if="row.ended_at"> → 结束于 {{ formatTime(row.ended_at) }}</span>
+              <b>版本 v{{ row.adoption_id }}</b> · {{ adoptionStatusLabel(row.status) }} · {{ row.provider || '自动路由' }} /
+              {{
+                row.model }} ·
+              {{ row.experiment_name }}（#{{ row.experiment_id }}）· {{ formatTime(row.adopted_at) }}<span
+                v-if="row.ended_at">
+                → 结束于 {{ formatTime(row.ended_at) }}</span>
             </li>
           </ul>
         </details>
@@ -81,7 +94,8 @@
       <section class="experiment-list-panel">
         <div class="panel-head">
           <h3>实验记录</h3>
-          <el-select v-model="statusFilter" placeholder="全部状态" clearable size="small" style="width: 140px" @change="loadExperiments">
+          <el-select v-model="statusFilter" placeholder="全部状态" clearable size="small" style="width: 140px"
+            @change="loadExperiments">
             <el-option label="待运行" value="pending" />
             <el-option label="已完成" value="completed" />
             <el-option label="失败" value="failed" />
@@ -133,19 +147,24 @@
             <div class="detail-actions">
               <el-button v-if="detail.status === 'pending' || detail.status === 'failed'" type="primary"
                 :loading="running" @click="runSelected">运行评测（{{ detail.total_samples }} 条）</el-button>
-              <el-button v-if="detail.status === 'completed'" data-testid="adopt-winner" :type="isAdoptedWinner ? 'success' : 'primary'" plain
-                :disabled="!canAdoptWinner || isAdoptedWinner" :loading="adopting" @click="adoptWinner">
+              <el-button v-if="detail.status === 'completed'" data-testid="adopt-winner"
+                :type="isAdoptedWinner ? 'success' : 'primary'" plain :disabled="!canAdoptWinner || isAdoptedWinner"
+                :loading="adopting" @click="adoptWinner">
                 {{ isAdoptedWinner ? '已是默认聊天路由' : '采纳胜者为默认路由' }}
               </el-button>
-              <el-button v-if="detail.status === 'completed'" data-testid="traffic-toggle" :type="detail.traffic_enabled ? 'warning' : 'success'"
+              <el-button v-if="detail.status === 'completed'" data-testid="traffic-toggle"
+                :type="detail.traffic_enabled ? 'warning' : 'success'"
                 :disabled="!detail.traffic_enabled && !canEnableTraffic" :loading="togglingTraffic"
                 @click="toggleTraffic">{{ detail.traffic_enabled ? '停止实验流量' : '按比例启用实验流量' }}</el-button>
-              <el-button v-if="detail.status === 'pending' || detail.status === 'failed' || detail.status === 'completed'"
+              <el-button
+                v-if="detail.status === 'pending' || detail.status === 'failed' || detail.status === 'completed'"
                 type="danger" plain :loading="deleting" @click="removeSelected">删除</el-button>
             </div>
           </div>
-          <p v-if="detail.status === 'completed'" class="traffic-switch-note" data-testid="traffic-switch-note">{{ trafficSwitchNote }}</p>
-          <p v-if="detail.traffic_available !== true" class="traffic-env-off" role="status" data-testid="traffic-env-off">{{ trafficAvailabilityText }}</p>
+          <p v-if="detail.status === 'completed'" class="traffic-switch-note" data-testid="traffic-switch-note">{{
+            trafficSwitchNote }}</p>
+          <p v-if="detail.traffic_available !== true" class="traffic-env-off" role="status"
+            data-testid="traffic-env-off">{{ trafficAvailabilityText }}</p>
 
           <div class="meta-cards">
             <div><span>任务类型</span><b>{{ detail.scene_label || sceneLabel(detail.scene) }}</b></div>
@@ -155,27 +174,32 @@
             <div><span>门禁结论</span><b :class="gateClass(detail)">{{ gateText(detail) }}</b></div>
             <div>
               <span>当前流量</span>
-              <b class="traffic-status" :class="`traffic-${trafficStatus.tone}`" data-testid="traffic-status">{{ trafficStatus.label }}<template v-if="trafficStatus.detail">：{{ trafficStatus.detail }}</template></b>
+              <b class="traffic-status" :class="`traffic-${trafficStatus.tone}`" data-testid="traffic-status">{{
+                trafficStatus.label }}<template v-if="trafficStatus.detail">：{{ trafficStatus.detail }}</template></b>
             </div>
           </div>
           <p v-if="detail.traffic_note" class="traffic-note">{{ detail.traffic_note }}</p>
           <p v-if="detail.error_message" class="error-box">{{ detail.error_message }}</p>
 
-          <div v-if="detail.status === 'completed'" class="gate-panel" :class="{ fail: detail.gate_result?.passed === false }">
+          <div v-if="detail.status === 'completed'" class="gate-panel"
+            :class="{ fail: detail.gate_result?.passed === false }">
             <div class="gate-head">
               <b>质量与成本门禁</b>
               <span>{{ detail.gate_result?.reason || detail.gate_reason || '等待门禁评估' }}</span>
             </div>
             <div v-if="detail.gate_result?.checks?.length" class="gate-checks">
               <div v-for="check in detail.gate_result.checks" :key="check.key" class="gate-check" :class="check.status">
-                <span class="check-icon">{{ check.status === 'pass' ? '✓' : check.status === 'fail' ? '✕' : '—' }}</span>
+                <span class="check-icon">{{ check.status === 'pass' ? '✓' : check.status === 'fail' ? '✕' : '—'
+                }}</span>
                 <b>{{ check.label }}</b>
-                <span>实际 {{ formatMetric(check.actual) }} / 阈值 {{ check.op || '' }} {{ formatMetric(check.threshold) }}</span>
+                <span>实际 {{ formatMetric(check.actual) }} / 阈值 {{ check.op || '' }} {{ formatMetric(check.threshold)
+                }}</span>
                 <em>{{ check.status === 'pass' ? '达标' : check.status === 'fail' ? '未达标' : '数据不足' }}</em>
               </div>
             </div>
             <div v-if="detail.gate_result?.fallback_to_default" class="fallback-line">
-              未达门禁：建议回落到默认模型 {{ detail.gate_result.fallback?.provider || fallbackProvider }} / {{ detail.gate_result.fallback?.model || '默认模型' }}，不扩大实验流量。
+              未达门禁：建议回落到默认模型 {{ detail.gate_result.fallback?.provider || fallbackProvider }} / {{
+                detail.gate_result.fallback?.model || '默认模型' }}，不扩大实验流量。
             </div>
             <div v-else-if="detail.gate_result?.passed" class="pass-line">
               已达门禁，可按计划流量比例灰度；启用后由后端路由按会话/用户稳定分桶，随时可停止并回落默认模型。
@@ -193,17 +217,20 @@
               <el-table-column label="候选模型" min-width="180">
                 <template #default="{ row }">
                   <b>{{ row.label || row.model }}</b>
-                  <div class="row-sub">{{ row.provider || '自动路由' }} · {{ row.model }}<span v-if="row.prompt_version"> · prompt {{ row.prompt_version }}</span></div>
+                  <div class="row-sub">{{ row.provider || '自动路由' }} · {{ row.model }}<span v-if="row.prompt_version"> ·
+                      prompt {{ row.prompt_version }}</span></div>
                 </template>
               </el-table-column>
               <el-table-column label="状态" width="96">
-                <template #default="{ row }"><el-tag size="small" :type="statusTag(row.status)">{{ statusLabel(row.status) }}</el-tag></template>
+                <template #default="{ row }"><el-tag size="small" :type="statusTag(row.status)">{{
+                  statusLabel(row.status) }}</el-tag></template>
               </el-table-column>
               <el-table-column label="通过率" width="96">
                 <template #default="{ row }">{{ rateText(row.metrics?.pass_rate ?? variantPassRate(row)) }}</template>
               </el-table-column>
               <el-table-column label="通过/失败/错误" width="140">
-                <template #default="{ row }">{{ row.passed_count }} / {{ row.failed_count }} / {{ row.error_count }}</template>
+                <template #default="{ row }">{{ row.passed_count }} / {{ row.failed_count }} / {{ row.error_count
+                }}</template>
               </el-table-column>
               <el-table-column label="平均相似度" width="112">
                 <template #default="{ row }">{{ metricOrDash(row.metrics?.avg_similarity, 3) }}</template>
@@ -212,7 +239,8 @@
                 <template #default="{ row }">{{ msOrDash(row.metrics?.p95_latency_ms) }}</template>
               </el-table-column>
               <el-table-column label="平均延迟" width="112">
-                <template #default="{ row }">{{ msOrDash(row.metrics?.avg_latency_ms ?? row.avg_latency_ms) }}</template>
+                <template #default="{ row }">{{ msOrDash(row.metrics?.avg_latency_ms ?? row.avg_latency_ms)
+                }}</template>
               </el-table-column>
               <el-table-column label="Token / 估算成本" width="146">
                 <template #default="{ row }">
@@ -225,22 +253,32 @@
           <div v-if="bestVariantId" class="recommend-badge">推荐候选：{{ recommendationName }}</div>
 
           <h4 class="section-title">逐样本评测明细</h4>
-          <div v-if="!sortedVariants.some(v => (v.results || []).length)" class="empty-hint">运行实验后在这里查看每条样本的期望答案、实际回答与相似度。</div>
+          <div v-if="!sortedVariants.some(v => (v.results || []).length)" class="empty-hint">
+            运行实验后在这里查看每条样本的期望答案、实际回答与相似度。</div>
           <div v-else class="variant-results">
-            <details v-for="variant in sortedVariants" :key="variant.id" class="variant-result-block" :open="variant.id === bestVariantId">
-              <summary><b>{{ variant.label || variant.model }}</b> · {{ (variant.results || []).length }} 条样本 · 通过率 {{ rateText(variant.metrics?.pass_rate ?? variantPassRate(variant)) }}</summary>
+            <details v-for="variant in sortedVariants" :key="variant.id" class="variant-result-block"
+              :open="variant.id === bestVariantId">
+              <summary><b>{{ variant.label || variant.model }}</b> · {{ (variant.results || []).length }} 条样本 · 通过率 {{
+                rateText(variant.metrics?.pass_rate ?? variantPassRate(variant)) }}</summary>
               <p v-if="variant.error_message" class="error-box">{{ variant.error_message }}</p>
-              <div v-for="(result, idx) in variant.results || []" :key="idx" class="sample-result" :class="{ pass: result.passed === true, fail: result.passed === false, error: result.error }">
+              <div v-for="(result, idx) in variant.results || []" :key="idx" class="sample-result"
+                :class="{ pass: result.passed === true, fail: result.passed === false, error: result.error }">
                 <div class="sample-result-head">
                   <b>样本 #{{ result.sample_id ?? '—' }}</b>
-                  <span class="result-status">{{ result.error ? '调用错误' : result.passed === true ? '通过' : result.passed === false ? '未通过' : '待评估' }}</span>
+                  <span class="result-status">{{ result.error ? '调用错误' : result.passed === true ? '通过' : result.passed
+                    === false ?
+                    '未通过' : '待评估' }}</span>
                   <span>相似度 {{ metricOrDash(result.similarity, 3) }} · {{ msOrDash(result.latency_ms) }}</span>
                 </div>
                 <p class="sample-question">{{ result.question || '—' }}</p>
                 <div v-if="result.error" class="result-error">{{ result.error }}</div>
                 <div class="result-compare">
-                  <div><span>期望答案</span><pre>{{ result.expected_answer || '—' }}</pre></div>
-                  <div><span>实际回答</span><pre>{{ result.actual_answer || '（空回答）' }}</pre></div>
+                  <div><span>期望答案</span>
+                    <pre>{{ result.expected_answer || '—' }}</pre>
+                  </div>
+                  <div><span>实际回答</span>
+                    <pre>{{ result.actual_answer || '（空回答）' }}</pre>
+                  </div>
                 </div>
               </div>
             </details>
@@ -269,9 +307,12 @@
         <el-form-item label="候选模型（至少 1 个，可多选）">
           <el-select v-model="form.models" multiple filterable allow-create default-first-option
             placeholder="选择已配置模型，或输入模型标识后回车" style="width: 100%">
-            <el-option v-for="model in availableModels" :key="model.value" :label="model.label + (model.is_mock ? '（演示）' : '')" :value="model.value" />
+            <el-option v-for="model in availableModels" :key="model.value"
+              :label="model.label + (model.is_mock ? '（演示）' : '')" :value="model.value" />
           </el-select>
-          <div class="field-hint">同一请求只可选同一模型一次；比较提示词版本可创建不同实验或在变体 label 中区分（当前界面按模型对比）。默认模型：{{ defaultModelName || '未配置' }}。当前真实可用模型 {{ availableModels.length }} 个。</div>
+          <div class="field-hint">同一请求只可选同一模型一次；比较提示词版本可创建不同实验或在变体 label 中区分（当前界面按模型对比）。默认模型：{{ defaultModelName ||
+            '未配置'
+          }}。当前真实可用模型 {{ availableModels.length }} 个。</div>
         </el-form-item>
         <div class="form-grid-4">
           <el-form-item label="样本数（最多20）">
@@ -289,13 +330,16 @@
         </div>
         <div class="form-grid-3">
           <el-form-item label="P95 延迟上限 (ms，可选)">
-            <el-input-number v-model="form.maxP95LatencyMs" :min="1" :max="600000" :value-on-clear="null" controls-position="right" style="width: 100%" />
+            <el-input-number v-model="form.maxP95LatencyMs" :min="1" :max="600000" :value-on-clear="null"
+              controls-position="right" style="width: 100%" />
           </el-form-item>
           <el-form-item label="每样本成本上限 (¥，可选)">
-            <el-input-number v-model="form.maxCostPerSample" :min="0" :max="100000" :precision="4" :value-on-clear="null" controls-position="right" style="width: 100%" />
+            <el-input-number v-model="form.maxCostPerSample" :min="0" :max="100000" :precision="4"
+              :value-on-clear="null" controls-position="right" style="width: 100%" />
           </el-form-item>
           <el-form-item label="基线通过率 (%)（可选）">
-            <el-input-number v-model="form.baselinePassRate" :min="0" :max="100" :value-on-clear="null" controls-position="right" style="width: 100%" />
+            <el-input-number v-model="form.baselinePassRate" :min="0" :max="100" :value-on-clear="null"
+              controls-position="right" style="width: 100%" />
           </el-form-item>
         </div>
         <el-form-item label="计划启用时间（可选；否则仅在手动启用时记录）">
@@ -903,114 +947,718 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.experiments-page { display: flex; flex-direction: column; gap: 14px; }
-.page-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin-bottom: 0; }
-.head-actions { display: flex; gap: 8px; flex-shrink: 0; }
-.experiment-layout { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 16px; align-items: start; }
-.experiment-list-panel, .experiment-detail-panel { background: var(--chat-popup-bg); border: 1px solid var(--chat-popup-border); border-radius: 12px; padding: 14px; min-width: 0; }
-.experiment-detail-panel { min-height: 300px; }
-.panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
-.panel-head h3 { margin: 0; font-size: 15px; color: var(--chat-layout-text); }
-.experiment-cards { display: flex; flex-direction: column; gap: 8px; max-height: calc(100vh - 240px); overflow-y: auto; padding-right: 2px; }
-.experiment-card { text-align: left; border: 1px solid var(--chat-popup-border); border-radius: 10px; padding: 11px 12px; background: var(--adm-page-bg, #f8f9fb); cursor: pointer; display: flex; flex-direction: column; gap: 7px; color: inherit; transition: border-color .15s, box-shadow .15s, background .15s; }
-.experiment-card:hover { border-color: #409eff; }
-.experiment-card.active { border-color: #409eff; box-shadow: 0 0 0 2px rgba(64, 158, 255, .16); background: var(--chat-popup-bg); }
-.experiment-card:focus-visible { outline: 2px solid #409eff; outline-offset: 2px; }
-.card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
-.card-name { font-size: 14px; line-height: 1.4; color: var(--chat-layout-text); word-break: break-word; }
-.card-meta { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 12px; color: #909399; }
-.card-bottom { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
-.card-time { color: #909399; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.gate-badge { font-weight: 600; }
-.gate-badge.ok, .ok { color: #10b981; }
-.gate-badge.bad, .bad { color: #f56c6c; }
-.gate-badge.warn, .warn { color: #e6a23c; }
-.gate-badge.not-ready { color: #909399; }
-.empty-state { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 34px 12px; gap: 8px; color: var(--chat-sidebar-section, #909399); font-size: 13px; line-height: 1.6; }
-.empty-state b { font-size: 15px; color: var(--chat-layout-text); }
-.empty-state p { margin: 0 0 6px; }
-.detail-placeholder { min-height: 240px; display: flex; align-items: center; justify-content: center; color: #909399; font-size: 13px; padding: 24px; text-align: center; }
-.detail-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; flex-wrap: wrap; margin-bottom: 14px; }
-.detail-head h3 { margin: 0 0 4px; font-size: 18px; color: var(--chat-layout-text); }
-.detail-desc { margin: 0; font-size: 13px; line-height: 1.5; color: #909399; white-space: pre-wrap; overflow-wrap: anywhere; }
-.detail-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.meta-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
-.meta-cards > div { padding: 9px 10px; border-radius: 8px; border: 1px solid var(--chat-popup-border); display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.meta-cards span { font-size: 12px; color: #909399; }
-.meta-cards b { font-size: 13px; color: var(--chat-layout-text); overflow-wrap: anywhere; }
-.meta-cards b.traffic-status.traffic-active { color: #529b2e; }
-.meta-cards b.traffic-status.traffic-pending { color: #b88230; }
-.meta-cards b.traffic-status.traffic-off { color: #909399; }
-.traffic-switch-note { margin: -4px 0 12px; padding: 8px 10px; border-radius: 6px; font-size: 12px; line-height: 1.6; color: var(--chat-sidebar-nav-text, #606266); background: var(--adm-page-bg, #f5f7fa); overflow-wrap: anywhere; }
-.traffic-env-off { margin: -6px 0 12px; padding: 8px 10px; border-radius: 6px; font-size: 12px; line-height: 1.6; color: #8a5a00; background: #fdf6ec; border: 1px solid #f5dab1; overflow-wrap: anywhere; }
-.page-env-banner { margin: 0; padding: 9px 12px; border-radius: 8px; font-size: 13px; line-height: 1.6; color: #8a5a00; background: #fdf6ec; border: 1px solid #f5dab1; overflow-wrap: anywhere; }
-.routing-panel { background: var(--chat-popup-bg); border: 1px solid var(--chat-popup-border); border-radius: 12px; padding: 13px 14px; display: flex; flex-direction: column; gap: 9px; }
-.routing-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
-.routing-head h3 { margin: 0 0 3px; font-size: 15px; color: var(--chat-layout-text); }
-.routing-sub { margin: 0; font-size: 12px; line-height: 1.6; color: #909399; }
-.routing-actions { display: flex; flex-wrap: wrap; gap: 8px; flex-shrink: 0; }
-.routing-current { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; }
-.routing-item { display: flex; flex-direction: column; gap: 3px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--chat-popup-border); min-width: 0; }
-.routing-item span { font-size: 12px; color: #909399; }
-.routing-item b { font-size: 13px; line-height: 1.5; color: var(--chat-layout-text); overflow-wrap: anywhere; }
-.routing-empty { margin: 0; font-size: 13px; line-height: 1.6; color: var(--chat-sidebar-section, #909399); }
-.routing-note, .routing-rollback-hint { margin: 0; font-size: 12px; line-height: 1.6; color: #606266; overflow-wrap: anywhere; }
-.routing-stale-warning { margin: 0; padding: 7px 10px; border-radius: 6px; font-size: 12px; line-height: 1.6; color: #8a5a00; background: #fdf6ec; overflow-wrap: anywhere; }
-.routing-history { font-size: 12px; line-height: 1.6; color: #606266; }
-.routing-history summary { cursor: pointer; color: var(--chat-layout-text); }
-.routing-history ul { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 3px; }
-.traffic-note { margin: 0 0 12px; padding: 8px 10px; border-radius: 6px; font-size: 12px; line-height: 1.6; color: #606266; background: var(--adm-page-bg, #f5f7fa); }
-.error-box { margin: 8px 0; padding: 9px 11px; border-radius: 6px; background: #fef0f0; color: #f56c6c; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
-.gate-panel { border: 1px solid #b3e19d; background: #f0f9eb; border-radius: 10px; padding: 12px; margin-bottom: 14px; color: #529b2e; font-size: 13px; line-height: 1.6; }
-.gate-panel.fail { border-color: #fab6b6; background: #fef0f0; color: #f56c6c; }
-.gate-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 14px; margin-bottom: 6px; }
-.gate-checks { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }
-.gate-check { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; padding: 4px 6px; border-radius: 5px; background: rgba(255,255,255,.55); color: #303133; }
-.gate-check.pass .check-icon { color: #529b2e; }
-.gate-check.fail .check-icon { color: #f56c6c; }
-.gate-check.fail { background: rgba(245,108,108,.08); }
-.gate-check em { margin-left: auto; font-style: normal; font-weight: 600; }
-.gate-check.pass em { color: #529b2e; }
-.gate-check.fail em { color: #f56c6c; }
-.fallback-line { margin-top: 6px; font-weight: 500; }
-.pass-line { margin-top: 6px; }
-.recommendation-line { margin-top: 6px; color: var(--chat-layout-text); }
-.section-title { margin: 16px 0 8px; font-size: 14px; color: var(--chat-layout-text); }
-.table-wrap { overflow-x: auto; }
-.row-sub { font-size: 12px; color: #909399; line-height: 1.4; overflow-wrap: anywhere; }
-.recommend-badge { display: inline-block; margin-top: 8px; padding: 4px 10px; border-radius: 12px; font-size: 12px; color: #529b2e; background: #f0f9eb; }
-.variant-results { display: flex; flex-direction: column; gap: 8px; }
-.variant-result-block { border: 1px solid var(--chat-popup-border); border-radius: 8px; padding: 9px 11px; }
-.variant-result-block summary { cursor: pointer; font-size: 13px; color: var(--chat-layout-text); }
-.sample-result { margin-top: 10px; padding: 10px; border-radius: 6px; border-left: 3px solid #909399; background: var(--adm-page-bg, #f8f9fb); font-size: 12px; }
-.sample-result.pass { border-left-color: #10b981; }
-.sample-result.fail { border-left-color: #f56c6c; }
-.sample-result.error { border-left-color: #e6a23c; }
-.sample-result-head { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; color: #606266; margin-bottom: 5px; }
-.result-status { font-weight: 600; }
-.sample-result.pass .result-status { color: #529b2e; }
-.sample-result.fail .result-status { color: #f56c6c; }
-.sample-result.error .result-status { color: #e6a23c; }
-.sample-question { margin: 0 0 7px; color: var(--chat-layout-text); line-height: 1.5; overflow-wrap: anywhere; }
-.result-error { margin-bottom: 6px; padding: 6px 8px; border-radius: 4px; background: #fdf6ec; color: #b88230; overflow-wrap: anywhere; }
-.result-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.result-compare > div { min-width: 0; }
-.result-compare span { display: block; margin-bottom: 3px; color: #909399; }
-.result-compare pre { margin: 0; padding: 7px 8px; border-radius: 4px; background: var(--chat-popup-bg); color: var(--chat-layout-text); white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit; max-height: 180px; overflow: auto; line-height: 1.55; }
-.form-grid-2 { display: grid; grid-template-columns: 1.4fr 1fr; gap: 0 14px; }
-.form-grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 10px; }
-.form-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 10px; }
-.field-hint { margin: 4px 0 0; font-size: 12px; line-height: 1.5; color: #909399; overflow-wrap: anywhere; }
-.native-datetime { width: 100%; height: 32px; border: 1px solid #dcdfe6; border-radius: 4px; padding: 0 9px; font-size: 13px; color: #606266; background: transparent; box-sizing: border-box; }
-.native-datetime:focus { outline: none; border-color: #409eff; }
-@media (max-width: 1100px) {
-  .experiment-layout { grid-template-columns: 260px minmax(0, 1fr); }
-  .meta-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.experiments-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
 }
+
+.page-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 0;
+}
+
+.head-actions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.experiment-layout {
+  display: grid;
+  grid-template-columns: 320px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.experiment-list-panel,
+.experiment-detail-panel {
+  background: var(--chat-popup-bg);
+  border: 1px solid var(--chat-popup-border);
+  border-radius: 12px;
+  padding: 14px;
+  min-width: 0;
+}
+
+.experiment-detail-panel {
+  min-height: 300px;
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.panel-head h3 {
+  margin: 0;
+  font-size: 15px;
+  color: var(--chat-layout-text);
+}
+
+.experiment-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: calc(100vh - 240px);
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.experiment-card {
+  text-align: left;
+  border: 1px solid var(--chat-popup-border);
+  border-radius: 10px;
+  padding: 11px 12px;
+  background: var(--adm-page-bg, #f8f9fb);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  color: inherit;
+  transition: border-color .15s, box-shadow .15s, background .15s;
+}
+
+.experiment-card:hover {
+  border-color: #409eff;
+}
+
+.experiment-card.active {
+  border-color: #409eff;
+  box-shadow: 0 0 0 2px rgba(64, 158, 255, .16);
+  background: var(--chat-popup-bg);
+}
+
+.experiment-card:focus-visible {
+  outline: 2px solid #409eff;
+  outline-offset: 2px;
+}
+
+.card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.card-name {
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--chat-layout-text);
+  word-break: break-word;
+}
+
+.card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 12px;
+  color: #909399;
+}
+
+.card-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.card-time {
+  color: #909399;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.gate-badge {
+  font-weight: 600;
+}
+
+.gate-badge.ok,
+.ok {
+  color: #10b981;
+}
+
+.gate-badge.bad,
+.bad {
+  color: #f56c6c;
+}
+
+.gate-badge.warn,
+.warn {
+  color: #e6a23c;
+}
+
+.gate-badge.not-ready {
+  color: #909399;
+}
+
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 34px 12px;
+  gap: 8px;
+  color: var(--chat-sidebar-section, #909399);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.empty-state b {
+  font-size: 15px;
+  color: var(--chat-layout-text);
+}
+
+.empty-state p {
+  margin: 0 0 6px;
+}
+
+.detail-placeholder {
+  min-height: 240px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #909399;
+  font-size: 13px;
+  padding: 24px;
+  text-align: center;
+}
+
+.detail-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.detail-head h3 {
+  margin: 0 0 4px;
+  font-size: 18px;
+  color: var(--chat-layout-text);
+}
+
+.detail-desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #909399;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.meta-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.meta-cards>div {
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--chat-popup-border);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.meta-cards span {
+  font-size: 12px;
+  color: #909399;
+}
+
+.meta-cards b {
+  font-size: 13px;
+  color: var(--chat-layout-text);
+  overflow-wrap: anywhere;
+}
+
+.meta-cards b.traffic-status.traffic-active {
+  color: #529b2e;
+}
+
+.meta-cards b.traffic-status.traffic-pending {
+  color: #b88230;
+}
+
+.meta-cards b.traffic-status.traffic-off {
+  color: #909399;
+}
+
+.traffic-switch-note {
+  margin: -4px 0 12px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--chat-sidebar-nav-text, #606266);
+  background: var(--adm-page-bg, #f5f7fa);
+  overflow-wrap: anywhere;
+}
+
+.traffic-env-off {
+  margin: -6px 0 12px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #8a5a00;
+  background: #fdf6ec;
+  border: 1px solid #f5dab1;
+  overflow-wrap: anywhere;
+}
+
+.page-env-banner {
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #8a5a00;
+  background: #fdf6ec;
+  border: 1px solid #f5dab1;
+  overflow-wrap: anywhere;
+}
+
+.routing-panel {
+  background: var(--chat-popup-bg);
+  border: 1px solid var(--chat-popup-border);
+  border-radius: 12px;
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.routing-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.routing-head h3 {
+  margin: 0 0 3px;
+  font-size: 15px;
+  color: var(--chat-layout-text);
+}
+
+.routing-sub {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #909399;
+}
+
+.routing-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.routing-current {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 8px;
+}
+
+.routing-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--chat-popup-border);
+  min-width: 0;
+}
+
+.routing-item span {
+  font-size: 12px;
+  color: #909399;
+}
+
+.routing-item b {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--chat-layout-text);
+  overflow-wrap: anywhere;
+}
+
+.routing-empty {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--chat-sidebar-section, #909399);
+}
+
+.routing-note,
+.routing-rollback-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #606266;
+  overflow-wrap: anywhere;
+}
+
+.routing-stale-warning {
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #8a5a00;
+  background: #fdf6ec;
+  overflow-wrap: anywhere;
+}
+
+.routing-history {
+  font-size: 12px;
+  line-height: 1.6;
+  color: #606266;
+}
+
+.routing-history summary {
+  cursor: pointer;
+  color: var(--chat-layout-text);
+}
+
+.routing-history ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.traffic-note {
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #606266;
+  background: var(--adm-page-bg, #f5f7fa);
+}
+
+.error-box {
+  margin: 8px 0;
+  padding: 9px 11px;
+  border-radius: 6px;
+  background: #fef0f0;
+  color: #f56c6c;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.gate-panel {
+  border: 1px solid #b3e19d;
+  background: #f0f9eb;
+  border-radius: 10px;
+  padding: 12px;
+  margin-bottom: 14px;
+  color: #529b2e;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.gate-panel.fail {
+  border-color: #fab6b6;
+  background: #fef0f0;
+  color: #f56c6c;
+}
+
+.gate-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 14px;
+  margin-bottom: 6px;
+}
+
+.gate-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 6px 0;
+}
+
+.gate-check {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: baseline;
+  padding: 4px 6px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, .55);
+  color: #303133;
+}
+
+.gate-check.pass .check-icon {
+  color: #529b2e;
+}
+
+.gate-check.fail .check-icon {
+  color: #f56c6c;
+}
+
+.gate-check.fail {
+  background: rgba(245, 108, 108, .08);
+}
+
+.gate-check em {
+  margin-left: auto;
+  font-style: normal;
+  font-weight: 600;
+}
+
+.gate-check.pass em {
+  color: #529b2e;
+}
+
+.gate-check.fail em {
+  color: #f56c6c;
+}
+
+.fallback-line {
+  margin-top: 6px;
+  font-weight: 500;
+}
+
+.pass-line {
+  margin-top: 6px;
+}
+
+.recommendation-line {
+  margin-top: 6px;
+  color: var(--chat-layout-text);
+}
+
+.section-title {
+  margin: 16px 0 8px;
+  font-size: 14px;
+  color: var(--chat-layout-text);
+}
+
+.table-wrap {
+  overflow-x: auto;
+}
+
+.row-sub {
+  font-size: 12px;
+  color: #909399;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.recommend-badge {
+  display: inline-block;
+  margin-top: 8px;
+  padding: 4px 10px;
+  border-radius: 12px;
+  font-size: 12px;
+  color: #529b2e;
+  background: #f0f9eb;
+}
+
+.variant-results {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.variant-result-block {
+  border: 1px solid var(--chat-popup-border);
+  border-radius: 8px;
+  padding: 9px 11px;
+}
+
+.variant-result-block summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--chat-layout-text);
+}
+
+.sample-result {
+  margin-top: 10px;
+  padding: 10px;
+  border-radius: 6px;
+  border-left: 3px solid #909399;
+  background: var(--adm-page-bg, #f8f9fb);
+  font-size: 12px;
+}
+
+.sample-result.pass {
+  border-left-color: #10b981;
+}
+
+.sample-result.fail {
+  border-left-color: #f56c6c;
+}
+
+.sample-result.error {
+  border-left-color: #e6a23c;
+}
+
+.sample-result-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: baseline;
+  color: #606266;
+  margin-bottom: 5px;
+}
+
+.result-status {
+  font-weight: 600;
+}
+
+.sample-result.pass .result-status {
+  color: #529b2e;
+}
+
+.sample-result.fail .result-status {
+  color: #f56c6c;
+}
+
+.sample-result.error .result-status {
+  color: #e6a23c;
+}
+
+.sample-question {
+  margin: 0 0 7px;
+  color: var(--chat-layout-text);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.result-error {
+  margin-bottom: 6px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: #fdf6ec;
+  color: #b88230;
+  overflow-wrap: anywhere;
+}
+
+.result-compare {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.result-compare>div {
+  min-width: 0;
+}
+
+.result-compare span {
+  display: block;
+  margin-bottom: 3px;
+  color: #909399;
+}
+
+.result-compare pre {
+  margin: 0;
+  padding: 7px 8px;
+  border-radius: 4px;
+  background: var(--chat-popup-bg);
+  color: var(--chat-layout-text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: inherit;
+  max-height: 180px;
+  overflow: auto;
+  line-height: 1.55;
+}
+
+.form-grid-2 {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr;
+  gap: 0 14px;
+}
+
+.form-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0 10px;
+}
+
+.form-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0 10px;
+}
+
+.field-hint {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #909399;
+  overflow-wrap: anywhere;
+}
+
+.native-datetime {
+  width: 100%;
+  height: 32px;
+  border: 1px solid #dcdfe6;
+  border-radius: 4px;
+  padding: 0 9px;
+  font-size: 13px;
+  color: #606266;
+  background: transparent;
+  box-sizing: border-box;
+}
+
+.native-datetime:focus {
+  outline: none;
+  border-color: #409eff;
+}
+
+@media (max-width: 1100px) {
+  .experiment-layout {
+    grid-template-columns: 260px minmax(0, 1fr);
+  }
+
+  .meta-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 @media (max-width: 820px) {
-  .experiment-layout { grid-template-columns: 1fr; }
-  .experiment-cards { max-height: none; }
-  .form-grid-4, .form-grid-3, .form-grid-2 { grid-template-columns: 1fr; }
-  .result-compare { grid-template-columns: 1fr; }
+  .experiment-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .experiment-cards {
+    max-height: none;
+  }
+
+  .form-grid-4,
+  .form-grid-3,
+  .form-grid-2 {
+    grid-template-columns: 1fr;
+  }
+
+  .result-compare {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

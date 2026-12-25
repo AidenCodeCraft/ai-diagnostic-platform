@@ -49,20 +49,12 @@
         </div>
         <div class="ex-checks">
           <label><input v-model="options.hideInternal" type="checkbox" /> 隐藏内部路径和工具日志</label>
-          <label><input v-model="options.includeDeviceFault" type="checkbox" data-testid="export-include-header" /> 添加诊断抬头（设备型号 / 故障码 / 场景或标题）</label>
         </div>
         <div class="ex-hint">默认不包含 thinking 内部推理；时间、模型与必要引用会保留。</div>
-        <div v-if="headerExplicit" class="ex-hint" data-testid="export-header-hint">诊断抬头来自本机当前会话填写的诊断抬头；未填写的字段不会推断或补写，也不会上传云端。</div>
       </div>
 
       <div v-if="preview" class="ex-preview" data-testid="export-preview">
         <div class="ex-title">导出预览</div>
-        <div class="ex-preview-row" data-testid="export-preview-header">
-          <span>诊断抬头</span>
-          <strong v-if="!hasHeaderValues">未填写（不生成抬头条目）</strong>
-          <strong v-else-if="!options.includeDeviceFault">未包含（未勾选“添加诊断抬头”）</strong>
-          <strong v-else>{{ headerSummary }}</strong>
-        </div>
         <template v-if="preview.characters > 0">
           <div class="ex-preview-row"><span>文件名</span><strong>{{ preview.filename }}</strong></div>
           <div class="ex-preview-grid">
@@ -113,15 +105,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import {
   buildTargetMarkdown, defaultExportOptions, exportableMessages, messageExportId, previewExport,
   type ExportOptions, type ExportScope,
 } from '@/utils/targetExport'
-import {
-  diagnosisHeaderFields, isEmptyDiagnosisHeader, normalizeDiagnosisHeader, type DiagnosisHeader,
-} from '@/utils/diagnosisHeader'
 import { downloadMarkdownFile } from '@/utils/feedbackReceipt'
 import { downloadPdfFromText } from '@/utils/pdfExport'
 
@@ -131,14 +120,6 @@ const props = defineProps<{
   sessionId?: number | string
   title?: string | null
   model?: string | null
-  deviceModel?: string | null
-  faultTitle?: string | null
-  faultCode?: string | null
-  /**
-   * 当前会话的轻量“诊断抬头”（ChatLayout 传入）。传入即进入会话抬头模式：
-   * 导出只带入用户真实填写的字段，未填写的字段不推断、不补写。
-   */
-  sessionHeader?: Partial<DiagnosisHeader> | null
   initialScope?: ExportScope
   initialSelectedIds?: string[]
 }>()
@@ -157,22 +138,8 @@ const messages = computed<any[]>(() => {
   })
 })
 const selectedAnswerCount = computed(() => messages.value.filter(m => m.role === 'assistant' && options.selectedIds.includes(messageExportId(m))).length)
-/** ChatLayout 显式传入了当前会话抬头（即使为空对象）→ 只使用真实填写值，不走启发式推断。 */
-const headerExplicit = computed(() => props.sessionHeader !== undefined && props.sessionHeader !== null)
-const effectiveHeader = computed<DiagnosisHeader>(() => headerExplicit.value
-  ? normalizeDiagnosisHeader(props.sessionHeader)
-  : normalizeDiagnosisHeader({ deviceModel: props.deviceModel ?? '', faultTitle: props.faultTitle ?? '', faultCode: props.faultCode ?? '' }))
-const hasHeaderValues = computed(() => !isEmptyDiagnosisHeader(effectiveHeader.value))
-const headerSummary = computed(() => diagnosisHeaderFields(effectiveHeader.value).map(f => `${f.label}：${f.value}`).join('；'))
-
-// 会话已填写抬头时默认带入导出（打开弹窗或挂载时均已生效，不依赖 open 事件）；用户可手动取消勾选。
-watch(hasHeaderValues, (filled) => {
-  if (filled) options.includeDeviceFault = true
-}, { immediate: true })
-
 function prepare() {
   Object.assign(options, defaultExportOptions(props.initialScope || 'session', 'markdown'))
-  if (hasHeaderValues.value) options.includeDeviceFault = true
   if (props.initialSelectedIds?.length) {
     options.scope = 'selected'
     options.selectedIds = [...props.initialSelectedIds]
@@ -185,18 +152,10 @@ function selectAnswers() {
 }
 const preview = computed(() => previewExport(props.messages, { ...options, selectedIds: [...options.selectedIds] }, {
   sessionId: props.sessionId, title: props.title, model: props.model,
-  deviceModel: effectiveHeader.value.deviceModel || undefined,
-  faultTitle: effectiveHeader.value.faultTitle || undefined,
-  faultCode: effectiveHeader.value.faultCode || undefined,
-  headerExplicit: headerExplicit.value,
 }))
 function buildCurrentMarkdown(): string {
   const meta = {
     sessionId: props.sessionId, title: props.title, model: props.model,
-    deviceModel: effectiveHeader.value.deviceModel || undefined,
-    faultTitle: effectiveHeader.value.faultTitle || undefined,
-    faultCode: effectiveHeader.value.faultCode || undefined,
-    headerExplicit: headerExplicit.value,
     generatedAt: new Date(),
   }
   return buildTargetMarkdown(props.messages, { ...options, selectedIds: [...options.selectedIds] }, meta)

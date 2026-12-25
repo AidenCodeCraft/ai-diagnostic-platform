@@ -335,8 +335,9 @@ describe('回答版本证据导出（统一走 ExportDialog）', () => {
     expect(start).toContain('当前版回答 B')
     expect(start).toContain('- 范围：勾选消息')
     expect(start).not.toContain('旧版回答 A')
-    // 未填写诊断抬头时预览明确说明不生成
-    expect(wrapper.find('[data-testid="export-preview-header"]').text()).toContain('未填写')
+    // 诊断抬头功能已下线：导出界面和预览都不再显示抬头项
+    expect(wrapper.find('[data-testid="export-preview-header"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="export-include-header"]').exists()).toBe(false)
 
     await confirmDownload(wrapper)
 

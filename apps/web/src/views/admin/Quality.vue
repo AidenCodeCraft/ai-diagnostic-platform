@@ -24,7 +24,9 @@
       <el-button type="primary" @click="openImport">批量导入</el-button>
       <el-dropdown trigger="click" @command="onExport">
         <el-button type="primary">
-          导出<el-icon class="el-icon--right"><ArrowDown /></el-icon>
+          导出<el-icon class="el-icon--right">
+            <ArrowDown />
+          </el-icon>
         </el-button>
         <template #dropdown>
           <el-dropdown-menu>
@@ -78,8 +80,7 @@
       <div class="health-cell health-wide">
         <span class="health-label">上次回归</span>
         <span v-if="!gate || !gate.last_status" class="health-value health-sub">尚无记录</span>
-        <span v-else class="health-value"
-          :class="gate.consecutive_failures > 0 ? 'health-bad' : 'health-ok'">
+        <span v-else class="health-value" :class="gate.consecutive_failures > 0 ? 'health-bad' : 'health-ok'">
           {{ gate.last_status === 'passed' ? '通过' : gate.last_status === 'failed' ? '未通过' : gate.last_status }}
           <span v-if="gate.consecutive_failures > 0" class="health-sub">
             连续失败 {{ gate.consecutive_failures }} 次
@@ -91,70 +92,70 @@
     <el-tabs v-model="activeTab" @tab-change="onTabChange">
       <el-tab-pane label="我创建" name="mine">
         <div class="mine-status-bar" role="tablist" aria-label="我创建的状态分类">
-          <button v-for="opt in MINE_STATUS_OPTIONS" :key="opt.value" type="button" role="tab"
-            class="mine-status-btn" :class="{ active: mineStatus === opt.value }"
-            :aria-selected="mineStatus === opt.value" @click="onMineStatusChange(opt.value)">
+          <button v-for="opt in MINE_STATUS_OPTIONS" :key="opt.value" type="button" role="tab" class="mine-status-btn"
+            :class="{ active: mineStatus === opt.value }" :aria-selected="mineStatus === opt.value"
+            @click="onMineStatusChange(opt.value)">
             {{ opt.label }}
           </button>
         </div>
         <div ref="mineWrapRef" class="quality-table-wrap">
           <el-table :data="mineItems" stripe v-loading="loading" :fit="false" style="width: 100%">
-          <el-table-column prop="id" label="ID" :width="mineCols.id" />
-          <el-table-column prop="question" label="问题" :width="mineCols.question" show-overflow-tooltip>
-            <template #default="{ row }">
-              <!-- 点问题直接看详情：与行内「更多 → 详情」共用 onMineAction，只有一处实现 -->
-              <span class="cell-link" role="button" tabindex="0" @click="onMineAction('detail', row)"
-                @keydown.enter.prevent="onMineAction('detail', row)"
-                @keydown.space.prevent="onMineAction('detail', row)">{{ row.question }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column prop="category" label="类别" :width="mineCols.category">
-            <template #default="{ row }">{{ row.category || '—' }}</template>
-          </el-table-column>
-          <el-table-column label="状态" :width="mineCols.status">
-            <template #default="{ row }">
-              <el-tag size="small" :type="sampleStatusLabel(row.status).type">
-                {{ sampleStatusLabel(row.status).text }}
-              </el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column prop="device_model" label="产品" :width="mineCols.product">
-            <template #default="{ row }">{{ row.device_model || '—' }}</template>
-          </el-table-column>
-          <el-table-column label="结论" :width="mineCols.conclusion">
-            <template #default="{ row }">{{ conclusionLabel(row.expected_conclusion) }}</template>
-          </el-table-column>
-          <el-table-column prop="sample_version" label="版本" :width="mineCols.version" />
-          <el-table-column prop="creator" label="创建人" :width="mineCols.creator" show-overflow-tooltip>
-            <template #default="{ row }">{{ row.creator || '—' }}</template>
-          </el-table-column>
-          <el-table-column label="操作" :width="mineCols.action" fixed="right" align="center">
-            <template #default="{ row }">
-              <el-dropdown trigger="click" @command="(cmd: string) => onMineAction(cmd, row)">
-                <button class="row-more-btn">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <circle cx="12" cy="5" r="1" />
-                    <circle cx="12" cy="12" r="1" />
-                    <circle cx="12" cy="19" r="1" />
-                  </svg>
-                </button>
-                <template #dropdown>
-                  <el-dropdown-menu>
-                    <el-dropdown-item command="detail">🔍 详情</el-dropdown-item>
-                  </el-dropdown-menu>
-                </template>
-              </el-dropdown>
-            </template>
-          </el-table-column>
+            <el-table-column prop="id" label="ID" :width="mineCols.id" />
+            <el-table-column prop="question" label="问题" :width="mineCols.question" show-overflow-tooltip>
+              <template #default="{ row }">
+                <!-- 点问题直接看详情：与行内「更多 → 详情」共用 onMineAction，只有一处实现 -->
+                <span class="cell-link" role="button" tabindex="0" @click="onMineAction('detail', row)"
+                  @keydown.enter.prevent="onMineAction('detail', row)"
+                  @keydown.space.prevent="onMineAction('detail', row)">{{ row.question }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column prop="category" label="类别" :width="mineCols.category">
+              <template #default="{ row }">{{ row.category || '—' }}</template>
+            </el-table-column>
+            <el-table-column label="状态" :width="mineCols.status">
+              <template #default="{ row }">
+                <el-tag size="small" :type="sampleStatusLabel(row.status).type">
+                  {{ sampleStatusLabel(row.status).text }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column prop="device_model" label="产品" :width="mineCols.product">
+              <template #default="{ row }">{{ row.device_model || '—' }}</template>
+            </el-table-column>
+            <el-table-column label="结论" :width="mineCols.conclusion">
+              <template #default="{ row }">{{ conclusionLabel(row.expected_conclusion) }}</template>
+            </el-table-column>
+            <el-table-column prop="sample_version" label="版本" :width="mineCols.version" />
+            <el-table-column prop="creator" label="创建人" :width="mineCols.creator" show-overflow-tooltip>
+              <template #default="{ row }">{{ row.creator || '—' }}</template>
+            </el-table-column>
+            <el-table-column label="操作" :width="mineCols.action" fixed="right" align="center">
+              <template #default="{ row }">
+                <el-dropdown trigger="click" @command="(cmd: string) => onMineAction(cmd, row)">
+                  <button class="row-more-btn">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <circle cx="12" cy="5" r="1" />
+                      <circle cx="12" cy="12" r="1" />
+                      <circle cx="12" cy="19" r="1" />
+                    </svg>
+                  </button>
+                  <template #dropdown>
+                    <el-dropdown-menu>
+                      <el-dropdown-item command="detail">🔍 详情</el-dropdown-item>
+                    </el-dropdown-menu>
+                  </template>
+                </el-dropdown>
+              </template>
+            </el-table-column>
           </el-table>
         </div>
         <div v-if="!loading && mineItems.length === 0" class="empty-hint">{{ mineEmptyHint }}</div>
 
         <div class="conv-pager">
           <span class="snapshot-time">快照时间：{{ snapshotLabel }}</span>
-          <el-pagination background layout="slot, prev, pager, sizes, next" :total="mineTotal"
-            :page-size="mineSize" :page-sizes="PAGE_SIZES" :current-page="minePage" :pager-count="7"
-            @size-change="onMineSizeChange" @current-change="onMinePageChange">
+          <el-pagination background layout="slot, prev, pager, sizes, next" :total="mineTotal" :page-size="mineSize"
+            :page-sizes="PAGE_SIZES" :current-page="minePage" :pager-count="7" @size-change="onMineSizeChange"
+            @current-change="onMinePageChange">
             <span class="pager-total">共 {{ mineTotal }} 个样本</span>
           </el-pagination>
         </div>
@@ -163,64 +164,64 @@
       <el-tab-pane :label="'待我审核 (' + (loadedTabs.pending ? pendingTotal : '—') + ')'" name="pending">
         <div ref="pendingWrapRef" class="quality-table-wrap">
           <el-table :data="pending" stripe v-loading="loading" :fit="false" style="width: 100%">
-          <el-table-column prop="id" label="ID" :width="pendingCols.id" />
-          <el-table-column prop="question" label="问题" :width="pendingCols.question" show-overflow-tooltip>
-            <template #default="{ row }">
-              <!-- 点问题直接看详情：与行内「更多 → 详情」共用 onPendingAction，只有一处实现 -->
-              <span class="cell-link" role="button" tabindex="0" @click="onPendingAction('detail', row)"
-                @keydown.enter.prevent="onPendingAction('detail', row)"
-                @keydown.space.prevent="onPendingAction('detail', row)">{{ row.question }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column prop="category" label="类别" :width="pendingCols.category">
-            <template #default="{ row }">{{ row.category || '—' }}</template>
-          </el-table-column>
-          <el-table-column label="状态" :width="pendingCols.status">
-            <template #default="{ row }">
-              <el-tag size="small" :type="sampleStatusLabel(row.status).type">
-                {{ sampleStatusLabel(row.status).text }}
-              </el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column prop="device_model" label="产品" :width="pendingCols.product">
-            <template #default="{ row }">{{ row.device_model || '—' }}</template>
-          </el-table-column>
-          <el-table-column label="结论" :width="pendingCols.conclusion">
-            <template #default="{ row }">{{ conclusionLabel(row.expected_conclusion) }}</template>
-          </el-table-column>
-          <el-table-column prop="sample_version" label="版本" :width="pendingCols.version" />
-          <el-table-column prop="creator" label="创建人" :width="pendingCols.creator" show-overflow-tooltip>
-            <template #default="{ row }">{{ row.creator || '—' }}</template>
-          </el-table-column>
-          <el-table-column label="审核进度" :width="pendingCols.progress">
-            <template #default="{ row }">
-              {{ row.review_step }}/{{ row.review_chain.length }}
-              <el-tag v-if="row.next_reviewer" size="small" type="warning" style="margin-left:6px">
-                待{{ roleLabel(row.next_reviewer) }}
-              </el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column label="操作" :width="pendingCols.action" fixed="right" align="center">
-            <template #default="{ row }">
-              <el-dropdown trigger="click" @command="(cmd: string) => onPendingAction(cmd, row)">
-                <button class="row-more-btn">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <circle cx="12" cy="5" r="1" />
-                    <circle cx="12" cy="12" r="1" />
-                    <circle cx="12" cy="19" r="1" />
-                  </svg>
-                </button>
-                <template #dropdown>
-                  <el-dropdown-menu>
-                    <el-dropdown-item command="detail">🔍 详情</el-dropdown-item>
-                    <el-dropdown-item command="approve" divided>✅ 通过</el-dropdown-item>
-                    <el-dropdown-item command="reject" style="color:var(--chat-popup-danger-hover-text)">🚫
-                      驳回</el-dropdown-item>
-                  </el-dropdown-menu>
-                </template>
-              </el-dropdown>
-            </template>
-          </el-table-column>
+            <el-table-column prop="id" label="ID" :width="pendingCols.id" />
+            <el-table-column prop="question" label="问题" :width="pendingCols.question" show-overflow-tooltip>
+              <template #default="{ row }">
+                <!-- 点问题直接看详情：与行内「更多 → 详情」共用 onPendingAction，只有一处实现 -->
+                <span class="cell-link" role="button" tabindex="0" @click="onPendingAction('detail', row)"
+                  @keydown.enter.prevent="onPendingAction('detail', row)"
+                  @keydown.space.prevent="onPendingAction('detail', row)">{{ row.question }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column prop="category" label="类别" :width="pendingCols.category">
+              <template #default="{ row }">{{ row.category || '—' }}</template>
+            </el-table-column>
+            <el-table-column label="状态" :width="pendingCols.status">
+              <template #default="{ row }">
+                <el-tag size="small" :type="sampleStatusLabel(row.status).type">
+                  {{ sampleStatusLabel(row.status).text }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column prop="device_model" label="产品" :width="pendingCols.product">
+              <template #default="{ row }">{{ row.device_model || '—' }}</template>
+            </el-table-column>
+            <el-table-column label="结论" :width="pendingCols.conclusion">
+              <template #default="{ row }">{{ conclusionLabel(row.expected_conclusion) }}</template>
+            </el-table-column>
+            <el-table-column prop="sample_version" label="版本" :width="pendingCols.version" />
+            <el-table-column prop="creator" label="创建人" :width="pendingCols.creator" show-overflow-tooltip>
+              <template #default="{ row }">{{ row.creator || '—' }}</template>
+            </el-table-column>
+            <el-table-column label="审核进度" :width="pendingCols.progress">
+              <template #default="{ row }">
+                {{ row.review_step }}/{{ row.review_chain.length }}
+                <el-tag v-if="row.next_reviewer" size="small" type="warning" style="margin-left:6px">
+                  待{{ roleLabel(row.next_reviewer) }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" :width="pendingCols.action" fixed="right" align="center">
+              <template #default="{ row }">
+                <el-dropdown trigger="click" @command="(cmd: string) => onPendingAction(cmd, row)">
+                  <button class="row-more-btn">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <circle cx="12" cy="5" r="1" />
+                      <circle cx="12" cy="12" r="1" />
+                      <circle cx="12" cy="19" r="1" />
+                    </svg>
+                  </button>
+                  <template #dropdown>
+                    <el-dropdown-menu>
+                      <el-dropdown-item command="detail">🔍 详情</el-dropdown-item>
+                      <el-dropdown-item command="approve" divided>✅ 通过</el-dropdown-item>
+                      <el-dropdown-item command="reject" style="color:var(--chat-popup-danger-hover-text)">🚫
+                        驳回</el-dropdown-item>
+                    </el-dropdown-menu>
+                  </template>
+                </el-dropdown>
+              </template>
+            </el-table-column>
           </el-table>
         </div>
         <div v-if="!loading && pending.length === 0" class="empty-hint">当前没有待你审核的样本</div>
@@ -238,56 +239,56 @@
       <el-tab-pane label="待复核" name="recheck">
         <div ref="recheckWrapRef" class="quality-table-wrap">
           <el-table :data="recheck" stripe v-loading="loading" :fit="false" style="width: 100%">
-          <el-table-column prop="id" label="ID" :width="recheckCols.id" />
-          <el-table-column prop="question" label="问题" :width="recheckCols.question" show-overflow-tooltip>
-            <template #default="{ row }">
-              <!-- 点问题直接看详情：与行内「更多 → 详情」共用 onRecheckAction，只有一处实现 -->
-              <span class="cell-link" role="button" tabindex="0" @click="onRecheckAction('detail', row)"
-                @keydown.enter.prevent="onRecheckAction('detail', row)"
-                @keydown.space.prevent="onRecheckAction('detail', row)">{{ row.question }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column prop="category" label="类别" :width="recheckCols.category">
-            <template #default="{ row }">{{ row.category || '—' }}</template>
-          </el-table-column>
-          <el-table-column label="状态" :width="recheckCols.status">
-            <template #default="{ row }">
-              <el-tag size="small" :type="sampleStatusLabel(row.status).type">
-                {{ sampleStatusLabel(row.status).text }}
-              </el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column prop="device_model" label="产品" :width="recheckCols.product">
-            <template #default="{ row }">{{ row.device_model || '—' }}</template>
-          </el-table-column>
-          <el-table-column label="结论" :width="recheckCols.conclusion">
-            <template #default="{ row }">{{ conclusionLabel(row.expected_conclusion) }}</template>
-          </el-table-column>
-          <el-table-column prop="sample_version" label="版本" :width="recheckCols.version" />
-          <el-table-column prop="creator" label="创建人" :width="recheckCols.creator" show-overflow-tooltip>
-            <template #default="{ row }">{{ row.creator || '—' }}</template>
-          </el-table-column>
-          <el-table-column label="操作" :width="recheckCols.action" fixed="right" align="center">
-            <template #default="{ row }">
-              <el-dropdown trigger="click" @command="(cmd: string) => onRecheckAction(cmd, row)">
-                <button class="row-more-btn">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <circle cx="12" cy="5" r="1" />
-                    <circle cx="12" cy="12" r="1" />
-                    <circle cx="12" cy="19" r="1" />
-                  </svg>
-                </button>
-                <template #dropdown>
-                  <el-dropdown-menu>
-                    <el-dropdown-item command="detail">🔍 详情</el-dropdown-item>
-                    <el-dropdown-item command="confirm" divided>✅ 确认仍有效</el-dropdown-item>
-                    <el-dropdown-item command="supersede" style="color:var(--chat-popup-danger-hover-text)">🚫
-                      标记失效</el-dropdown-item>
-                  </el-dropdown-menu>
-                </template>
-              </el-dropdown>
-            </template>
-          </el-table-column>
+            <el-table-column prop="id" label="ID" :width="recheckCols.id" />
+            <el-table-column prop="question" label="问题" :width="recheckCols.question" show-overflow-tooltip>
+              <template #default="{ row }">
+                <!-- 点问题直接看详情：与行内「更多 → 详情」共用 onRecheckAction，只有一处实现 -->
+                <span class="cell-link" role="button" tabindex="0" @click="onRecheckAction('detail', row)"
+                  @keydown.enter.prevent="onRecheckAction('detail', row)"
+                  @keydown.space.prevent="onRecheckAction('detail', row)">{{ row.question }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column prop="category" label="类别" :width="recheckCols.category">
+              <template #default="{ row }">{{ row.category || '—' }}</template>
+            </el-table-column>
+            <el-table-column label="状态" :width="recheckCols.status">
+              <template #default="{ row }">
+                <el-tag size="small" :type="sampleStatusLabel(row.status).type">
+                  {{ sampleStatusLabel(row.status).text }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column prop="device_model" label="产品" :width="recheckCols.product">
+              <template #default="{ row }">{{ row.device_model || '—' }}</template>
+            </el-table-column>
+            <el-table-column label="结论" :width="recheckCols.conclusion">
+              <template #default="{ row }">{{ conclusionLabel(row.expected_conclusion) }}</template>
+            </el-table-column>
+            <el-table-column prop="sample_version" label="版本" :width="recheckCols.version" />
+            <el-table-column prop="creator" label="创建人" :width="recheckCols.creator" show-overflow-tooltip>
+              <template #default="{ row }">{{ row.creator || '—' }}</template>
+            </el-table-column>
+            <el-table-column label="操作" :width="recheckCols.action" fixed="right" align="center">
+              <template #default="{ row }">
+                <el-dropdown trigger="click" @command="(cmd: string) => onRecheckAction(cmd, row)">
+                  <button class="row-more-btn">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <circle cx="12" cy="5" r="1" />
+                      <circle cx="12" cy="12" r="1" />
+                      <circle cx="12" cy="19" r="1" />
+                    </svg>
+                  </button>
+                  <template #dropdown>
+                    <el-dropdown-menu>
+                      <el-dropdown-item command="detail">🔍 详情</el-dropdown-item>
+                      <el-dropdown-item command="confirm" divided>✅ 确认仍有效</el-dropdown-item>
+                      <el-dropdown-item command="supersede" style="color:var(--chat-popup-danger-hover-text)">🚫
+                        标记失效</el-dropdown-item>
+                    </el-dropdown-menu>
+                  </template>
+                </el-dropdown>
+              </template>
+            </el-table-column>
           </el-table>
         </div>
         <div v-if="!loading && recheck.length === 0" class="empty-hint">没有待复核样本</div>
@@ -304,67 +305,69 @@
 
       <el-tab-pane label="全部样本" name="all">
         <div v-if="focusSampleId != null" class="focus-sample-banner" role="status" data-testid="sample-focus-banner">
-          <span>已定位到样本 #{{ focusSampleId }}<template v-if="focusFeedbackId != null">（来源反馈 #{{ focusFeedbackId }}）</template>，已在上方列表高亮；详情已打开，可继续完善样本。</span>
-          <el-button link type="primary" size="small" data-testid="clear-sample-focus" @click="clearFocus">清除定位</el-button>
+          <span>已定位到样本 #{{ focusSampleId }}<template v-if="focusFeedbackId != null">（来源反馈 #{{ focusFeedbackId
+              }}）</template>，已在上方列表高亮；详情已打开，可继续完善样本。</span>
+          <el-button link type="primary" size="small" data-testid="clear-sample-focus"
+            @click="clearFocus">清除定位</el-button>
         </div>
         <div ref="allWrapRef" class="quality-table-wrap">
           <el-table :data="allItems" stripe v-loading="loading" :fit="false" :row-class-name="allRowClassName"
             style="width: 100%">
-          <el-table-column prop="id" label="ID" :width="allCols.id" />
-          <el-table-column prop="question" label="问题" :width="allCols.question" show-overflow-tooltip>
-            <template #default="{ row }">
-              <!-- 点问题直接看详情：与行内「更多 → 详情」共用 onAllAction，只有一处实现 -->
-              <span class="cell-link" role="button" tabindex="0" @click="onAllAction('detail', row)"
-                @keydown.enter.prevent="onAllAction('detail', row)"
-                @keydown.space.prevent="onAllAction('detail', row)">{{ row.question }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column prop="category" label="类别" :width="allCols.category">
-            <template #default="{ row }">{{ row.category || '—' }}</template>
-          </el-table-column>
-          <el-table-column label="状态" :width="allCols.status">
-            <template #default="{ row }">
-              <el-tag size="small" :type="sampleStatusLabel(row.status).type">
-                {{ sampleStatusLabel(row.status).text }}
-              </el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column prop="device_model" label="产品" :width="allCols.product">
-            <template #default="{ row }">{{ row.device_model || '—' }}</template>
-          </el-table-column>
-          <el-table-column label="结论" :width="allCols.conclusion">
-            <template #default="{ row }">{{ conclusionLabel(row.expected_conclusion) }}</template>
-          </el-table-column>
-          <el-table-column prop="sample_version" label="版本" :width="allCols.version" />
-          <el-table-column prop="creator" label="创建人" :width="allCols.creator" show-overflow-tooltip>
-            <template #default="{ row }">{{ row.creator || '—' }}</template>
-          </el-table-column>
-          <el-table-column label="操作" :width="allCols.action" fixed="right" align="center">
-            <template #default="{ row }">
-              <el-dropdown trigger="click" @command="(cmd: string) => onAllAction(cmd, row)">
-                <button class="row-more-btn">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <circle cx="12" cy="5" r="1" />
-                    <circle cx="12" cy="12" r="1" />
-                    <circle cx="12" cy="19" r="1" />
-                  </svg>
-                </button>
-                <template #dropdown>
-                  <el-dropdown-menu>
-                    <el-dropdown-item command="detail">🔍 详情</el-dropdown-item>
-                    <el-dropdown-item v-if="row.status === 'superseded'" command="edit" divided>
-                      ✏️ 编辑
-                    </el-dropdown-item>
-                    <el-dropdown-item v-if="row.status === 'approved'" command="supersede" divided>
-                      🚫 标记失效
-                    </el-dropdown-item>
-                    <el-dropdown-item v-if="row.status === 'superseded'" command="delete"
-                      style="color:var(--chat-popup-danger-hover-text)">🗑️ 删除</el-dropdown-item>
-                  </el-dropdown-menu>
-                </template>
-              </el-dropdown>
-            </template>
-          </el-table-column>
+            <el-table-column prop="id" label="ID" :width="allCols.id" />
+            <el-table-column prop="question" label="问题" :width="allCols.question" show-overflow-tooltip>
+              <template #default="{ row }">
+                <!-- 点问题直接看详情：与行内「更多 → 详情」共用 onAllAction，只有一处实现 -->
+                <span class="cell-link" role="button" tabindex="0" @click="onAllAction('detail', row)"
+                  @keydown.enter.prevent="onAllAction('detail', row)"
+                  @keydown.space.prevent="onAllAction('detail', row)">{{ row.question }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column prop="category" label="类别" :width="allCols.category">
+              <template #default="{ row }">{{ row.category || '—' }}</template>
+            </el-table-column>
+            <el-table-column label="状态" :width="allCols.status">
+              <template #default="{ row }">
+                <el-tag size="small" :type="sampleStatusLabel(row.status).type">
+                  {{ sampleStatusLabel(row.status).text }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column prop="device_model" label="产品" :width="allCols.product">
+              <template #default="{ row }">{{ row.device_model || '—' }}</template>
+            </el-table-column>
+            <el-table-column label="结论" :width="allCols.conclusion">
+              <template #default="{ row }">{{ conclusionLabel(row.expected_conclusion) }}</template>
+            </el-table-column>
+            <el-table-column prop="sample_version" label="版本" :width="allCols.version" />
+            <el-table-column prop="creator" label="创建人" :width="allCols.creator" show-overflow-tooltip>
+              <template #default="{ row }">{{ row.creator || '—' }}</template>
+            </el-table-column>
+            <el-table-column label="操作" :width="allCols.action" fixed="right" align="center">
+              <template #default="{ row }">
+                <el-dropdown trigger="click" @command="(cmd: string) => onAllAction(cmd, row)">
+                  <button class="row-more-btn">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <circle cx="12" cy="5" r="1" />
+                      <circle cx="12" cy="12" r="1" />
+                      <circle cx="12" cy="19" r="1" />
+                    </svg>
+                  </button>
+                  <template #dropdown>
+                    <el-dropdown-menu>
+                      <el-dropdown-item command="detail">🔍 详情</el-dropdown-item>
+                      <el-dropdown-item v-if="row.status === 'superseded'" command="edit" divided>
+                        ✏️ 编辑
+                      </el-dropdown-item>
+                      <el-dropdown-item v-if="row.status === 'approved'" command="supersede" divided>
+                        🚫 标记失效
+                      </el-dropdown-item>
+                      <el-dropdown-item v-if="row.status === 'superseded'" command="delete"
+                        style="color:var(--chat-popup-danger-hover-text)">🗑️ 删除</el-dropdown-item>
+                    </el-dropdown-menu>
+                  </template>
+                </el-dropdown>
+              </template>
+            </el-table-column>
           </el-table>
         </div>
         <div v-if="!loading && allItems.length === 0" class="empty-hint">暂无样本</div>
@@ -437,8 +440,8 @@
             <template v-if="currentSourceFeedbackId != null">
               <span data-testid="sample-source-feedback">反馈 #{{ currentSourceFeedbackId }}</span>
               <span v-if="current.source_type" class="source-type-text">（{{ current.source_type }}）</span>
-              <el-button link type="primary" size="small" class="return-feedback-btn" data-testid="sample-return-feedback"
-                @click="goBackToFeedback">返回原反馈</el-button>
+              <el-button link type="primary" size="small" class="return-feedback-btn"
+                data-testid="sample-return-feedback" @click="goBackToFeedback">返回原反馈</el-button>
             </template>
             <span v-else>—</span>
           </el-descriptions-item>
@@ -502,7 +505,6 @@
             <span v-if="item.reason">：{{ item.reason }}</span>
           </el-timeline-item>
         </el-timeline>
-        <div v-else class="empty-hint">暂无审核记录</div>
 
         <template v-if="current.trace_id">
           <h4 class="section-title">当时的检索轨迹</h4>
@@ -569,7 +571,9 @@
         </p>
         <div class="export-row">
           <span class="export-label">当前范围</span>
-          <span class="export-value">{{ currentTabLabel }} · 共 {{ currentListTotal }} 条 · 当前页 {{ currentPageItems.length }} 条</span>
+          <span class="export-value">{{ currentTabLabel }} · 共 {{ currentListTotal }} 条 · 当前页 {{ currentPageItems.length
+            }}
+            条</span>
         </div>
         <div class="export-row">
           <span class="export-label">范围</span>
@@ -600,7 +604,8 @@
       </div>
       <template #footer>
         <el-button :disabled="exporting" @click="exportDialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="exporting" :disabled="currentPageItems.length === 0 && (exportScope === 'page' || currentListTotal === 0)"
+        <el-button type="primary" :loading="exporting"
+          :disabled="currentPageItems.length === 0 && (exportScope === 'page' || currentListTotal === 0)"
           @click="confirmAdvancedExport">开始导出</el-button>
       </template>
     </el-dialog>
@@ -1732,13 +1737,27 @@ onBeforeUnmount(() => {
   color: var(--chat-source-muted, #909399);
 }
 
-.health-ok { color: #67c23a; }
-.health-warn { color: #e6a23c; }
-.health-bad { color: #f56c6c; }
+.health-ok {
+  color: #67c23a;
+}
+
+.health-warn {
+  color: #e6a23c;
+}
+
+.health-bad {
+  color: #f56c6c;
+}
 
 /* 结论缺口 / 上次回归占位后，文字比数字长，单独放宽 */
-.health-wide { min-width: 140px; }
-.health-wide .health-value { font-size: 14px; font-weight: 500; }
+.health-wide {
+  min-width: 140px;
+}
+
+.health-wide .health-value {
+  font-size: 14px;
+  font-weight: 500;
+}
 
 /* ── 溯源戳与证据快照 ─────────────────────────────────────────── */
 .trace-stamp {
@@ -1858,24 +1877,103 @@ onBeforeUnmount(() => {
 }
 
 /* 导出范围确认弹窗 */
-.export-dialog-body { display: flex; flex-direction: column; gap: 14px; }
-.export-hint { margin: 0; font-size: 13px; line-height: 1.6; color: var(--chat-sidebar-section, #909399); }
-.export-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
-.export-label { flex: 0 0 68px; font-size: 13px; font-weight: 600; color: var(--chat-layout-text, #303133); }
-.export-value { font-size: 13px; line-height: 1.5; color: var(--chat-sidebar-nav-text, #606266); }
-.export-scope-note { padding: 8px 10px; border-radius: 6px; font-size: 12px; line-height: 1.6; background: var(--adm-page-bg, #f5f7fa); color: var(--chat-sidebar-nav-text, #606266); word-break: break-word; }
-.export-options { display: flex; flex-wrap: wrap; gap: 8px 18px; padding-top: 2px; }
-.export-error { margin: 0; padding: 8px 10px; border-radius: 6px; font-size: 13px; line-height: 1.5; color: #f56c6c; background: #fef0f0; word-break: break-word; }
-.focus-sample-banner {
-  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
-  margin-bottom: 10px; padding: 8px 12px; border-radius: 6px; font-size: 13px; line-height: 1.6;
-  color: var(--el-color-primary); background: var(--el-color-primary-light-9, #ecf5ff);
+.export-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
 }
-.source-type-text { margin-left: 6px; font-size: 12px; color: var(--chat-sidebar-section, #909399); }
-.return-feedback-btn { margin-left: 10px; }
-.quality-table-wrap :deep(.row-focus-sample td.el-table__cell) { background: var(--el-color-primary-light-9, #ecf5ff) !important; }
-.quality-table-wrap :deep(.row-focus-sample td.el-table__cell:first-child) { box-shadow: inset 3px 0 0 var(--el-color-primary); }
+
+.export-hint {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--chat-sidebar-section, #909399);
+}
+
+.export-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.export-label {
+  flex: 0 0 68px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--chat-layout-text, #303133);
+}
+
+.export-value {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--chat-sidebar-nav-text, #606266);
+}
+
+.export-scope-note {
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.6;
+  background: var(--adm-page-bg, #f5f7fa);
+  color: var(--chat-sidebar-nav-text, #606266);
+  word-break: break-word;
+}
+
+.export-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  padding-top: 2px;
+}
+
+.export-error {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #f56c6c;
+  background: #fef0f0;
+  word-break: break-word;
+}
+
+.focus-sample-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--el-color-primary);
+  background: var(--el-color-primary-light-9, #ecf5ff);
+}
+
+.source-type-text {
+  margin-left: 6px;
+  font-size: 12px;
+  color: var(--chat-sidebar-section, #909399);
+}
+
+.return-feedback-btn {
+  margin-left: 10px;
+}
+
+.quality-table-wrap :deep(.row-focus-sample td.el-table__cell) {
+  background: var(--el-color-primary-light-9, #ecf5ff) !important;
+}
+
+.quality-table-wrap :deep(.row-focus-sample td.el-table__cell:first-child) {
+  box-shadow: inset 3px 0 0 var(--el-color-primary);
+}
+
 @media (max-width: 600px) {
-  .export-label { flex-basis: 100%; }
+  .export-label {
+    flex-basis: 100%;
+  }
 }
 </style>

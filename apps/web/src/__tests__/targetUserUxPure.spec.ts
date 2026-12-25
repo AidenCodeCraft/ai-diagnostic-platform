@@ -18,7 +18,6 @@ import {
   buildTargetMarkdown,
   collectDeliveryEvidence,
   defaultExportOptions,
-  deriveSessionMeta,
   exportableMessages,
   previewExport,
   sanitizeAnswerForExport,
@@ -180,13 +179,13 @@ describe('TU-M3 导出交付纯逻辑', () => {
     { id: 'u2', _dbId: 13, role: 'user', content: '还是无法上电', createdAt: 30 },
     { id: 'a2', _dbId: 14, role: 'assistant', content: '请测量电压并检查线路。', createdAt: 40, versions: [{ content: '旧版', model: 'model-old' }, { content: '请测量电压并检查线路。', model: 'mock-demo' }], activeVersion: 1, sources: ['现场照片'] },
   ]
-  const meta = { sessionId: 7, title: 'DT-100 无法上电', deviceModel: 'DT-100', faultTitle: '无法上电', faultCode: 'P0A1F', now: new Date('2026-03-02T03:04:05Z') }
+  const meta = { sessionId: 7, title: 'DT-100 无法上电', now: new Date('2026-03-02T03:04:05Z') }
 
-  it('默认选项保守：会话范围、Markdown、仅摘要、隐藏内部信息、不附加设备故障', () => {
+  it('默认选项保守：会话范围、Markdown、仅摘要、隐藏内部信息、不含诊断抬头', () => {
     const opts = defaultExportOptions()
     expect(opts).toEqual({
       scope: 'session', format: 'markdown', attachmentMode: 'summary', deliveryMode: 'reference',
-      hideInternal: true, includeDeviceFault: false, selectedIds: [],
+      hideInternal: true, selectedIds: [],
     })
     const last = defaultExportOptions('last', 'pdf')
     expect(last.scope).toBe('last')
@@ -235,39 +234,32 @@ describe('TU-M3 导出交付纯逻辑', () => {
     expect(md).not.toContain('内部推理不可导出')
     expect(md).not.toContain('工具调用')
     expect(md).not.toContain('/app/')
+    expect(md).not.toContain('诊断抬头')
     expect(md).not.toContain('- 设备型号：DT-100')
     expect(md).toContain('附件引用摘要：1 个文件（power.log）')
   })
 
-  it('可选项：包含设备/故障、完整附件清单、最近回答与勾选消息范围', () => {
-    const opts: ExportOptions = { ...defaultExportOptions('last'), includeDeviceFault: true, attachmentMode: 'full' }
+  it('可选项：完整附件清单、最近回答与勾选消息范围，且不再导出诊断抬头', () => {
+    const opts: ExportOptions = { ...defaultExportOptions('last'), attachmentMode: 'full' }
     const md = buildTargetMarkdown(messages, opts, meta)
-    expect(md).toContain('- 设备型号：DT-100')
-    expect(md).toContain('- 故障标题：无法上电')
-    expect(md).toContain('- 故障码：P0A1F')
+    expect(md).not.toContain('诊断抬头')
+    expect(md).not.toContain('- 设备型号：')
+    expect(md).not.toContain('- 故障标题：')
+    expect(md).not.toContain('- 故障码：')
     expect(md).not.toContain('附件引用摘要') // 最近回答不包含早先提问的附件
     expect(md).toContain('范围：最近一条回答')
     expect(md).not.toContain('先检查 24V 保险丝')
     expect(md).toContain('请测量电压并检查线路。')
 
-    const full = buildTargetMarkdown(messages, { ...defaultExportOptions('session'), attachmentMode: 'full', includeDeviceFault: true }, meta)
+    const full = buildTargetMarkdown(messages, { ...defaultExportOptions('session'), attachmentMode: 'full' }, meta)
     expect(full).toContain('### 附件清单')
     expect(full).toContain('- power.log（text/plain，2 KB）')
+    expect(full).not.toContain('诊断抬头')
     const selected = buildTargetMarkdown(messages, { ...defaultExportOptions('selected'), selectedIds: ['12'] }, meta)
     expect(selected).toContain('范围：勾选消息')
     expect(selected).toContain('包含回答数：1')
     expect(selected).not.toContain('请测量电压并检查线路。')
     expect(selected).toContain('- 模型：deepseek-chat')
-  })
-
-  it('从用户问题启发式提取设备/故障；无数据时显示保守未知', () => {
-    const derived = deriveSessionMeta(messages)
-    expect(derived.deviceModel).toBe('DT-100')
-    expect(derived.faultTitle).toContain('无法上电')
-    const empty = deriveSessionMeta([{ role: 'user', content: '你好', createdAt: 1 }], { title: null })
-    expect(empty.deviceModel).toBe('未注明')
-    expect(empty.faultTitle).toBe('未注明')
-    expect(empty.model).toBe('未知模型')
   })
 
   it('导出预览给出文件名、范围后缀、格式、包含回答数、篇幅与估算页数', () => {

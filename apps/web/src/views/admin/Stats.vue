@@ -3,9 +3,6 @@
     <div class="page-head">
       <h2 class="page-title">回答质量统计</h2>
     </div>
-    <p class="page-desc">
-      统计用户在回答下的主动评价（有帮助/无帮助），不是回答成功率，也不等于黄金集通过率。
-    </p>
 
     <!-- 时间范围与刷新：位于标题下方，样式与「运行监控」工具栏一致 -->
     <div class="monitor-toolbar">
@@ -126,10 +123,9 @@
         <!-- 内层可横向滚动：每个区间都带日期后总宽可能超出卡片 -->
         <div class="trend-scroll">
           <div class="trend" role="img" :aria-label="chartAriaLabel">
-            <div v-for="(row, i) in trendRows" :key="row.date" class="trend-col"
-              :style="{ minWidth: labelMinWidth }" :class="{ active: hoverIndex === i }"
-              @mouseenter="onColumnEnter(row, i, $event)" @mouseleave="onColumnLeave"
-              @focus="onColumnFocus(row, i, $event)" @blur="onColumnLeave" tabindex="0"
+            <div v-for="(row, i) in trendRows" :key="row.date" class="trend-col" :style="{ minWidth: labelMinWidth }"
+              :class="{ active: hoverIndex === i }" @mouseenter="onColumnEnter(row, i, $event)"
+              @mouseleave="onColumnLeave" @focus="onColumnFocus(row, i, $event)" @blur="onColumnLeave" tabindex="0"
               :aria-label="`${row.date}：有帮助 ${row.helpful}，无帮助 ${row.not_helpful}`">
               <!-- 每个区间两根柱：蓝=有帮助，橙=无帮助，同一刻度内并排 -->
               <div class="bar-pair">
@@ -391,7 +387,12 @@ fetchStats()
 </script>
 
 <style scoped>
-.page-head { display: flex; align-items: center; justify-content: space-between; }
+.page-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
 .page-desc {
   margin: 6px 0 12px;
   max-width: 920px;
@@ -401,25 +402,82 @@ fetchStats()
 }
 
 /* 与「运行监控」的 monitor-toolbar 完全一致：标题下方、12px 间距、primary 按钮 */
-.monitor-toolbar { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
-
-.stat-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px; margin-bottom: 18px; }
-.stat-card {
-  background: var(--chat-popup-bg); border: 1px solid var(--chat-popup-border);
-  border-radius: 10px; padding: 16px 18px;
+.monitor-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
 }
-.stat-label { font-size: 13px; color: var(--chat-source-muted); margin-bottom: 8px; }
-.stat-value { font-size: 26px; font-weight: 600; color: var(--chat-layout-text); line-height: 1.2; }
-.stat-sub { font-size: 12px; color: var(--chat-source-muted); margin-top: 6px; }
+
+.stat-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.stat-card {
+  background: var(--chat-popup-bg);
+  border: 1px solid var(--chat-popup-border);
+  border-radius: 10px;
+  padding: 16px 18px;
+}
+
+.stat-label {
+  font-size: 13px;
+  color: var(--chat-source-muted);
+  margin-bottom: 8px;
+}
+
+.stat-value {
+  font-size: 26px;
+  font-weight: 600;
+  color: var(--chat-layout-text);
+  line-height: 1.2;
+}
+
+.stat-sub {
+  font-size: 12px;
+  color: var(--chat-source-muted);
+  margin-top: 6px;
+}
 
 .chart-card {
-  background: var(--chat-popup-bg); border: 1px solid var(--chat-popup-border);
-  border-radius: 10px; padding: 16px 18px; margin-bottom: 18px;
+  background: var(--chat-popup-bg);
+  border: 1px solid var(--chat-popup-border);
+  border-radius: 10px;
+  padding: 16px 18px;
+  margin-bottom: 18px;
 }
-.chart-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; margin-bottom: 14px; }
-.chart-title { font-size: 15px; font-weight: 600; color: var(--chat-layout-text); }
-.chart-hint { font-size: 13px; color: var(--chat-source-muted); }
-.chart-title-group { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-width: 0; }
+
+.chart-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin-bottom: 14px;
+}
+
+.chart-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--chat-layout-text);
+}
+
+.chart-hint {
+  font-size: 13px;
+  color: var(--chat-source-muted);
+}
+
+.chart-title-group {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
 .chart-sub {
   display: inline-block;
   padding: 1px 8px;
@@ -432,9 +490,26 @@ fetchStats()
 }
 
 /* 按回答模型表：原生 table + 外层横向滚动，窄屏不挤压不截断 */
-.model-empty { text-align: center; padding: 20px 0; color: var(--chat-source-muted); font-size: 13px; }
-.model-scroll { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
-.model-table { width: 100%; border-collapse: collapse; font-size: 13px; color: var(--chat-popup-text); }
+.model-empty {
+  text-align: center;
+  padding: 20px 0;
+  color: var(--chat-source-muted);
+  font-size: 13px;
+}
+
+.model-scroll {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.model-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  color: var(--chat-popup-text);
+}
+
 .model-table th,
 .model-table td {
   padding: 9px 12px;
@@ -442,14 +517,22 @@ fetchStats()
   text-align: right;
   white-space: nowrap;
 }
+
 .model-table th {
   font-weight: 500;
   color: var(--chat-source-muted);
   background: var(--chat-source-bg);
 }
+
 .model-table th:first-child,
-.model-table td:first-child { text-align: left; }
-.model-table tbody tr:last-child td { border-bottom: none; }
+.model-table td:first-child {
+  text-align: left;
+}
+
+.model-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
 .model-cell {
   min-width: 140px;
   max-width: 320px;
@@ -457,6 +540,7 @@ fetchStats()
   white-space: normal !important;
   overflow-wrap: anywhere;
 }
+
 .demo-tag {
   display: inline-block;
   margin-right: 6px;
@@ -470,27 +554,117 @@ fetchStats()
   line-height: 18px;
   vertical-align: 1px;
 }
-[data-theme='dark'] .demo-tag { color: #fbbf24; }
-.model-foot { margin: 10px 0 0; font-size: 12px; line-height: 1.5; color: var(--chat-source-muted); }
 
-.type-bars { display: flex; flex-direction: column; gap: 10px; }
-.type-bar-row { display: flex; align-items: center; gap: 12px; }
-.type-bar-label { width: 110px; font-size: 13px; color: var(--chat-popup-text); flex-shrink: 0; }
-.type-bar-label.top { color: var(--chart-not-helpful); font-weight: 600; }
-.type-bar-track { flex: 1; height: 10px; background: var(--chat-source-bg); border-radius: 999px; overflow: hidden; }
-.type-bar-fill { height: 100%; background: var(--chart-not-helpful-soft); border-radius: 999px; transition: width 0.3s; }
-.type-bar-fill.top { background: var(--chart-not-helpful); }
-.type-bar-count { width: 40px; text-align: right; font-size: 13px; color: var(--chat-popup-text); }
+[data-theme='dark'] .demo-tag {
+  color: #fbbf24;
+}
 
-.legend { display: flex; align-items: center; gap: 16px; font-size: 13px; color: var(--chat-source-muted); }
-.legend-item { display: inline-flex; align-items: center; gap: 6px; }
-.legend-total { font-size: 13px; font-weight: 600; color: var(--chat-popup-text); }
-.legend-line { width: 14px; height: 4px; border-radius: 2px; display: inline-block; }
-.legend-line.helpful { background: var(--chart-helpful); }
-.legend-line.not-helpful { background: var(--chart-not-helpful); }
-.legend-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
-.legend-dot.helpful { background: var(--chart-helpful); }
-.legend-dot.not-helpful { background: var(--chart-not-helpful); }
+.model-foot {
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--chat-source-muted);
+}
+
+.type-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.type-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.type-bar-label {
+  width: 110px;
+  font-size: 13px;
+  color: var(--chat-popup-text);
+  flex-shrink: 0;
+}
+
+.type-bar-label.top {
+  color: var(--chart-not-helpful);
+  font-weight: 600;
+}
+
+.type-bar-track {
+  flex: 1;
+  height: 10px;
+  background: var(--chat-source-bg);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.type-bar-fill {
+  height: 100%;
+  background: var(--chart-not-helpful-soft);
+  border-radius: 999px;
+  transition: width 0.3s;
+}
+
+.type-bar-fill.top {
+  background: var(--chart-not-helpful);
+}
+
+.type-bar-count {
+  width: 40px;
+  text-align: right;
+  font-size: 13px;
+  color: var(--chat-popup-text);
+}
+
+.legend {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  font-size: 13px;
+  color: var(--chat-source-muted);
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.legend-total {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--chat-popup-text);
+}
+
+.legend-line {
+  width: 14px;
+  height: 4px;
+  border-radius: 2px;
+  display: inline-block;
+}
+
+.legend-line.helpful {
+  background: var(--chart-helpful);
+}
+
+.legend-line.not-helpful {
+  background: var(--chart-not-helpful);
+}
+
+.legend-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.legend-dot.helpful {
+  background: var(--chart-helpful);
+}
+
+.legend-dot.not-helpful {
+  background: var(--chart-not-helpful);
+}
 
 /* ============================== 柱列图 ==============================
    与「运行监控」的失败趋势/零命中趋势同一套布局：flex 均分、每列一柱、
@@ -533,8 +707,14 @@ fetchStats()
 }
 
 /* 悬停/聚焦高亮整列，进一步明确「提示属于这一列」 */
-.trend-col.active { background: var(--chat-source-bg); }
-.trend-col:focus-visible { outline: 2px solid var(--chart-helpful); outline-offset: 1px; }
+.trend-col.active {
+  background: var(--chat-source-bg);
+}
+
+.trend-col:focus-visible {
+  outline: 2px solid var(--chart-helpful);
+  outline-offset: 1px;
+}
 
 .bar-pair {
   display: flex;
@@ -552,8 +732,13 @@ fetchStats()
   transition: height 0.2s ease;
 }
 
-.trend-bar.helpful { background: var(--chart-helpful); }
-.trend-bar.not-helpful { background: var(--chart-not-helpful); }
+.trend-bar.helpful {
+  background: var(--chart-helpful);
+}
+
+.trend-bar.not-helpful {
+  background: var(--chart-not-helpful);
+}
 
 .trend-label {
   margin-top: 6px;
@@ -584,16 +769,51 @@ fetchStats()
   z-index: 20;
 }
 
-.tooltip-date { font-size: 13px; font-weight: 600; color: var(--chat-layout-text); margin-bottom: 4px; }
-.tooltip-row { display: flex; align-items: center; gap: 8px; }
-.tooltip-row b { margin-left: auto; font-weight: 600; color: var(--chat-layout-text); }
+.tooltip-date {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--chat-layout-text);
+  margin-bottom: 4px;
+}
 
-.table-wrap { background: var(--chat-popup-bg); border-radius: 8px; overflow: hidden; }
+.tooltip-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tooltip-row b {
+  margin-left: auto;
+  font-weight: 600;
+  color: var(--chat-layout-text);
+}
+
+.table-wrap {
+  background: var(--chat-popup-bg);
+  border-radius: 8px;
+  overflow: hidden;
+}
 
 /* 分页：与「日志与任务」同一套右下角布局 */
-.conv-pager { display: flex; justify-content: flex-end; margin-top: 12px; }
-.conv-pager .pager-total { margin-right: 12px; font-size: 13px; color: var(--chat-source-muted); line-height: 32px; }
-.empty-hint { text-align: center; padding: 32px 0; color: var(--chat-source-muted); font-size: 13px; }
+.conv-pager {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+
+.conv-pager .pager-total {
+  margin-right: 12px;
+  font-size: 13px;
+  color: var(--chat-source-muted);
+  line-height: 32px;
+}
+
+.empty-hint {
+  text-align: center;
+  padding: 32px 0;
+  color: var(--chat-source-muted);
+  font-size: 13px;
+}
 
 /* 快照时间：与「运行监控」页脚完全一致 */
 .foot {

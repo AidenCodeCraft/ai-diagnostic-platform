@@ -61,8 +61,8 @@
         <!-- 状态构成条：一眼看出积压在哪一类状态 -->
         <div v-if="statusSlices.length" class="stack-wrap">
           <div class="stack">
-            <div v-for="slice in statusSlices" :key="slice.status" class="stack-seg"
-              :class="`seg-${slice.status}`" :style="{ width: stackWidth(slice.share) }" />
+            <div v-for="slice in statusSlices" :key="slice.status" class="stack-seg" :class="`seg-${slice.status}`"
+              :style="{ width: stackWidth(slice.share) }" />
           </div>
           <div class="stack-legend">
             <span v-for="slice in statusSlices" :key="slice.status" class="legend-item tip"
@@ -126,7 +126,7 @@
         <!-- 失败趋势：只有按时间看才能区分「偶发」和「正在恶化」 -->
         <div v-if="ingestTrend.length" class="sub-block">
           <div class="sub-head"><span class="sub-title">失败趋势（{{ granularityLabel(health?.ingest?.trend_granularity)
-              }}）</span>
+          }}）</span>
           </div>
           <div class="trend">
             <div v-for="point in ingestTrend" :key="point.bucket" class="trend-col tip"
@@ -184,11 +184,6 @@
           不是该时间窗的完整总量。
         </p>
 
-        <!-- 时间窗内没有任何检索时明确说明，避免把「无数据」误读成「100% 有效」 -->
-        <p v-if="retrievalEmpty" class="inline-note">
-          该时间窗内没有检索记录（提问数为 0），有效率与各项比率暂无可比基数，显示为「—」。
-        </p>
-
         <el-table :data="conclusionRows" stripe :row-class-name="conclusionRowClass">
           <!-- 结论表同样均分：label 列不设固定宽度 -->
           <el-table-column prop="label" label="结论分支" align="center" min-width="100" />
@@ -231,7 +226,7 @@
 
         <div v-if="retrievalTrend.length" class="sub-block">
           <div class="sub-head"><span class="sub-title">零命中趋势（{{ granularityLabel(health?.retrieval?.trend_granularity)
-              }}）</span></div>
+          }}）</span></div>
           <div class="trend">
             <div v-for="point in retrievalTrend" :key="point.bucket" class="trend-col tip"
               :data-tip="`${point.bucket} 提问 ${point.count} 次，零命中 ${point.zero_hits} 次`">

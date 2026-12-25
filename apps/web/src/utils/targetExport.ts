@@ -5,7 +5,6 @@ import {
   MOCK_DISCLAIMER,
   safeFilenamePart,
 } from './feedbackReceipt'
-import { diagnosisHeaderFields, diagnosisHeaderMarkdownLines } from './diagnosisHeader'
 
 export type ExportScope = 'session' | 'last' | 'selected'
 export type ExportFormat = 'markdown' | 'pdf'
@@ -19,7 +18,6 @@ export interface ExportOptions {
   /** reference：只保留既有引用摘要；package：在报告末尾附可核对的交付包证据 */
   deliveryMode: DeliveryExportMode
   hideInternal: boolean
-  includeDeviceFault: boolean
   selectedIds: string[]
 }
 
@@ -39,7 +37,7 @@ export interface ExportPreview {
 export function defaultExportOptions(scope: ExportScope = 'session', format: ExportFormat = 'markdown'): ExportOptions {
   return {
     scope, format, attachmentMode: 'summary', deliveryMode: 'reference',
-    hideInternal: true, includeDeviceFault: false, selectedIds: [],
+    hideInternal: true, selectedIds: [],
   }
 }
 
@@ -410,7 +408,6 @@ function clipExportExcerpt(text: string, fromEnd: boolean, maxLength = 260): str
 
 function exportChecklist(
   messages: any[], options: ExportOptions, evidence: DeliveryEvidenceSummary,
-  meta: { deviceFault?: boolean; faultCode?: boolean; headerExplicit?: boolean; headerLabels?: string[] } = {},
 ): { included: string[]; notIncluded: string[] } {
   const included: string[] = ['回答正文（仅当前激活版本）', '模型、时间与版本信息']
   const notIncluded: string[] = ['思维过程（thinking）']
@@ -442,32 +439,8 @@ function exportChecklist(
   } else {
     notIncluded.push('附件（本次范围内未提供）')
   }
-  if (options.includeDeviceFault) {
-    if (meta.headerExplicit) {
-      // 会话抬头模式：只列出用户真实填写的字段；未填写时明确不生成、不推断。
-      if (meta.headerLabels && meta.headerLabels.length) included.push(`诊断抬头：${meta.headerLabels.join('、')}`)
-      else notIncluded.push('诊断抬头（当前会话未填写，不生成）')
-    } else {
-      included.push(meta.faultCode ? '设备型号、故障标题与故障码' : '设备型号与故障标题')
-    }
-  } else {
-    notIncluded.push(meta.headerExplicit ? '诊断抬头（未勾选“添加设备型号和故障标题”）' : '设备型号与故障标题（未勾选）')
-  }
   included.push(options.format === 'pdf' ? '浏览器内生成的 PDF' : 'Markdown 文件')
   return { included, notIncluded }
-}
-
-export function deriveSessionMeta(messages: any[], fallback?: { title?: string | null; model?: string | null }): { deviceModel: string; faultTitle: string; model: string } {
-  const text = exportableMessages(messages).map(m => String(m.role === 'user' ? m.content : '')).join('\n')
-  const deviceMatch = text.match(/(?:设备型号|车型|机型)\s*[:：]\s*([^\s，,。；;]{1,24})/)
-    || text.match(/\b([A-Z]{1,5}[-_][A-Za-z0-9]{2,15})\b/)
-  const faultMatch = text.match(/^([^\n。！？]{2,20}(?:故障|异常|无法|不上电|黑屏|报错|死机|无法启动|无输出|不工作)[^\n。！？]{0,16})/m)
-  const models = messages.filter((m: any) => m?.role === 'assistant').map((m: any) => resolveAnswerEvidence(m, fallback?.model).model).filter(Boolean)
-  return {
-    deviceModel: deviceMatch?.[1] || '未注明',
-    faultTitle: faultMatch?.[1]?.trim() || String(fallback?.title || '未注明'),
-    model: models[models.length - 1] || fallback?.model || '未知模型',
-  }
 }
 
 export function previewExport(
@@ -475,9 +448,6 @@ export function previewExport(
   options: ExportOptions,
   meta: {
     sessionId?: number | string; title?: string | null; now?: Date; model?: string | null
-    faultCode?: string | null; deviceModel?: string | null; faultTitle?: string | null
-    /** true：使用用户填写的会话抬头，未填字段不生成、不用启发式推断补写 */
-    headerExplicit?: boolean
   } = {},
 ): ExportPreview {
   const picked = selectExportMessages(messages, options)
@@ -493,12 +463,7 @@ export function previewExport(
   // 按约 700 字/页估算，仅作预览，不承诺精确分页
   const estimatedPages = Math.max(1, Math.ceil(characters / 700))
   const evidence = collectDeliveryEvidence(picked, meta.model)
-  const headerLabels = meta.headerExplicit
-    ? diagnosisHeaderFields({ deviceModel: meta.deviceModel ?? '', faultCode: meta.faultCode ?? '', faultTitle: meta.faultTitle ?? '' }).map(f => f.label)
-    : []
-  const checklist = exportChecklist(picked, options, evidence, {
-    faultCode: !!meta.faultCode, headerExplicit: !!meta.headerExplicit, headerLabels,
-  })
+  const checklist = exportChecklist(picked, options, evidence)
   return {
     filename, characters, lines, estimatedPages, title,
     includedCount: picked.filter(m => m.role === 'assistant').length,
@@ -513,11 +478,6 @@ export interface ExportBuildMeta {
   sessionId?: number | string
   title?: string | null
   model?: string | null
-  deviceModel?: string | null
-  faultCode?: string | null
-  faultTitle?: string | null
-  /** true：deviceModel/faultTitle/faultCode 来自用户填写的会话抬头；未填字段不输出、不推断 */
-  headerExplicit?: boolean
   generatedAt?: Date
   now?: Date
 }
@@ -527,24 +487,10 @@ export function buildTargetMarkdown(messages: any[], options: ExportOptions, met
   const picked = selectExportMessages(messages, options)
   if (!picked.length) return ''
   const now = meta.now || meta.generatedAt || new Date()
-  const derived = deriveSessionMeta(messages, { title: meta.title, model: meta.model })
   const title = meta.title || '对话记录'
   const out: string[] = [`# ${title}`, '']
   out.push(`- 导出时间：${now.toLocaleString('zh-CN')}`)
   if (meta.sessionId) out.push(`- 会话 ID：${meta.sessionId}`)
-  if (options.includeDeviceFault) {
-    if (meta.headerExplicit) {
-      const headerLines = diagnosisHeaderMarkdownLines({
-        deviceModel: meta.deviceModel ?? '', faultCode: meta.faultCode ?? '', faultTitle: meta.faultTitle ?? '',
-      })
-      if (headerLines.length) out.push(...headerLines)
-      else out.push('- 诊断抬头：未填写')
-    } else {
-      out.push(`- 设备型号：${meta.deviceModel || derived.deviceModel}`)
-      out.push(`- 故障标题：${meta.faultTitle || derived.faultTitle}`)
-      if (meta.faultCode) out.push(`- 故障码：${meta.faultCode}`)
-    }
-  }
   out.push(`- 范围：${options.scope === 'session' ? '整段会话' : options.scope === 'last' ? '最近一条回答' : '勾选消息'}`)
   out.push(`- 包含回答数：${picked.filter(m => m.role === 'assistant').length}`)
   out.push('')

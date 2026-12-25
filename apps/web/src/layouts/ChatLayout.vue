@@ -112,7 +112,6 @@
             @openEvidence="openEvidenceDrawer" @fillInput="fillInputFromAction" @sendAction="sendActionAsNewMessage"
             @openExport="openExportDialog" @favoriteChanged="handleFavoriteChanged" />
           <div class="input-wrapper">
-            <DiagnosisHeaderBar v-model="diagnosisHeader" />
             <ScreenshotProofreadPanel :images="attachedImages" @remove="removeImage" @move="moveImage"
               @reRecognize="reRecognizeImage" />
             <ChatInputArea ref="inputAreaRef" v-model="inputText" :files="attachedFiles" :images="attachedImages"
@@ -157,7 +156,7 @@
       @open-knowledge="openKnowledge" @research="researchFromEvidence" />
     <ExportDialog v-model="exportVisible" :messages="displayMessages" :session-id="currentChatId"
       :title="currentChat()?.title || ''" :model="currentChatModel" :initial-scope="exportScope"
-      :initial-selected-ids="exportSelectedIds" :session-header="diagnosisHeader" />
+      :initial-selected-ids="exportSelectedIds" />
   </div>
 </template>
 
@@ -179,13 +178,6 @@ import { useUserStore } from '@/stores/user'
 import { pollAnalysis } from '@/utils/analysisPoll'
 import { watchIngestProgress } from '@/utils/ingestProgress'
 import { getActiveChatId, setActiveChatId, removeActiveChatId } from '@/utils/sessionState'
-import {
-  loadDiagnosisHeader,
-  saveDiagnosisHeader,
-  diagnosisHeaderUserKey,
-  type DiagnosisHeader,
-  type HeaderStorageLike,
-} from '@/utils/diagnosisHeader'
 import { messageExportId } from '@/utils/targetExport'
 
 import ChatSidebar from '@/components/chat/ChatSidebar.vue'
@@ -201,7 +193,6 @@ import ScreenshotProofreadPanel from '@/components/chat/ux/ScreenshotProofreadPa
 import FavoritesDrawer from '@/components/chat/ux/FavoritesDrawer.vue'
 import EvidenceDrawer from '@/components/chat/ux/EvidenceDrawer.vue'
 import ExportDialog from '@/components/chat/ux/ExportDialog.vue'
-import DiagnosisHeaderBar from '@/components/chat/ux/DiagnosisHeaderBar.vue'
 import MyFeedbackDrawer from '@/components/chat/ux/MyFeedbackDrawer.vue'
 import TaskCenterDrawer from '@/components/chat/ux/TaskCenterDrawer.vue'
 import MobileHandoffReceiveDialog from '@/components/chat/ux/MobileHandoffReceiveDialog.vue'
@@ -549,25 +540,6 @@ const isAdmin = computed(() => userStore.isAdmin)
 
 // ── 我的反馈抽屉（只读，仅本人；数据由后端 /feedbacks/mine 按认证身份过滤）──
 const myFeedbackVisible = ref(false)
-
-// ── 诊断抬头：仅本机 localStorage，按账号(user id + username) × 会话隔离 ──
-// 未登录（取不到 user key）时读写均不落盘；切换账号/会话后自动读到对应抬头或空值，绝不跨用户串用。
-function diagnosisStorage(): HeaderStorageLike | null {
-  try { return typeof window !== 'undefined' ? window.localStorage : null } catch { return null }
-}
-const diagnosisUserKey = computed(() => diagnosisHeaderUserKey(userStore.user ?? null))
-const diagnosisHeaderRevision = ref(0)
-const diagnosisHeader = computed<DiagnosisHeader>({
-  get: () => {
-    void diagnosisHeaderRevision.value
-    return loadDiagnosisHeader(diagnosisStorage(), diagnosisUserKey.value, currentChatId.value)
-  },
-  set: (value: DiagnosisHeader) => {
-    saveDiagnosisHeader(diagnosisStorage(), diagnosisUserKey.value, currentChatId.value, value)
-    // 以存储中的结果为准回显（未登录/存储不可写时保持空，不假装已保存）
-    diagnosisHeaderRevision.value++
-  },
-})
 
 // ── UI Actions ────────────────────────────────────────────────
 

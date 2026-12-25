@@ -93,6 +93,43 @@ def is_mock_row(provider: Any = None, model: Any = None) -> bool:
     return is_mock_name(provider) or is_mock_name(model)
 
 
+def _runtime_default_provider() -> str:
+    """返回当前生效的默认 LLM Provider，用于判断是否处于 Mock 演示模式。
+
+    聊天模型的后台配置（``system_config.json``）优先于启动环境
+    ``LLM_PROVIDER``；环境变量仍作为未写入后台配置时的默认值。
+    这样后台已切换为真实模型时，不会因容器环境仍保留 ``mock`` 而误报。
+    """
+
+    env_provider = str(getattr(settings, "LLM_PROVIDER", "") or "").strip()
+    try:
+        from app.services.knowledge import provider_registry as registry_module
+
+        cfg = registry_module._load_admin_config()
+        llm = cfg.get("llm") if isinstance(cfg, dict) else None
+        if isinstance(llm, dict):
+            models = llm.get("models")
+            if isinstance(models, list):
+                chosen = next(
+                    (
+                        item
+                        for item in models
+                        if isinstance(item, dict) and bool(item.get("isDefault"))
+                    ),
+                    next((item for item in models if isinstance(item, dict)), None),
+                )
+                if chosen is not None and str(chosen.get("model") or "").strip():
+                    provider = str(chosen.get("provider") or "").strip()
+                    if provider:
+                        return provider
+            legacy_provider = str(llm.get("provider") or "").strip()
+            if legacy_provider and str(llm.get("model") or "").strip():
+                return legacy_provider
+    except Exception:  # noqa: BLE001 - 配置不可读时退回启动环境默认值
+        pass
+    return env_provider
+
+
 def _doc_id_from_value(value: Any) -> Optional[int]:
     """把 candidate doc_id / sources[].id 统一成正整数；无法识别返回 None。"""
 
@@ -668,7 +705,7 @@ class OperationsService:
             # sessions without ids / feedback-only activity still count roughly
             mock_sessions_count = mock_feedback_activity if mock_feedback_activity else 0
 
-        runtime_provider_raw = str(getattr(settings, "LLM_PROVIDER", "") or "").strip()
+        runtime_provider_raw = _runtime_default_provider()
         runtime_mock = is_mock_name(runtime_provider_raw)
         mock_activity = bool(mock_model_names) or bool(mock_sessions_set) or mock_tokens > 0 or bool(mock_feedback_activity)
         mock_active = runtime_mock or mock_activity

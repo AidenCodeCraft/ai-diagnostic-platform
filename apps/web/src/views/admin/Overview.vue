@@ -3,25 +3,14 @@
     <div class="page-head">
       <div>
         <h2 class="page-title">运营概览</h2>
-        <p class="page-desc">
-          回答质量与运营闭环：对话会话 → 回答消息 → 回答反馈 → 黄金集回归。
-          有帮助率只统计用户主动评价，不是回答成功率，也不等于黄金集通过率；Mock 演示流量不计入正式统计。
-        </p>
       </div>
     </div>
 
     <!-- 时间范围 + 刷新 -->
     <div class="ops-toolbar">
       <div class="range-group" role="group" aria-label="时间范围">
-        <button
-          v-for="opt in RANGE_OPTIONS"
-          :key="opt.value"
-          type="button"
-          class="range-btn"
-          :class="{ active: days === opt.value }"
-          :aria-pressed="days === opt.value"
-          @click="selectDays(opt.value)"
-        >
+        <button v-for="opt in RANGE_OPTIONS" :key="opt.value" type="button" class="range-btn"
+          :class="{ active: days === opt.value }" :aria-pressed="days === opt.value" @click="selectDays(opt.value)">
           {{ opt.label }}
         </button>
       </div>
@@ -64,22 +53,12 @@
       <section class="ops-panel funnel-panel" aria-label="运营闭环漏斗">
         <div class="panel-head">
           <h3 class="panel-title">运营闭环漏斗</h3>
-          <span class="panel-hint">
-            点击任一环节直达对应明细；转化率相对上一步（黄金样本相对回答消息）
-          </span>
         </div>
         <div v-if="!funnelSteps.length" class="panel-empty small">暂无漏斗数据</div>
         <div v-else class="funnel-grid">
-          <button
-            v-for="(step, idx) in funnelSteps"
-            :key="step.key || idx"
-            type="button"
-            class="funnel-step"
-            :class="{ clickable: !!step.route }"
-            :disabled="!step.route"
-            :aria-label="stepAria(step)"
-            @click="go(step.route)"
-          >
+          <button v-for="(step, idx) in funnelSteps" :key="step.key || idx" type="button" class="funnel-step"
+            :class="{ clickable: !!step.route }" :disabled="!step.route" :aria-label="stepAria(step)"
+            @click="go(step.route)">
             <span class="funnel-top">
               <span class="funnel-label">{{ step.label }}</span>
               <span v-if="step.route" class="funnel-arrow" aria-hidden="true">→</span>
@@ -102,13 +81,8 @@
         <div v-if="!alerts.length" class="panel-empty small">暂无异常提醒</div>
         <ul v-else class="alert-list">
           <li v-for="(alert, idx) in alerts" :key="alert.key || idx">
-            <button
-              type="button"
-              class="alert-item"
-              :disabled="!alert.route"
-              :title="alert.route ? '查看相关页面' : undefined"
-              @click="go(alert.route)"
-            >
+            <button type="button" class="alert-item" :disabled="!alert.route"
+              :title="alert.route ? '查看相关页面' : undefined" @click="go(alert.route)">
               <span class="alert-sev" :class="severityClass(alert.severity)">{{ severityLabel(alert.severity) }}</span>
               <span class="alert-main">
                 <span class="alert-title">{{ alert.title || alert.key || '异动提醒' }}</span>
@@ -126,7 +100,6 @@
         <section class="ops-panel section-panel" data-section="quality" aria-label="回答质量">
           <div class="panel-head">
             <h3 class="panel-title">回答质量</h3>
-            <span class="panel-hint">评价来自用户主动反馈；有帮助率不是回答成功率</span>
           </div>
           <div class="metric-grid">
             <div v-for="m in qualityMetrics" :key="m.label" class="metric-item">
@@ -140,7 +113,6 @@
         <section class="ops-panel section-panel" data-section="feedback" aria-label="反馈闭环">
           <div class="panel-head">
             <h3 class="panel-title">反馈闭环</h3>
-            <span class="panel-hint">评价、审核、转黄金样本的处理进度；有帮助 + 无帮助 = 反馈总数</span>
           </div>
           <div class="metric-grid">
             <div v-for="m in feedbackMetrics" :key="m.label" class="metric-item">
@@ -154,7 +126,6 @@
         <section class="ops-panel section-panel" data-section="knowledge" aria-label="知识运营">
           <div class="panel-head">
             <h3 class="panel-title">知识运营</h3>
-            <span class="panel-hint">知识引用、检索命中与核验状态；零命中率按 0-1 口径</span>
           </div>
           <div class="metric-grid">
             <div v-for="m in knowledgeMetrics" :key="m.label" class="metric-item">
@@ -168,7 +139,6 @@
         <section class="ops-panel section-panel" data-section="golden" aria-label="黄金集与回归">
           <div class="panel-head">
             <h3 class="panel-title">黄金集与回归</h3>
-            <span class="panel-hint">黄金集回归独立于用户评价；回归通过率不与有帮助率混用</span>
           </div>
           <div class="metric-grid">
             <div v-for="m in goldenMetrics" :key="m.label" class="metric-item">
@@ -184,7 +154,6 @@
       <section class="ops-panel" aria-label="模型表现">
         <div class="panel-head">
           <h3 class="panel-title">模型表现</h3>
-          <span class="panel-hint">有帮助率为评价口径（有帮助 ÷ 有效回答反馈），不代表回答成功率</span>
         </div>
         <div v-if="!modelRows.length" class="panel-empty small">暂无模型调用数据</div>
         <div v-else class="table-scroll">
@@ -215,18 +184,12 @@
             </tbody>
           </table>
         </div>
-        <p class="panel-foot">
-          估算费用按模型定价折算，不等同于实际账单；Mock 演示模型流量不计入正式质量与费用统计。
-        </p>
       </section>
 
       <!-- 每日趋势：简单 CSS 迷你条 + 表格，窄屏横向滚动 -->
       <section class="ops-panel" aria-label="每日趋势">
         <div class="panel-head">
           <h3 class="panel-title">每日趋势</h3>
-          <span v-if="dailyRows.length" class="panel-hint">
-            共 {{ dailyRows.length }} 天；蓝条 = 有帮助，橙条 = 无帮助（回答反馈计数）
-          </span>
         </div>
         <div v-if="!dailyRows.length" class="panel-empty small">暂无每日趋势数据</div>
         <div v-else class="table-scroll daily-scroll">
@@ -249,10 +212,8 @@
                 <td>{{ formatNumber(row.helpful) }}</td>
                 <td>{{ formatNumber(row.not_helpful) }}</td>
                 <td class="bar-cell">
-                  <div
-                    class="mini-bars"
-                    :title="`${row.date || ''}：有帮助 ${formatNumber(row.helpful)}，无帮助 ${formatNumber(row.not_helpful)}`"
-                  >
+                  <div class="mini-bars"
+                    :title="`${row.date || ''}：有帮助 ${formatNumber(row.helpful)}，无帮助 ${formatNumber(row.not_helpful)}`">
                     <div class="mini-bar helpful" :style="{ width: dailyBarWidth(row.helpful) }"></div>
                     <div class="mini-bar not-helpful" :style="{ width: dailyBarWidth(row.not_helpful) }"></div>
                   </div>
@@ -460,57 +421,57 @@ function normalizeOverview(raw: unknown, fallbackDays: number): OperationsOvervi
 
   const funnel: OperationsFunnelItem[] = Array.isArray(raw.funnel)
     ? raw.funnel.filter(isRecord).map((item: Record<string, any>) => ({
-        key: String(item.key ?? ''),
-        label: typeof item.label === 'string' ? item.label : undefined,
-        count: asNullableNumber(item.count),
-      }))
+      key: String(item.key ?? ''),
+      label: typeof item.label === 'string' ? item.label : undefined,
+      count: asNullableNumber(item.count),
+    }))
     : []
 
   const models: OperationsModelRow[] = Array.isArray(raw.models)
     ? raw.models.filter(isRecord).map((item: Record<string, any>) => ({
-        model: typeof item.model === 'string' && item.model ? item.model : '未知模型',
-        sessions: asNumber(item.sessions),
-        answers: asNumber(item.answers),
-        helpful: asNumber(item.helpful),
-        not_helpful: asNumber(item.not_helpful),
-        helpful_rate: asNullableNumber(item.helpful_rate),
-        tokens: asNumber(item.tokens),
-        estimated_cost: asNullableNumber(item.estimated_cost),
-        is_mock: item.is_mock === true,
-      }))
+      model: typeof item.model === 'string' && item.model ? item.model : '未知模型',
+      sessions: asNumber(item.sessions),
+      answers: asNumber(item.answers),
+      helpful: asNumber(item.helpful),
+      not_helpful: asNumber(item.not_helpful),
+      helpful_rate: asNullableNumber(item.helpful_rate),
+      tokens: asNumber(item.tokens),
+      estimated_cost: asNullableNumber(item.estimated_cost),
+      is_mock: item.is_mock === true,
+    }))
     : []
 
   const daily: OperationsDailyRow[] = Array.isArray(raw.daily)
     ? raw.daily.filter(isRecord).map((item: Record<string, any>) => ({
-        date: String(item.date ?? ''),
-        sessions: asNumber(item.sessions),
-        answers: asNumber(item.answers),
-        helpful: asNumber(item.helpful),
-        not_helpful: asNumber(item.not_helpful),
-      }))
+      date: String(item.date ?? ''),
+      sessions: asNumber(item.sessions),
+      answers: asNumber(item.answers),
+      helpful: asNumber(item.helpful),
+      not_helpful: asNumber(item.not_helpful),
+    }))
     : []
 
   const alerts: OperationsAlert[] = Array.isArray(raw.alerts)
     ? raw.alerts.filter(isRecord).map((item: Record<string, any>) => ({
-        key: String(item.key ?? ''),
-        severity: typeof item.severity === 'string' ? item.severity : 'low',
-        title: typeof item.title === 'string' ? item.title : '',
-        hint: typeof item.hint === 'string' ? item.hint : '',
-        count: asNullableNumber(item.count) ?? undefined,
-        route: safeAdminRoute(item.route),
-      }))
+      key: String(item.key ?? ''),
+      severity: typeof item.severity === 'string' ? item.severity : 'low',
+      title: typeof item.title === 'string' ? item.title : '',
+      hint: typeof item.hint === 'string' ? item.hint : '',
+      count: asNullableNumber(item.count) ?? undefined,
+      route: safeAdminRoute(item.route),
+    }))
     : []
 
   const mock: OperationsMockInfo | null = isRecord(raw.mock)
     ? {
-        active: raw.mock.active === true,
-        provider: typeof raw.mock.provider === 'string' ? raw.mock.provider : null,
-        model: typeof raw.mock.model === 'string' ? raw.mock.model : null,
-        sessions: asNullableNumber(raw.mock.sessions) ?? undefined,
-        cost: asNullableNumber(raw.mock.cost),
-        token: asNullableNumber(raw.mock.token),
-        alert: typeof raw.mock.alert === 'string' && raw.mock.alert.trim() ? raw.mock.alert.trim() : null,
-      }
+      active: raw.mock.active === true,
+      provider: typeof raw.mock.provider === 'string' ? raw.mock.provider : null,
+      model: typeof raw.mock.model === 'string' ? raw.mock.model : null,
+      sessions: asNullableNumber(raw.mock.sessions) ?? undefined,
+      cost: asNullableNumber(raw.mock.cost),
+      token: asNullableNumber(raw.mock.token),
+      alert: typeof raw.mock.alert === 'string' && raw.mock.alert.trim() ? raw.mock.alert.trim() : null,
+    }
     : null
 
   return {
@@ -909,6 +870,7 @@ onMounted(() => {
   --adm-soft: #f8fafc;
   --adm-soft-border: #e5e7eb;
 }
+
 [data-theme='dark'] .overview-page {
   --adm-ok: #4ade80;
   --adm-danger: #f87171;
@@ -934,6 +896,7 @@ onMounted(() => {
   gap: 10px;
   margin-bottom: 12px;
 }
+
 .range-group {
   display: inline-flex;
   border: 1px solid var(--chat-popup-border);
@@ -941,6 +904,7 @@ onMounted(() => {
   overflow: hidden;
   background: var(--chat-popup-bg);
 }
+
 .range-btn {
   border: none;
   background: transparent;
@@ -952,9 +916,20 @@ onMounted(() => {
   white-space: nowrap;
   transition: background-color 0.15s ease, color 0.15s ease;
 }
-.range-btn + .range-btn { border-left: 1px solid var(--chat-popup-border); }
-.range-btn:hover:not(.active) { background: var(--chat-source-bg); }
-.range-btn.active { background: var(--adm-accent); color: #fff; }
+
+.range-btn+.range-btn {
+  border-left: 1px solid var(--chat-popup-border);
+}
+
+.range-btn:hover:not(.active) {
+  background: var(--chat-source-bg);
+}
+
+.range-btn.active {
+  background: var(--adm-accent);
+  color: #fff;
+}
+
 .refresh-btn {
   padding: 8px 16px;
   border-radius: 8px;
@@ -966,8 +941,16 @@ onMounted(() => {
   cursor: pointer;
   white-space: nowrap;
 }
-.refresh-btn:disabled { opacity: 0.6; cursor: default; }
-.ops-window { font-size: 12px; color: var(--chat-source-muted); }
+
+.refresh-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.ops-window {
+  font-size: 12px;
+  color: var(--chat-source-muted);
+}
 
 .range-btn:focus-visible,
 .refresh-btn:focus-visible,
@@ -993,6 +976,7 @@ onMounted(() => {
   margin-bottom: 14px;
   min-width: 0;
 }
+
 .panel-head {
   display: flex;
   align-items: baseline;
@@ -1001,21 +985,38 @@ onMounted(() => {
   gap: 4px 12px;
   margin-bottom: 12px;
 }
-.panel-title { font-size: 14px; font-weight: 600; color: var(--chat-popup-text); margin: 0; }
-.panel-hint { font-size: 12px; color: var(--chat-source-muted); line-height: 1.5; }
+
+.panel-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--chat-popup-text);
+  margin: 0;
+}
+
+.panel-hint {
+  font-size: 12px;
+  color: var(--chat-source-muted);
+  line-height: 1.5;
+}
+
 .panel-empty {
   font-size: 13px;
   color: var(--chat-copy-text);
   text-align: center;
   padding: 20px 0;
 }
-.panel-empty.small { padding: 12px 0; }
+
+.panel-empty.small {
+  padding: 12px 0;
+}
+
 .panel-foot {
   margin: 10px 0 0;
   font-size: 12px;
   line-height: 1.5;
   color: var(--chat-source-muted);
 }
+
 .error-state {
   display: flex;
   flex-direction: column;
@@ -1023,6 +1024,7 @@ onMounted(() => {
   gap: 10px;
   color: var(--adm-danger);
 }
+
 .retry-btn {
   padding: 6px 16px;
   border-radius: 8px;
@@ -1047,11 +1049,21 @@ onMounted(() => {
   font-size: 13px;
   line-height: 1.5;
 }
+
 .mock-banner.danger {
   border-color: var(--adm-danger);
   background: rgba(220, 38, 38, 0.1);
 }
-.mock-main { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-weight: 600; color: var(--chat-layout-text); }
+
+.mock-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-weight: 600;
+  color: var(--chat-layout-text);
+}
+
 .mock-badge {
   display: inline-block;
   padding: 0 8px;
@@ -1061,8 +1073,18 @@ onMounted(() => {
   color: var(--adm-warn);
   border: 1px solid var(--adm-warn);
 }
-.mock-alert { font-weight: 600; color: var(--adm-danger); overflow-wrap: anywhere; }
-.mock-detail { font-size: 12px; color: var(--chat-source-muted); overflow-wrap: anywhere; }
+
+.mock-alert {
+  font-weight: 600;
+  color: var(--adm-danger);
+  overflow-wrap: anywhere;
+}
+
+.mock-detail {
+  font-size: 12px;
+  color: var(--chat-source-muted);
+  overflow-wrap: anywhere;
+}
 
 /* ── 漏斗 ── */
 .funnel-grid {
@@ -1070,6 +1092,7 @@ onMounted(() => {
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   gap: 10px;
 }
+
 .funnel-step {
   display: flex;
   flex-direction: column;
@@ -1086,8 +1109,17 @@ onMounted(() => {
   cursor: pointer;
   transition: border-color 0.15s ease, transform 0.15s ease;
 }
-.funnel-step.clickable:hover { border-color: var(--adm-accent); transform: translateY(-1px); }
-.funnel-step:disabled { cursor: default; opacity: 1; }
+
+.funnel-step.clickable:hover {
+  border-color: var(--adm-accent);
+  transform: translateY(-1px);
+}
+
+.funnel-step:disabled {
+  cursor: default;
+  opacity: 1;
+}
+
 .funnel-top {
   display: flex;
   align-items: center;
@@ -1095,8 +1127,19 @@ onMounted(() => {
   gap: 6px;
   width: 100%;
 }
-.funnel-label { font-size: 13px; color: var(--chat-source-muted); line-height: 1.4; }
-.funnel-arrow { font-size: 14px; color: var(--adm-accent); flex-shrink: 0; }
+
+.funnel-label {
+  font-size: 13px;
+  color: var(--chat-source-muted);
+  line-height: 1.4;
+}
+
+.funnel-arrow {
+  font-size: 14px;
+  color: var(--adm-accent);
+  flex-shrink: 0;
+}
+
 .funnel-count {
   font-size: 26px;
   font-weight: 700;
@@ -1104,12 +1147,32 @@ onMounted(() => {
   color: var(--chat-layout-text);
   overflow-wrap: anywhere;
 }
-.funnel-rate { font-size: 12px; line-height: 1.45; color: var(--adm-accent); overflow-wrap: anywhere; }
-.funnel-base { color: var(--chat-source-muted); }
-.funnel-rate.start { color: var(--chat-source-muted); }
+
+.funnel-rate {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--adm-accent);
+  overflow-wrap: anywhere;
+}
+
+.funnel-base {
+  color: var(--chat-source-muted);
+}
+
+.funnel-rate.start {
+  color: var(--chat-source-muted);
+}
 
 /* ── 异动提醒 ── */
-.alert-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.alert-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .alert-item {
   width: 100%;
   display: flex;
@@ -1125,8 +1188,15 @@ onMounted(() => {
   cursor: pointer;
   transition: border-color 0.15s ease;
 }
-.alert-item:hover:not(:disabled) { border-color: var(--adm-accent); }
-.alert-item:disabled { cursor: default; }
+
+.alert-item:hover:not(:disabled) {
+  border-color: var(--adm-accent);
+}
+
+.alert-item:disabled {
+  cursor: default;
+}
+
 .alert-sev {
   flex-shrink: 0;
   padding: 1px 8px;
@@ -1136,14 +1206,60 @@ onMounted(() => {
   font-weight: 600;
   line-height: 1.5;
 }
-.alert-sev.high { color: var(--adm-danger); border-color: var(--adm-danger); background: rgba(220, 38, 38, 0.1); }
-.alert-sev.medium { color: var(--adm-warn); border-color: var(--adm-warn); background: rgba(217, 119, 6, 0.12); }
-.alert-sev.low { color: var(--adm-accent); border-color: var(--adm-accent); background: rgba(37, 99, 235, 0.1); }
-.alert-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.alert-title { font-size: 13px; font-weight: 600; color: var(--chat-layout-text); overflow-wrap: anywhere; }
-.alert-hint { font-size: 12px; line-height: 1.45; color: var(--chat-source-muted); overflow-wrap: anywhere; }
-.alert-count { flex-shrink: 0; font-size: 14px; font-weight: 700; color: var(--chat-layout-text); }
-.alert-go { flex-shrink: 0; font-size: 12px; color: var(--adm-accent); white-space: nowrap; }
+
+.alert-sev.high {
+  color: var(--adm-danger);
+  border-color: var(--adm-danger);
+  background: rgba(220, 38, 38, 0.1);
+}
+
+.alert-sev.medium {
+  color: var(--adm-warn);
+  border-color: var(--adm-warn);
+  background: rgba(217, 119, 6, 0.12);
+}
+
+.alert-sev.low {
+  color: var(--adm-accent);
+  border-color: var(--adm-accent);
+  background: rgba(37, 99, 235, 0.1);
+}
+
+.alert-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.alert-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--chat-layout-text);
+  overflow-wrap: anywhere;
+}
+
+.alert-hint {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--chat-source-muted);
+  overflow-wrap: anywhere;
+}
+
+.alert-count {
+  flex-shrink: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--chat-layout-text);
+}
+
+.alert-go {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--adm-accent);
+  white-space: nowrap;
+}
 
 /* ── 四个口径分区 ── */
 .sections-grid {
@@ -1152,12 +1268,17 @@ onMounted(() => {
   gap: 14px;
   margin-bottom: 14px;
 }
-.sections-grid .ops-panel { margin-bottom: 0; }
+
+.sections-grid .ops-panel {
+  margin-bottom: 0;
+}
+
 .metric-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(125px, 1fr));
   gap: 10px;
 }
+
 .metric-item {
   min-width: 0;
   padding: 10px 12px;
@@ -1165,7 +1286,13 @@ onMounted(() => {
   border: 1px solid var(--adm-soft-border);
   background: var(--adm-soft);
 }
-.metric-label { font-size: 12px; color: var(--chat-source-muted); line-height: 1.4; }
+
+.metric-label {
+  font-size: 12px;
+  color: var(--chat-source-muted);
+  line-height: 1.4;
+}
+
 .metric-value {
   margin: 2px 0;
   font-size: 22px;
@@ -1174,21 +1301,49 @@ onMounted(() => {
   color: var(--chat-layout-text);
   overflow-wrap: anywhere;
 }
-.metric-value.small { font-size: 15px; line-height: 1.4; }
-.metric-value.ok { color: var(--adm-ok); }
-.metric-value.danger { color: var(--adm-danger); }
-.metric-value.accent { color: var(--adm-accent); }
-.metric-value.warn { color: var(--adm-warn); }
-.metric-def { font-size: 12px; line-height: 1.45; color: var(--chat-source-muted); overflow-wrap: anywhere; }
+
+.metric-value.small {
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+.metric-value.ok {
+  color: var(--adm-ok);
+}
+
+.metric-value.danger {
+  color: var(--adm-danger);
+}
+
+.metric-value.accent {
+  color: var(--adm-accent);
+}
+
+.metric-value.warn {
+  color: var(--adm-warn);
+}
+
+.metric-def {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--chat-source-muted);
+  overflow-wrap: anywhere;
+}
 
 /* ── 表格 ── */
-.table-scroll { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.table-scroll {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
 .ops-table {
   width: 100%;
   border-collapse: collapse;
   font-size: 13px;
   color: var(--chat-popup-text);
 }
+
 .ops-table th,
 .ops-table td {
   padding: 9px 12px;
@@ -1196,16 +1351,30 @@ onMounted(() => {
   text-align: right;
   white-space: nowrap;
 }
+
 .ops-table th {
   font-weight: 500;
   color: var(--chat-source-muted);
   background: var(--adm-soft);
 }
+
 .ops-table th:first-child,
-.ops-table td:first-child { text-align: left; }
-.ops-table tbody tr:last-child td { border-bottom: none; }
-.ops-table tbody tr:hover td { background: var(--adm-soft); }
-.ops-table .nowrap { white-space: nowrap; }
+.ops-table td:first-child {
+  text-align: left;
+}
+
+.ops-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.ops-table tbody tr:hover td {
+  background: var(--adm-soft);
+}
+
+.ops-table .nowrap {
+  white-space: nowrap;
+}
+
 .model-name {
   min-width: 140px;
   max-width: 280px;
@@ -1213,6 +1382,7 @@ onMounted(() => {
   white-space: normal !important;
   overflow-wrap: anywhere;
 }
+
 .mock-tag {
   display: inline-block;
   margin-right: 6px;
@@ -1225,24 +1395,69 @@ onMounted(() => {
   font-weight: 600;
   line-height: 18px;
 }
-[data-theme='dark'] .mock-tag { color: #fbbf24; }
+
+[data-theme='dark'] .mock-tag {
+  color: #fbbf24;
+}
 
 /* ── 每日趋势 ── */
-.daily-scroll { max-height: 340px; overflow-y: auto; }
-.daily-table th { position: sticky; top: 0; z-index: 1; }
-.bar-col { width: 150px; min-width: 130px; }
-.bar-cell { width: 150px; min-width: 130px; }
-.mini-bars { display: flex; flex-direction: column; gap: 3px; }
-.mini-bar { height: 5px; border-radius: 2px; }
-.mini-bar.helpful { background: var(--chart-helpful); }
-.mini-bar.not-helpful { background: var(--chart-not-helpful); }
+.daily-scroll {
+  max-height: 340px;
+  overflow-y: auto;
+}
+
+.daily-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
+.bar-col {
+  width: 150px;
+  min-width: 130px;
+}
+
+.bar-cell {
+  width: 150px;
+  min-width: 130px;
+}
+
+.mini-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.mini-bar {
+  height: 5px;
+  border-radius: 2px;
+}
+
+.mini-bar.helpful {
+  background: var(--chart-helpful);
+}
+
+.mini-bar.not-helpful {
+  background: var(--chart-not-helpful);
+}
 
 @media (max-width: 960px) {
-  .sections-grid { grid-template-columns: 1fr; }
+  .sections-grid {
+    grid-template-columns: 1fr;
+  }
 }
+
 @media (max-width: 640px) {
-  .ops-panel { padding: 14px; }
-  .funnel-grid { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
-  .page-desc { font-size: 12px; }
+  .ops-panel {
+    padding: 14px;
+  }
+
+  .funnel-grid {
+    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  }
+
+  .page-desc {
+    font-size: 12px;
+  }
 }
 </style>

@@ -32,7 +32,7 @@ const facts = [
   { key: '前端框架', value: 'Vue 3 + Element Plus' },
   { key: '数据库', value: 'PostgreSQL' },
   { key: 'AI 引擎', value: 'DeepSeek / OpenAI Compatible' },
-  { key: '向量数据库', value: 'Milvus (可选)' },
+  { key: '向量数据库', value: 'Milvus' },
   { key: '部署方式', value: 'Docker Compose / Kubernetes' },
   { key: '许可证', value: 'MIT' },
 ]

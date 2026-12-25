@@ -24,8 +24,8 @@
     </div>
 
     <div ref="tableWrapRef" class="conv-table-wrap">
-      <el-table ref="tableRef" :data="items" stripe row-key="id" v-loading="loading" :fit="false"
-        style="width: 100%" @selection-change="onSelectionChange">
+      <el-table ref="tableRef" :data="items" stripe row-key="id" v-loading="loading" :fit="false" style="width: 100%"
+        @selection-change="onSelectionChange">
         <el-table-column prop="id" label="ID" :width="colWidths.id" />
         <el-table-column prop="username" label="用户名" :width="colWidths.username" show-overflow-tooltip />
         <el-table-column prop="title" label="对话标题" :width="colWidths.title" show-overflow-tooltip>
@@ -82,8 +82,6 @@
         </el-table-column>
       </el-table>
     </div>
-
-    <div v-if="!loading && items.length === 0" class="empty-hint">暂无对话记录</div>
 
     <div class="conv-pager">
       <span class="snapshot-time">快照时间：{{ formatUtcDateTime(snapshotAt) }}</span>

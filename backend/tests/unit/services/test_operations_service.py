@@ -6,6 +6,7 @@ from datetime import timedelta
 
 import pytest
 
+from app.core.config import settings
 from app.models import (
     AnswerFeedback,
     ChatMessage,
@@ -17,12 +18,20 @@ from app.models import (
     TokenUsage,
 )
 from app.services.system import model_pricing
+from app.services.knowledge import provider_registry as registry_module
 from app.services.system.operations_service import (
     OperationsService,
     candidate_doc_ids,
     message_doc_ids,
     utc_now,
 )
+
+
+@pytest.fixture(autouse=True)
+def _isolate_admin_model_config(monkeypatch):
+    """单测不读取开发机上的真实后台模型配置。"""
+
+    monkeypatch.setattr(registry_module, "_load_admin_config", lambda: {})
 
 
 def _session(db, model="deepseek-chat", *, deleted=False, created_at=None, title="会话"):
@@ -551,3 +560,86 @@ def test_doc_id_extraction_helpers():
     assert message_doc_ids([{"id": 3}, {"doc_id": "3"}, {"document_id": 9}, {"id": 0}, {"id": True}]) == {3, 9}
     assert message_doc_ids(None) == set()
     assert message_doc_ids({"sources": [{"id": 11}, {"id": 11}]}) == {11}
+
+
+def test_runtime_mock_uses_admin_default_instead_of_stale_env(db_session, monkeypatch):
+    """后台已配置并默认使用真实模型时，环境里的 LLM_PROVIDER=mock 不应触发演示警报。"""
+
+    monkeypatch.setattr(
+        registry_module,
+        "_load_admin_config",
+        lambda: {
+            "llm": {
+                "models": [
+                    {
+                        "model": "deepseek-v4-flash",
+                        "provider": "deepseek",
+                        "api_key": "sk-test",
+                        "isDefault": True,
+                    }
+                ]
+            }
+        },
+    )
+    monkeypatch.setattr(settings, "LLM_PROVIDER", "mock")
+
+    data = OperationsService(db_session).overview(days=7)
+
+    assert data["mock"] == {
+        "active": False,
+        "models": 0,
+        "sessions": 0,
+        "cost": 0.0,
+        "token": 0,
+        "alert": None,
+        "provider": None,
+        "model": None,
+        "model_names": [],
+        "feedback": 0,
+    }
+    assert "mock_mode" not in {item["key"] for item in data["alerts"]}
+    assert "mock_activity" not in {item["key"] for item in data["alerts"]}
+
+
+def test_runtime_mock_follows_admin_default_when_it_is_actually_mock(db_session, monkeypatch):
+    """后台默认模型确实是 Mock 时仍保留高优先级模式提示。"""
+
+    monkeypatch.setattr(
+        registry_module,
+        "_load_admin_config",
+        lambda: {
+            "llm": {
+                "models": [
+                    {
+                        "model": "mock",
+                        "provider": "mock",
+                        "isDefault": True,
+                    }
+                ]
+            }
+        },
+    )
+    monkeypatch.setattr(settings, "LLM_PROVIDER", "deepseek")
+
+    data = OperationsService(db_session).overview(days=7)
+
+    assert data["mock"]["active"] is True
+    assert "Mock" in data["mock"]["alert"]
+    alerts = {item["key"]: item for item in data["alerts"]}
+    assert alerts["mock_mode"]["severity"] == "high"
+
+
+def test_runtime_mock_supports_legacy_admin_llm_config(db_session, monkeypatch):
+    """兼容后台旧的 llm.provider/model 单模型配置。"""
+
+    monkeypatch.setattr(
+        registry_module,
+        "_load_admin_config",
+        lambda: {"llm": {"provider": "deepseek", "model": "deepseek-chat"}},
+    )
+    monkeypatch.setattr(settings, "LLM_PROVIDER", "mock")
+
+    data = OperationsService(db_session).overview(days=7)
+
+    assert data["mock"]["active"] is False
+    assert data["mock"]["alert"] is None

@@ -10,7 +10,6 @@
         <div>
           <h3 class="ops-title">反馈聚类与处置时效</h3>
           <p class="ops-desc">
-            仅统计来源为回答反馈（source=answer）的「无帮助」反馈；知识入库状态与问题处理状态相互独立。
             <template v-if="clusters && clusters.since">统计起点：{{ formatTime(clusters.since) }}。</template>
           </p>
         </div>
@@ -47,8 +46,8 @@
             <div class="summary-label">待闭环（未关闭）</div>
             <div class="summary-value">{{ summary?.pendingClosure ?? 0 }}</div>
             <div class="summary-note">
-              待分配 / 处理中 / 验证中；其中待分配 open {{ summary?.openOnly ?? 0 }}<template
-                v-if="(summary?.ignored ?? 0) > 0">，暂不处理 {{ summary?.ignored }}（不计入待闭环）</template>。不是待审核数。
+              待分配 / 处理中 / 验证中；其中待分配 open {{ summary?.openOnly ?? 0 }}<template v-if="(summary?.ignored ?? 0) > 0">，暂不处理
+                {{ summary?.ignored }}（不计入待闭环）</template>。不是待审核数。
             </div>
           </div>
           <div class="summary-card" data-testid="summary-golden">
@@ -77,7 +76,7 @@
                 <span class="cluster-name" :title="c.type_label || c.type_code">{{ c.type_label || c.type_code }}</span>
                 <span class="cluster-count">{{ c.count }} 条</span>
                 <span class="cluster-bar" aria-hidden="true"><span class="cluster-bar-fill"
-                  :style="{ width: clusterBarWidth(c.count) }"></span></span>
+                    :style="{ width: clusterBarWidth(c.count) }"></span></span>
                 <span class="cluster-metrics">
                   <span>待审核 {{ c.pending }}</span><span>已通过 {{ c.approved }}</span><span>已驳回 {{ c.rejected }}</span>
                   <span>待闭环 {{ c.open }}</span><span>已关闭 {{ c.closed }}</span>
@@ -114,8 +113,7 @@
                 <span class="ops-panel-hint">独立于知识入库</span>
               </div>
               <div class="process-tags">
-                <div v-for="p in processRows" :key="p.status" class="process-dist-item"
-                  :data-process-status="p.status">
+                <div v-for="p in processRows" :key="p.status" class="process-dist-item" :data-process-status="p.status">
                   <span class="process-badge" :class="'tone-' + p.tone">{{ p.label }}</span>
                   <span class="process-dist-count">{{ p.count }}</span>
                 </div>
@@ -130,11 +128,13 @@
             <span class="ops-panel-hint">3-7天 与 7天+ 合计为上方 SLA 超时数；按反馈维度统计，不是工单总量</span>
           </div>
           <div class="aging-grid">
-            <div v-for="a in agingRows" :key="a.key" class="aging-item"
-              :class="{ overdue: isOverdueAging(a.key) }" :data-aging-key="a.key">
-              <div class="aging-head"><span class="aging-label">{{ a.label }}</span><span class="aging-count">{{ a.count }} 条</span></div>
+            <div v-for="a in agingRows" :key="a.key" class="aging-item" :class="{ overdue: isOverdueAging(a.key) }"
+              :data-aging-key="a.key">
+              <div class="aging-head"><span class="aging-label">{{ a.label }}</span><span class="aging-count">{{ a.count
+                  }}
+                  条</span></div>
               <span class="aging-bar" aria-hidden="true"><span class="aging-fill"
-                :style="{ width: agingBarWidth(a.count) }"></span></span>
+                  :style="{ width: agingBarWidth(a.count) }"></span></span>
             </div>
           </div>
         </div>
@@ -158,8 +158,8 @@
         <el-option label="回答反馈（answer）" value="answer" />
         <el-option label="平台反馈（platform）" value="platform" />
       </el-select>
-      <el-input v-model="filters.model" placeholder="模型（如 deepseek-chat）" clearable style="width:190px"
-        @clear="reload" @keyup.enter="reload" />
+      <el-input v-model="filters.model" placeholder="模型（如 deepseek-chat）" clearable style="width:190px" @clear="reload"
+        @keyup.enter="reload" />
       <el-select v-model="filters.days" placeholder="反馈时间范围" clearable style="width:140px" @change="reload">
         <el-option label="近 7 天" :value="7" />
         <el-option label="近 30 天" :value="30" />
@@ -206,8 +206,9 @@
             <div class="status-stack">
               <el-tag :type="statusTagType(row.status)" size="small" data-testid="intake-tag">知识入库：{{
                 knowledgeIntakeLabel(row) }}</el-tag>
-              <span class="process-badge" data-testid="process-badge" :class="'tone-' + processStatusTone(row.process_status)">问题处理：{{
-                processStatusLabel(row.process_status) }}</span>
+              <span class="process-badge" data-testid="process-badge"
+                :class="'tone-' + processStatusTone(row.process_status)">问题处理：{{
+                  processStatusLabel(row.process_status) }}</span>
             </div>
           </template>
         </el-table-column>
@@ -224,7 +225,8 @@
                 <span class="ev-v">{{ row.receipt_no || '—' }}</span>
               </div>
               <div class="ev-line">
-                  <span class="ev-k">来源</span><span class="ev-v">{{ sourceLabel(row.feedback_source ?? row.source) }}</span>
+                <span class="ev-k">来源</span><span class="ev-v">{{ sourceLabel(row.feedback_source ?? row.source)
+                  }}</span>
                 <template v-if="row.golden_sample_id">
                   <span class="ev-sep">·</span><span class="ev-golden">样本 #{{ row.golden_sample_id }}</span>
                 </template>
@@ -285,8 +287,8 @@
           <span>提交人：{{ current.username }}</span>
           <span>知识入库：<strong data-testid="knowledge-intake-state">{{ knowledgeIntakeLabel(current) }}</strong></span>
           <span>问题处理：<span class="process-badge" data-testid="process-status-badge"
-            :class="'tone-' + processStatusTone(current.process_status)">{{
-              processStatusLabel(current.process_status) }}</span></span>
+              :class="'tone-' + processStatusTone(current.process_status)">{{
+                processStatusLabel(current.process_status) }}</span></span>
         </div>
         <div class="status-independence-hint" data-testid="status-independence-hint">
           知识入库与问题处理相互独立：知识入库通过只表示内容写入知识库，不代表问题已处理关闭；关闭仍需单独确认该样本的回归证据。
@@ -297,17 +299,18 @@
             转黄金样本
           </el-button>
           <span v-else-if="current.golden_sample_id" class="linked-sample">已关联样本 {{ goldenSampleLabel(current) }}</span>
-          <el-button v-if="current.golden_sample_id" size="small" type="primary" link data-testid="continue-perfect-sample"
-            @click="goCompleteSample(current)">继续完善样本 →</el-button>
+          <el-button v-if="current.golden_sample_id" size="small" type="primary" link
+            data-testid="continue-perfect-sample" @click="goCompleteSample(current)">继续完善样本 →</el-button>
           <span v-if="current.is_active === false" class="inactive-note">该反馈已失效，仅保留历史记录</span>
         </div>
-        <div v-if="justConvertedSampleId && current.golden_sample_id === justConvertedSampleId" class="golden-next-steps"
-          role="status" data-testid="golden-next-steps">
+        <div v-if="justConvertedSampleId && current.golden_sample_id === justConvertedSampleId"
+          class="golden-next-steps" role="status" data-testid="golden-next-steps">
           <span>已创建黄金样本 #{{ justConvertedSampleId }}：期望答案未复制 AI 错误回答，留空则保持草稿；请继续完善样本，并走人工审核 / 回归验证。</span>
-          <el-button size="small" type="primary" data-testid="golden-next-continue" @click="goCompleteSample(current)">继续完善样本</el-button>
+          <el-button size="small" type="primary" data-testid="golden-next-continue"
+            @click="goCompleteSample(current)">继续完善样本</el-button>
         </div>
-        <div v-if="current.status === 'approved' || current.knowledge_doc_id != null" class="detail-block index-status-block"
-          data-testid="feedback-index-status">
+        <div v-if="current.status === 'approved' || current.knowledge_doc_id != null"
+          class="detail-block index-status-block" data-testid="feedback-index-status">
           <div class="detail-label">知识索引状态</div>
           <template v-if="current.index_state === 'indexed'">
             <div class="index-status-line">
@@ -324,7 +327,8 @@
           </template>
           <template v-else-if="current.index_state === 'failed'">
             <div class="index-status-line">
-              <el-tag type="danger" size="small" data-testid="index-state-tag">索引失败：{{ current.index_error || '未返回失败原因' }}</el-tag>
+              <el-tag type="danger" size="small" data-testid="index-state-tag">索引失败：{{ current.index_error || '未返回失败原因'
+                }}</el-tag>
               <el-button size="small" type="primary" data-testid="retry-index-btn" :loading="indexRetrying"
                 @click="retryCurrentIndex">重试索引</el-button>
             </div>
@@ -356,7 +360,8 @@
           <div class="evidence-grid">
             <div class="evidence-item">
               <span class="evidence-key">回答模型</span>
-              <span class="evidence-val" :class="{ 'ev-demo': isMockModel(current.model) }">{{ modelLabel(current.model) }}</span>
+              <span class="evidence-val" :class="{ 'ev-demo': isMockModel(current.model) }">{{ modelLabel(current.model)
+                }}</span>
             </div>
             <div class="evidence-item">
               <span class="evidence-key">回答版本</span>
@@ -368,7 +373,7 @@
             </div>
             <div class="evidence-item">
               <span class="evidence-key">反馈来源</span>
-                  <span class="evidence-val">{{ sourceLabel(current.feedback_source ?? current.source) }}</span>
+              <span class="evidence-val">{{ sourceLabel(current.feedback_source ?? current.source) }}</span>
             </div>
             <div class="evidence-item">
               <span class="evidence-key">负责人</span>
@@ -380,7 +385,8 @@
             </div>
             <div class="evidence-item">
               <span class="evidence-key">黄金样本</span>
-              <span class="evidence-val">{{ current.golden_sample_id ? '已关联样本 ' + goldenSampleLabel(current) : '未关联' }}</span>
+              <span class="evidence-val">{{ current.golden_sample_id ? '已关联样本 ' + goldenSampleLabel(current) : '未关联'
+                }}</span>
             </div>
             <div v-if="current.resolved_at" class="evidence-item">
               <span class="evidence-key">关闭时间</span>
@@ -398,7 +404,8 @@
             <span class="evidence-key">处置说明</span>
             <span class="detail-text">{{ current.resolution_note }}</span>
           </div>
-          <div v-if="current.resolution_type === 'regression_passed' && current.regression_evidence" class="resolution-row">
+          <div v-if="current.resolution_type === 'regression_passed' && current.regression_evidence"
+            class="resolution-row">
             <span class="evidence-key">验证范围</span>
             <span class="detail-text">{{ regressionEvidenceLabel(current.regression_evidence) }}</span>
           </div>
@@ -538,8 +545,7 @@
         </el-form-item>
         <el-form-item label="处置类型">
           <el-select v-model="workflowForm.resolution_type" data-testid="workflow-resolution-type" filterable
-            allow-create default-first-option clearable
-            placeholder="选择或输入处置类型" style="width:100%">
+            allow-create default-first-option clearable placeholder="选择或输入处置类型" style="width:100%">
             <el-option v-for="opt in RESOLUTION_TYPE_OPTIONS" :key="opt.value"
               :label="opt.label + '（' + opt.value + '）'" :value="opt.value" />
           </el-select>
@@ -554,8 +560,8 @@
       <div v-if="workflowError" class="dialog-error" role="alert">{{ workflowError }}</div>
       <template #footer>
         <el-button @click="workflowVisible = false">取消</el-button>
-        <el-button type="primary" data-testid="workflow-submit" :loading="workflowSaving"
-          :disabled="workflowSaving" @click="submitWorkflow">
+        <el-button type="primary" data-testid="workflow-submit" :loading="workflowSaving" :disabled="workflowSaving"
+          @click="submitWorkflow">
           {{ workflowSubmitLabel }}
         </el-button>
       </template>
@@ -577,8 +583,7 @@
           <div class="field-hint warn-text">请由业务填写正确答案，勿直接复制原错误回答；可留空，创建后到黄金集继续完善。</div>
         </el-form-item>
         <el-form-item label="类别（可选）">
-          <el-input v-model="goldenForm.category" data-testid="golden-category" placeholder="如：显示异常（可选）"
-            clearable />
+          <el-input v-model="goldenForm.category" data-testid="golden-category" placeholder="如：显示异常（可选）" clearable />
         </el-form-item>
         <el-form-item label="设备型号（可选）">
           <el-input v-model="goldenForm.device_model" data-testid="golden-device-model" placeholder="如：L13（可选）"
@@ -808,7 +813,7 @@ function evidenceTooltip(row: Partial<AuditRow>): string {
     `回答模型：${modelLabel(row.model)}`,
     `回答版本：${answerVersionLabel(row.answer_version)}`,
     `回执编号：${row.receipt_no || '—'}`,
-          `来源：${sourceLabel(row.feedback_source ?? row.source)}`,
+    `来源：${sourceLabel(row.feedback_source ?? row.source)}`,
     `问题处理：${processStatusLabel(row.process_status)}`,
     row.golden_sample_id ? `黄金样本：${goldenSampleLabel(row)}` : '黄金样本：未关联',
   ].join('\n')

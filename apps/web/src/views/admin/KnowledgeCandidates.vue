@@ -3,33 +3,17 @@
     <div class="page-head">
       <div>
         <h2 class="page-title">知识候选审核</h2>
-        <p class="page-hint">
-          审核用户从收藏、诊断任务或优秀回答提交的知识候选。批准后才会写入知识库并尝试建立索引；驳回不会创建知识文档。请先展开全文核对内容后再审核。
-        </p>
       </div>
-      <button
-        type="button"
-        class="btn"
-        data-testid="refresh-candidates"
-        :disabled="loading || reviewingId !== null"
-        @click="load()"
-      >
+      <button type="button" class="btn" data-testid="refresh-candidates" :disabled="loading || reviewingId !== null"
+        @click="load()">
         刷新
       </button>
     </div>
 
     <div class="candidate-toolbar" role="group" aria-label="按审核状态筛选">
-      <button
-        v-for="tab in statusTabs"
-        :key="tab.value"
-        type="button"
-        class="filter-tab"
-        :class="{ active: statusFilter === tab.value }"
-        :aria-pressed="statusFilter === tab.value"
-        :data-testid="`filter-${tab.value}`"
-        :disabled="reviewingId !== null"
-        @click="setStatus(tab.value)"
-      >
+      <button v-for="tab in statusTabs" :key="tab.value" type="button" class="filter-tab"
+        :class="{ active: statusFilter === tab.value }" :aria-pressed="statusFilter === tab.value"
+        :data-testid="`filter-${tab.value}`" :disabled="reviewingId !== null" @click="setStatus(tab.value)">
         {{ tab.label }}
       </button>
       <span class="toolbar-total" data-testid="candidates-total">
@@ -37,24 +21,11 @@
       </span>
     </div>
 
-    <div
-      v-if="reviewNotice"
-      class="review-notice"
-      :class="`tone-${reviewNotice.tone}`"
-      :data-tone="reviewNotice.tone"
-      data-testid="review-notice"
-      :role="reviewNotice.tone === 'error' ? 'alert' : 'status'"
-      aria-live="polite"
-    >
+    <div v-if="reviewNotice" class="review-notice" :class="`tone-${reviewNotice.tone}`" :data-tone="reviewNotice.tone"
+      data-testid="review-notice" :role="reviewNotice.tone === 'error' ? 'alert' : 'status'" aria-live="polite">
       <p>{{ reviewNotice.text }}</p>
-      <button
-        v-if="reviewNotice.tone === 'error'"
-        type="button"
-        class="btn-link"
-        data-testid="notice-refresh"
-        :disabled="loading || reviewingId !== null"
-        @click="load()"
-      >
+      <button v-if="reviewNotice.tone === 'error'" type="button" class="btn-link" data-testid="notice-refresh"
+        :disabled="loading || reviewingId !== null" @click="load()">
         刷新列表确认最新状态
       </button>
     </div>
@@ -74,13 +45,8 @@
       </div>
 
       <div v-else class="candidate-list">
-        <article
-          v-for="item in items"
-          :key="item.id"
-          class="candidate-card"
-          :data-candidate-id="item.id"
-          data-testid="candidate-row"
-        >
+        <article v-for="item in items" :key="item.id" class="candidate-card" :data-candidate-id="item.id"
+          data-testid="candidate-row">
           <header class="candidate-head">
             <div class="candidate-title-wrap">
               <span class="candidate-id">#{{ item.id }}</span>
@@ -90,12 +56,8 @@
               <span class="status-badge" :class="statusClass(item)" data-testid="candidate-status">
                 {{ statusText(item) }}
               </span>
-              <span
-                v-if="item.status === 'approved'"
-                class="index-badge"
-                :class="`index-${item.index_state || 'unknown'}`"
-                data-testid="candidate-index-state"
-              >
+              <span v-if="item.status === 'approved'" class="index-badge"
+                :class="`index-${item.index_state || 'unknown'}`" data-testid="candidate-index-state">
                 {{ indexStateLabel(item) }}
               </span>
             </div>
@@ -124,14 +86,9 @@
           <div class="candidate-summary">
             <span class="field-label">摘要</span>
             <p data-testid="candidate-summary">{{ summaryText(item) }}</p>
-            <button
-              v-if="(item.content || '').length > summaryLimit"
-              type="button"
-              class="btn-link"
-              :data-testid="`toggle-full-${item.id}`"
-              :aria-expanded="expandedIds.has(item.id)"
-              @click="toggleExpanded(item.id)"
-            >
+            <button v-if="(item.content || '').length > summaryLimit" type="button" class="btn-link"
+              :data-testid="`toggle-full-${item.id}`" :aria-expanded="expandedIds.has(item.id)"
+              @click="toggleExpanded(item.id)">
               {{ expandedIds.has(item.id) ? '收起全文' : '展开全文' }}
             </button>
           </div>
@@ -149,11 +106,7 @@
                 知识文档 #{{ item.knowledge_doc_id }}
               </span>
               <span v-else class="warn-text" data-testid="candidate-doc-missing">尚未返回入库文档编号</span>
-              <span
-                v-if="item.index_state === 'failed'"
-                class="index-error-text"
-                data-testid="candidate-index-error"
-              >
+              <span v-if="item.index_state === 'failed'" class="index-error-text" data-testid="candidate-index-error">
                 索引失败：{{ item.index_error || '后端未提供失败原因' }}
               </span>
               <span v-else-if="item.index_state === 'indexed'" class="ok-text">已建立索引</span>
@@ -167,34 +120,17 @@
             <label class="note-label" :for="`note-${item.id}`">
               审核备注（可选，最多 1000 字）
             </label>
-            <textarea
-              :id="`note-${item.id}`"
-              v-model="reviewNotes[item.id]"
-              class="note-input"
-              :data-testid="`note-${item.id}`"
-              rows="2"
-              maxlength="1000"
-              :disabled="reviewingId !== null"
-              placeholder="填写批准或驳回的依据，会记录在审核结果中"
-            />
+            <textarea :id="`note-${item.id}`" v-model="reviewNotes[item.id]" class="note-input"
+              :data-testid="`note-${item.id}`" rows="2" maxlength="1000" :disabled="reviewingId !== null"
+              placeholder="填写批准或驳回的依据，会记录在审核结果中" />
             <div class="review-actions">
               <span class="note-count">{{ (reviewNotes[item.id] || '').length }}/1000</span>
-              <button
-                type="button"
-                class="btn approve-btn"
-                :data-testid="`approve-${item.id}`"
-                :disabled="reviewingId !== null"
-                @click="requestReview(item, 'approve')"
-              >
+              <button type="button" class="btn approve-btn" :data-testid="`approve-${item.id}`"
+                :disabled="reviewingId !== null" @click="requestReview(item, 'approve')">
                 {{ reviewingId === item.id ? '提交中…' : '批准入库' }}
               </button>
-              <button
-                type="button"
-                class="btn reject-btn"
-                :data-testid="`reject-${item.id}`"
-                :disabled="reviewingId !== null"
-                @click="requestReview(item, 'reject')"
-              >
+              <button type="button" class="btn reject-btn" :data-testid="`reject-${item.id}`"
+                :disabled="reviewingId !== null" @click="requestReview(item, 'reject')">
                 {{ reviewingId === item.id ? '提交中…' : '驳回' }}
               </button>
             </div>
@@ -208,35 +144,20 @@
         </span>
         <label class="page-size-label">
           每页
-          <select
-            v-model.number="pageSize"
-            class="page-size-select"
-            data-testid="page-size"
-            :disabled="loading || reviewingId !== null"
-            @change="onPageSizeChange"
-          >
+          <select v-model.number="pageSize" class="page-size-select" data-testid="page-size"
+            :disabled="loading || reviewingId !== null" @change="onPageSizeChange">
             <option :value="10">10 条</option>
             <option :value="20">20 条</option>
             <option :value="50">50 条</option>
           </select>
         </label>
         <div class="pager-buttons">
-          <button
-            type="button"
-            class="btn"
-            data-testid="pager-prev"
-            :disabled="loading || reviewingId !== null || page <= 1"
-            @click="goPage(page - 1)"
-          >
+          <button type="button" class="btn" data-testid="pager-prev"
+            :disabled="loading || reviewingId !== null || page <= 1" @click="goPage(page - 1)">
             上一页
           </button>
-          <button
-            type="button"
-            class="btn"
-            data-testid="pager-next"
-            :disabled="loading || reviewingId !== null || !hasMore"
-            @click="goPage(page + 1)"
-          >
+          <button type="button" class="btn" data-testid="pager-next"
+            :disabled="loading || reviewingId !== null || !hasMore" @click="goPage(page + 1)">
             下一页
           </button>
         </div>
@@ -253,23 +174,12 @@
         <p v-if="pendingReview.note" class="dialog-note">审核备注：{{ pendingReview.note }}</p>
         <p v-else class="dialog-note muted">未填写审核备注</p>
         <div class="dialog-actions">
-          <button
-            type="button"
-            class="btn"
-            data-testid="cancel-review"
-            :disabled="reviewingId !== null"
-            @click="cancelReview"
-          >
+          <button type="button" class="btn" data-testid="cancel-review" :disabled="reviewingId !== null"
+            @click="cancelReview">
             取消
           </button>
-          <button
-            type="button"
-            class="btn"
-            :class="pendingReview.decision === 'approve' ? 'approve-btn' : 'reject-btn'"
-            data-testid="confirm-review"
-            :disabled="reviewingId !== null"
-            @click="confirmReview"
-          >
+          <button type="button" class="btn" :class="pendingReview.decision === 'approve' ? 'approve-btn' : 'reject-btn'"
+            data-testid="confirm-review" :disabled="reviewingId !== null" @click="confirmReview">
             {{ reviewingId !== null ? '提交中…' : pendingReview.decision === 'approve' ? '确认批准' : '确认驳回' }}
           </button>
         </div>
@@ -829,15 +739,41 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
-.status-pending { background: #b45309; }
-.status-approved { background: #15803d; }
-.status-rejected { background: #64748b; }
-.status-warn { background: #c2410c; }
-.status-unknown { background: #64748b; }
-.index-indexed { background: #15803d; }
-.index-failed { background: #b91c1c; }
-.index-pending { background: #1d4ed8; }
-.index-unknown { background: #64748b; }
+.status-pending {
+  background: #b45309;
+}
+
+.status-approved {
+  background: #15803d;
+}
+
+.status-rejected {
+  background: #64748b;
+}
+
+.status-warn {
+  background: #c2410c;
+}
+
+.status-unknown {
+  background: #64748b;
+}
+
+.index-indexed {
+  background: #15803d;
+}
+
+.index-failed {
+  background: #b91c1c;
+}
+
+.index-pending {
+  background: #1d4ed8;
+}
+
+.index-unknown {
+  background: #64748b;
+}
 
 .candidate-meta {
   display: grid;
@@ -846,7 +782,7 @@ onBeforeUnmount(() => {
   margin: 0;
 }
 
-.candidate-meta > div {
+.candidate-meta>div {
   display: flex;
   align-items: baseline;
   gap: 6px;
@@ -951,9 +887,17 @@ onBeforeUnmount(() => {
   overflow-wrap: anywhere;
 }
 
-.ok-text { color: #15803d; }
-.warn-text { color: #b45309; }
-.index-error-text { color: #b91c1c; }
+.ok-text {
+  color: #15803d;
+}
+
+.warn-text {
+  color: #b45309;
+}
+
+.index-error-text {
+  color: #b91c1c;
+}
 
 .review-box {
   display: flex;
