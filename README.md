@@ -18,7 +18,7 @@
 | 层 | 技术 |
 |---|---|
 | 后端 | Python 3.12、FastAPI、SQLAlchemy 2.0、Pydantic v2、Celery（配置就绪） |
-| AI / RAG | Provider 抽象层（Mock / DeepSeek / OpenAI 兼容）、sentence-transformers + BGE、rank-bm25、tiktoken |
+| AI / RAG | Provider 抽象层（DeepSeek / OpenAI 兼容；Mock 仅供自动化测试）、sentence-transformers + BGE、rank-bm25、tiktoken |
 | 前端 | Vue 3 + TypeScript + Vite + Element Plus + Pinia + vue-router + vue-i18n；Markdown（marked / v-md-editor）、PDF（jsPDF） |
 | 数据 | PostgreSQL 16（主库）、Milvus 2.4（向量库）、Redis 7（缓存 / Broker）、MinIO（对象存储） |
 | 运维 | Docker Compose、Nginx、Prometheus + Grafana；GitHub Actions 测试与黄金集回归 |
@@ -29,7 +29,7 @@
 ```
 backend/        FastAPI 应用、服务层、Repository、数据模型、Prompt、启动建表脚本、测试
 apps/web/       Vue 3 前端（对话、知识库、报告、管理后台）
-apps/mobile/    移动端占位目录（规划：Flutter）
+apps/mobile/    原生移动端占位目录（规划：Flutter；当前手机现场采集使用 apps/web 内的 PWA）
 apps/desktop/   桌面端占位目录（规划：Tauri）
 cli/            Python SDK 与命令行工具
 deploy/         Docker Compose、K8s 清单、监控配置、部署说明
@@ -52,7 +52,7 @@ curl http://localhost:8000/health                 # 服务健康
 curl http://localhost:8000/api/v1/vector/health   # 向量服务与 embedding provider
 ```
 
-默认 `LLM_PROVIDER=mock`，无需 API Key 即可跑通界面；生产需改用 `deepseek` 并配置 `DEEPSEEK_API_KEY`。默认 `MILVUS_ENABLED=true`、`EMBEDDING_HASH_FALLBACK=false`，因此未配置 embedding 时向量搜索会直接报错，而不是静默降级为哈希向量。
+运行环境不提供 Mock 演示模型。请通过环境变量（例如 `LLM_PROVIDER=deepseek` + `DEEPSEEK_API_KEY`）或登录管理后台完成真实模型配置；未配置可用模型时，对话和诊断会明确提示配置缺失。仅自动化测试进程允许使用内部 Mock Provider。默认 `MILVUS_ENABLED=true`、`EMBEDDING_HASH_FALLBACK=false`，因此未配置 embedding 时向量搜索会直接报错，而不是静默降级为哈希向量。
 
 ### 容器内启用本地 BGE 语义嵌入
 
@@ -95,13 +95,13 @@ npm run dev
 | 前端构建 | `npm run build` |
 | 黄金集回归 | `cd backend && ..\.venv\Scripts\python.exe -m pytest tests/regression -m golden -q`（需自托管 runner 与外部服务） |
 
-测试无需外部服务：`tests/conftest.py` 使用内存 SQLite、强制 `EMBEDDING_PROVIDER=hash` 并关闭 Milvus / Reranker / Celery 异步。最新实测：后端 **948 passed / 20 skipped**；前端 Vitest **80 passed / 17 files**。
+测试无需外部服务：`tests/conftest.py` 使用内存 SQLite、强制 `EMBEDDING_PROVIDER=hash` 并关闭 Milvus / Reranker / Celery 异步；内部 Mock Provider 仅在测试进程启用。最新实测：后端 **1437 passed / 22 skipped**；前端 Vitest **74 files / 549 passed**。
 
 ## 关键配置
 
 | 变量 | 默认（Settings） | Compose 默认值 | 说明 |
 |---|---|---|---|
-| `LLM_PROVIDER` | `mock` | `mock` | `mock` / `deepseek` / `openai` 兼容 Provider |
+| `LLM_PROVIDER` | 空（须配置真实模型） | 空（由环境注入或后台配置） | `deepseek` / `openai_compatible` 等真实 Provider；管理后台保存的模型优先 |
 | `DATABASE_URL` | `postgresql://ai:ai@localhost:5432/diagnostic` | `...@postgres:5432/diagnostic` | 主库 |
 | `MILVUS_ENABLED` | `false` | `true` | 向量检索开关 |
 | `MILVUS_COLLECTION` / `MILVUS_DIM` | `knowledge_chunks_v3` / `1024` | 同默认 | 集合与向量维度 |
