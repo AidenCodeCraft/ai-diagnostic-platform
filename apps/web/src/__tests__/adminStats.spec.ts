@@ -75,7 +75,7 @@ describe('质量统计页工具栏', () => {
     await flushPromises()
 
     const head = wrapper.find('.page-head')
-    expect(head.text()).toContain('质量统计')
+    expect(head.text()).toContain('用户满意度')
     expect(head.text()).not.toContain('刷新')
     expect(head.find('.el-select').exists()).toBe(false)
 
@@ -276,16 +276,22 @@ describe('最近反馈分页', () => {
   })
 })
 
-describe('回答质量统计口径与按回答模型拆分', () => {
-  it('标题、说明与好评率文案明确评价口径，副标为负反馈聚类', async () => {
+describe('用户满意度统计口径与按回答模型拆分', () => {
+  it('标题、模型反馈口径提示与好评率文案明确评价口径，副标为负反馈聚类', async () => {
     const wrapper = mountStats()
     await flushPromises()
 
-    expect(wrapper.find('.page-title').text()).toBe('回答质量统计')
-    const desc = wrapper.find('.page-desc').text()
-    expect(desc).toContain('统计用户在回答下的主动评价')
-    expect(desc).toContain('不是回答成功率')
-    expect(desc).toContain('不等于黄金集通过率')
+    expect(wrapper.find('.page-title').text()).toBe('用户满意度')
+    expect(wrapper.find('.satisfaction-scope').text()).toContain('基于用户主动提交的')
+    expect(wrapper.find('.satisfaction-scope').text()).toContain('不等同于标准答案正确率')
+    // 口径提示放在模型反馈卡片头部：明确评价来自用户主动反馈而非成功率
+    expect(wrapper.find('.page-desc').exists()).toBe(false)
+    const modelCard = wrapper.find('.model-card')
+    expect(modelCard.find('.chart-title').text()).toBe('按回答模型')
+    expect(modelCard.find('.chart-sub').text()).toBe('回答反馈口径')
+    const hint = modelCard.find('.chart-hint').text()
+    expect(hint).toContain('来自用户主动评价')
+    expect(hint).toContain('不代表回答成功率')
 
     const cards = wrapper.findAll('.stat-card')
     expect(cards.length).toBe(4)
@@ -336,15 +342,16 @@ describe('回答质量统计口径与按回答模型拆分', () => {
     const card = wrapper.find('.model-card')
     expect(card.findAll('thead th').map(th => th.text())).toEqual(['模型', '有帮助', '无帮助', '好评率', '待处理'])
     const rows = card.findAll('tbody tr')
-    expect(rows.length).toBe(3)
+    // 内部 Mock 模型行不进入面向用户的反馈统计表
+    expect(rows.length).toBe(2)
     const cells = (i: number) => rows[i].findAll('td').map(td => td.text())
 
     expect(cells(0)).toEqual(['deepseek-chat', '6', '2', '75.0%', '1'])
     // total 为 0 → 好评率显示 —
     expect(cells(1)).toEqual(['qwen-plus', '0', '0', '—', '0'])
-    // 0% 是真实值照常显示；is_mock 显示「演示」标记
-    expect(cells(2)).toEqual(['演示mock-llm', '0', '1', '0.0%', '2'])
-    expect(rows[2].find('.demo-tag').text()).toBe('演示')
+    expect(card.text()).not.toContain('mock-llm')
+    expect(card.text()).not.toContain('演示')
+    expect(card.find('.demo-tag').exists()).toBe(false)
     expect(card.text()).toContain('不代表回答成功率')
     expect(card.find('.model-empty').exists()).toBe(false)
 
@@ -374,5 +381,19 @@ describe('回答质量统计口径与按回答模型拆分', () => {
     const emptyWrapper = mountStats()
     await flushPromises()
     expect(emptyWrapper.find('.model-card .model-empty').text()).toBe('暂无模型评价数据')
+  })
+})
+
+describe('嵌入用户反馈页', () => {
+  it('嵌入时不重复渲染页标题和面包屑式页头，但保留口径说明与统计内容', async () => {
+    const wrapper = mount(Stats, { props: { embedded: true }, global: { stubs } })
+    wrappers.push(wrapper)
+    await flushPromises()
+
+    expect(wrapper.find('.page-head').exists()).toBe(false)
+    expect(wrapper.find('.satisfaction-page').classes()).toContain('embedded')
+    expect(wrapper.find('.satisfaction-scope').exists()).toBe(true)
+    expect(wrapper.find('.monitor-toolbar').exists()).toBe(true)
+    expect(api.getFeedbackStats).toHaveBeenCalledWith(30, 1, 10)
   })
 })

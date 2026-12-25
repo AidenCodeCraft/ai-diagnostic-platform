@@ -45,7 +45,7 @@ afterEach(() => {
 })
 
 describe('TU-O2 上传队列：真实状态映射', () => {
-  it('映射待上传/上传中/校验中/排队解析/分析中/失败/完成，并保留失败原因', () => {
+  it('映射待上传/上传中/校验中/日志预处理/上传完成/失败/完成，并保留失败原因；上传完成不冒充分析进度', () => {
     syncUploadQueue([
       file('pending'),
       file('uploading', { status: 'uploading', progress: 45 }),
@@ -68,7 +68,7 @@ describe('TU-O2 上传队列：真实状态映射', () => {
     expect(byId['file:verifying'].status).toBe('verifying')
     expect(byId['file:parse']).toMatchObject({ status: 'queued_parse', progress: 40, stage: '解析中' })
     expect(byId['file:parse'].error).toBeUndefined()
-    expect(byId['file:analyze'].status).toBe('analyzing')
+    expect(byId['file:analyze']).toMatchObject({ status: 'completed', progress: 100, error: undefined, stage: undefined })
     expect(byId['file:done']).toMatchObject({ status: 'completed', progress: 100 })
     expect(byId['file:fail']).toMatchObject({ status: 'failed', error: '服务端拒绝了此文件' })
     expect(byId['file:ingestFail']).toMatchObject({ status: 'failed', error: '阶段：日志预处理失败' })
@@ -120,13 +120,35 @@ describe('TU-O2 上传队列：真实状态映射', () => {
 
     a.ingest = { total: 4, done: 4, stage: '', failed: false }
     vi.advanceTimersByTime(350)
-    expect(uploadQueueState.items[0].status).toBe('analyzing')
+    expect(uploadQueueState.items[0]).toMatchObject({ status: 'completed', progress: 100 })
     a.status = 'done'
     finishUploadQueueBatch([a])
     expect(uploadQueueState.items[0]).toMatchObject({ status: 'completed', progress: 100, speedBps: 0 })
     dismissQueueItem('file:a')
     expect(uploadQueueState.items).toHaveLength(0)
     expect(getQueuedRaw('file:a')).toBeNull()
+  })
+
+  it('真实分析失败不会把已完成上传的条目改回上传失败，也没有伪重传；未完成导入的失败仍保留为上传失败', () => {
+    const uploaded = file('uploaded', { status: 'parsing', ingest: { total: 3, done: 3, stage: '', failed: false } })
+    const beforeIngest = file('beforeIngest', { status: 'parsing', ingest: { total: 3, done: 1, stage: '解析日志中', failed: false } })
+    syncUploadQueue([uploaded, beforeIngest])
+    detachUploadQueue([uploaded, beforeIngest], [], 7, '分析失败场景')
+    expect(uploadQueueState.items.find(i => i.id === 'file:uploaded')?.status).toBe('completed')
+
+    uploaded.status = 'error'
+    uploaded.error = '分析失败：模型超时'
+    beforeIngest.status = 'error'
+    beforeIngest.error = '上传响应丢失'
+    finishUploadQueueBatch([uploaded, beforeIngest])
+
+    const doneItem = uploadQueueState.items.find(i => i.id === 'file:uploaded')!
+    expect(doneItem).toMatchObject({ status: 'completed', progress: 100 })
+    expect(doneItem.error).toBeUndefined()
+    expect(doneItem.stage).toBeUndefined()
+    expect(uploadQueueState.items.find(i => i.id === 'file:beforeIngest')).toMatchObject({
+      status: 'failed', error: '上传响应丢失',
+    })
   })
 
   it('上传速度按两次真实进度与时间差计算', () => {

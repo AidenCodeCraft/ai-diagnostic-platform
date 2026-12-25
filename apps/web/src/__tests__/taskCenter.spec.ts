@@ -1,13 +1,12 @@
-﻿import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
-import {
-  TASK_UNREAD_LIMIT, taskUnreadStorageKey, useTaskCenter,
-} from '@/composables/useTaskCenter'
+import { useTaskCenter } from '@/composables/useTaskCenter'
 import type { WorkspaceTask } from '@/api/workspace'
 
 const api = vi.hoisted(() => ({ listTasks: vi.fn() }))
+const message = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn(), info: vi.fn(), warning: vi.fn() }))
 vi.mock('@/api/workspace', () => ({ workspaceApi: api }))
-vi.mock('element-plus', () => ({ ElMessage: { error: vi.fn(), success: vi.fn(), info: vi.fn(), warning: vi.fn() } }))
+vi.mock('element-plus', () => ({ ElMessage: message }))
 
 const flush = async () => {
   for (let i = 0; i < 8; i += 1) await Promise.resolve()
@@ -15,15 +14,16 @@ const flush = async () => {
 
 function task(id: number, status: WorkspaceTask['status'], extra: Record<string, any> = {}): WorkspaceTask {
   return {
-    id, title: `诊断任务 ${id}`, status, is_read: true,
+    id, title: `真实分析 ${id}`, status, is_read: true,
     updated_at: '2026-12-24T08:00:00Z', ...extra,
   }
 }
 
-describe('useTaskCenter 后台轮询与持久未读', () => {
+describe('useTaskCenter：只认后端真实 Analysis 任务与计数', () => {
   beforeEach(() => {
     vi.useFakeTimers()
     api.listTasks.mockReset()
+    message.error.mockReset()
     localStorage.clear()
   })
 
@@ -32,121 +32,150 @@ describe('useTaskCenter 后台轮询与持久未读', () => {
     localStorage.clear()
   })
 
-  it('组件挂载后轮询：抽屉关闭期间 running→completed 也写本地未读，即使后端已标 is_read=true', async () => {
-    let open = false
-    const center = useTaskCenter({
-      userId: () => 'alice', isOpen: () => open, intervalMs: 1000,
-      storage: localStorage, now: () => 123456,
+  it('抽屉关闭期间仍轮询；未读/活跃只认后端 unread_count/active_count 与 is_read，不写本地未读', async () => {
+    const center = useTaskCenter({ userId: () => 'alice', intervalMs: 1000 })
+    api.listTasks.mockResolvedValueOnce({
+      data: { items: [task(11, 'running', { is_read: true })], total: 1, unread_count: 0, active_count: 1 },
     })
-    api.listTasks.mockResolvedValueOnce({ data: { items: [task(11, 'running')], total: 1 } })
     center.start()
     await flush()
     expect(api.listTasks).toHaveBeenCalledWith({ page: 1, page_size: 50 })
+    expect(center.items.value.map(t => t.id)).toEqual([11])
     expect(center.activeCount.value).toBe(1)
     expect(center.unreadCount.value).toBe(0)
+    expect(localStorage.length).toBe(0)
 
-    // 关闭抽屉时也持续定时轮询；后端可把任务标成已读，但关闭期间的完成仍生成未读。
-    expect(open).toBe(false)
-    api.listTasks.mockResolvedValueOnce({ data: { items: [task(11, 'completed', { is_read: true })], total: 1 } })
+    // 完成后即使抽屉没打开，未读仍由后端 is_read 决定；后端标为已读就不再本地造未读。
+    api.listTasks.mockResolvedValueOnce({
+      data: { items: [task(11, 'completed', { is_read: true })], total: 1, unread_count: 0, active_count: 0 },
+    })
     await vi.advanceTimersByTimeAsync(1000)
     await flush()
     expect(api.listTasks).toHaveBeenCalledTimes(2)
     expect(center.activeCount.value).toBe(0)
+    expect(center.unreadCount.value).toBe(0)
+    expect(center.items.value[0].status).toBe('completed')
+    expect(localStorage.length).toBe(0)
+
+    // 后端 unread_count=1 时才显示未读；不依赖上一实例的内存/本地存储。
+    api.listTasks.mockResolvedValueOnce({
+      data: { items: [task(11, 'completed', { is_read: false })], total: 1, unread_count: 1, active_count: 0 },
+    })
+    await vi.advanceTimersByTimeAsync(1000)
+    await flush()
     expect(center.unreadCount.value).toBe(1)
-    expect(center.unreadRecords.value).toEqual([{
-      id: 11, title: '诊断任务 11', status: 'completed', updatedAt: '2026-12-24T08:00:00Z', recordedAt: 123456,
-    }])
-    const persisted = JSON.parse(localStorage.getItem(taskUnreadStorageKey('alice')!) || '{}')
-    expect(persisted.version).toBe(1)
-    expect(persisted.entries.map((entry: any) => entry.id)).toEqual([11])
     center.stop()
 
-    // 重新挂载/刷新后只从该用户的持久记录恢复未读，不依赖抽屉曾经打开。
-    const restored = useTaskCenter({ userId: () => 'alice', isOpen: () => false, storage: localStorage })
+    api.listTasks.mockResolvedValueOnce({
+      data: { items: [task(11, 'completed', { is_read: false })], total: 1, unread_count: 1, active_count: 0 },
+    })
+    const restored = useTaskCenter({ userId: () => 'alice', intervalMs: 1000 })
+    restored.start()
+    await flush()
     expect(restored.unreadCount.value).toBe(1)
-    expect(restored.unreadRecords.value[0].id).toBe(11)
     restored.stop()
   })
 
-  it('切换用户清空内存状态，仅从新用户 key 读未读，完成/失败写入不串号', async () => {
-    const user = ref('alice')
-    let open = false
-    const center = useTaskCenter({
-      userId: () => user.value, isOpen: () => open, intervalMs: 1000,
-      storage: localStorage, now: () => 10,
+  it('分页时角标使用后端全局计数而非当前页条目数；后端口径的已取消/已失败不算活跃或未读', async () => {
+    const center = useTaskCenter({ userId: () => 'alice', intervalMs: 0 })
+    api.listTasks.mockResolvedValueOnce({
+      data: {
+        items: [task(2, 'cancelled', { is_read: true }), task(3, 'failed', { is_read: true })],
+        total: 120, page: 1, page_size: 50, has_more: true, unread_count: 7, active_count: 3,
+      },
     })
-    api.listTasks.mockResolvedValueOnce({ data: { items: [task(1, 'running')], total: 1 } })
     center.start()
     await flush()
-
-    api.listTasks.mockResolvedValueOnce({ data: { items: [task(1, 'completed', { is_read: true })], total: 1 } })
-    await vi.advanceTimersByTimeAsync(1000)
-    await flush()
-    expect(center.unreadCount.value).toBe(1)
-    const aliceKey = taskUnreadStorageKey('alice')!
-    const aliceSaved = localStorage.getItem(aliceKey)
-    expect(aliceSaved).toContain('"id":1')
-
-    // 切到 bob：立即清空 alice 的未读/任务内存，不显示或继承 alice 的记录。
-    user.value = 'bob'
-    api.listTasks.mockResolvedValueOnce({ data: { items: [task(2, 'running')], total: 1 } })
-    await flush()
-    expect(center.storageKey.value).toBe(taskUnreadStorageKey('bob'))
-    expect(center.unreadCount.value).toBe(0)
-    expect(center.unreadRecords.value).toEqual([])
-    expect(center.activeCount.value).toBe(1)
-
-    api.listTasks.mockResolvedValueOnce({ data: { items: [task(2, 'failed', { is_read: true })], total: 1 } })
-    await vi.advanceTimersByTimeAsync(1000)
-    await flush()
-    expect(center.unreadRecords.value.map(record => record.id)).toEqual([2])
-    const bobSaved = JSON.parse(localStorage.getItem(taskUnreadStorageKey('bob')!)!)
-    expect(bobSaved.entries.map((entry: any) => entry.id)).toEqual([2])
-    // alice 的持久未读不被覆盖或删除。
-    expect(localStorage.getItem(aliceKey)).toBe(aliceSaved)
+    expect(center.total.value).toBe(120)
+    expect(center.hasMore.value).toBe(true)
+    expect(center.activeCount.value).toBe(3)
+    expect(center.unreadCount.value).toBe(7)
     center.stop()
   })
 
-  it('切换用户时忽略旧用户迟到响应，不污染新用户任务或持久未读', async () => {
+  it('旧响应缺少计数时仅以本次列表回退展示（不推导状态/不写回）', async () => {
+    const center = useTaskCenter({ userId: () => 'alice', intervalMs: 0 })
+    api.listTasks.mockResolvedValueOnce({
+      data: {
+        items: [
+          task(1, 'running', { is_read: true }),
+          task(2, 'completed', { is_read: false }),
+          task(3, 'failed', { is_read: false }),
+        ],
+        total: 3,
+      },
+    })
+    center.start()
+    await flush()
+    expect(center.activeCount.value).toBe(1)
+    expect(center.unreadCount.value).toBe(2)
+    expect(localStorage.length).toBe(0)
+    center.stop()
+  })
+
+  it('切换用户清空内存数据并忽略旧用户迟到响应', async () => {
     const user = ref('alice')
     let resolveAlice!: (value: any) => void
     api.listTasks.mockReturnValueOnce(new Promise(resolve => { resolveAlice = resolve }))
-    const center = useTaskCenter({
-      userId: () => user.value, isOpen: () => false, intervalMs: 1000, storage: localStorage, now: () => 20,
-    })
+    const center = useTaskCenter({ userId: () => user.value, intervalMs: 0 })
     center.start()
     await flush()
     expect(api.listTasks).toHaveBeenCalledTimes(1)
 
     user.value = 'bob'
-    api.listTasks.mockResolvedValueOnce({ data: { items: [task(2, 'completed', { is_read: false, title: 'Bob 的任务' })], total: 1 } })
-    await flush()
-    expect(center.unreadRecords.value.map(record => record.id)).toEqual([2])
-
-    resolveAlice({ data: { items: [task(1, 'completed', { is_read: false, title: 'Alice 的任务' })], total: 1 } })
+    api.listTasks.mockResolvedValueOnce({
+      data: { items: [task(2, 'running', { is_read: false, title: 'Bob 的真实分析' })], total: 1, unread_count: 2, active_count: 1 },
+    })
     await flush()
     expect(center.items.value.map(item => item.id)).toEqual([2])
-    expect(center.unreadRecords.value.map(record => record.id)).toEqual([2])
-    expect(localStorage.getItem(taskUnreadStorageKey('alice')!)).toBeNull()
+    expect(center.unreadCount.value).toBe(2)
+
+    // alice 的迟到响应必须丢弃，不能污染 bob 的列表与计数。
+    resolveAlice({
+      data: { items: [task(1, 'completed', { is_read: false, title: 'Alice 的真实分析' })], total: 1, unread_count: 9, active_count: 0 },
+    })
+    await flush()
+    expect(center.items.value.map(item => item.id)).toEqual([2])
+    expect(center.items.value[0].title).toBe('Bob 的真实分析')
+    expect(center.unreadCount.value).toBe(2)
+    expect(center.activeCount.value).toBe(1)
     center.stop()
   })
 
-  it('本地未读按用户 key 持久化并限制为 200 条（保留最新）', async () => {
-    api.listTasks.mockResolvedValueOnce({ data: { items: [], total: 0 } })
-    const center = useTaskCenter({
-      userId: () => 42, isOpen: () => true, intervalMs: 1000, storage: localStorage, now: () => 30,
+  it('applyUpdated 只应用后端返回的真实对象：不创建未知任务，计数只按前后差异调整', async () => {
+    const center = useTaskCenter({ userId: () => 'alice', intervalMs: 0 })
+    api.listTasks.mockResolvedValueOnce({
+      data: { items: [task(11, 'running', { is_read: true })], total: 1, unread_count: 0, active_count: 1 },
     })
     center.start()
     await flush()
-    for (let id = 1; id <= TASK_UNREAD_LIMIT + 5; id += 1) {
-      center.applyUpdated(task(id, id % 2 ? 'completed' : 'failed', { is_read: false }))
-    }
-    expect(center.unreadRecords.value).toHaveLength(TASK_UNREAD_LIMIT)
-    expect(center.unreadRecords.value[0].id).toBe(TASK_UNREAD_LIMIT + 5)
-    expect(center.unreadRecords.value[center.unreadRecords.value.length - 1].id).toBe(6)
-    const saved = JSON.parse(localStorage.getItem(taskUnreadStorageKey(42)!)!)
-    expect(saved.entries).toHaveLength(TASK_UNREAD_LIMIT)
-    expect(saved.entries[0].id).toBe(TASK_UNREAD_LIMIT + 5)
+
+    center.applyUpdated(task(11, 'failed', { is_read: false, error_message: '真实后端错误' }))
+    expect(center.items.value[0]).toMatchObject({ id: 11, status: 'failed', is_read: false, error_message: '真实后端错误' })
+    expect(center.activeCount.value).toBe(0)
+    expect(center.unreadCount.value).toBe(1)
+
+    center.applyUpdated(task(12, 'cancelled', { is_read: false }))
+    expect(center.items.value.map(t => t.id)).toEqual([11])
+    expect(center.activeCount.value).toBe(0)
+    expect(center.unreadCount.value).toBe(1)
+    center.stop()
+  })
+
+  it('刷新失败保留上次真实数据并提示错误，不乐观改状态', async () => {
+    const center = useTaskCenter({ userId: () => 'alice', intervalMs: 0 })
+    api.listTasks.mockResolvedValueOnce({
+      data: { items: [task(11, 'running', { is_read: true })], total: 1, unread_count: 0, active_count: 1 },
+    })
+    center.start()
+    await flush()
+
+    api.listTasks.mockRejectedValueOnce({ response: { data: { detail: '数据库暂不可用' } } })
+    await center.refresh(true)
+    expect(center.items.value[0]).toMatchObject({ id: 11, status: 'running' })
+    expect(center.activeCount.value).toBe(1)
+    expect(center.error.value).toContain('任务加载失败：数据库暂不可用')
+    expect(message.error).toHaveBeenCalledWith(expect.stringContaining('数据库暂不可用'))
     center.stop()
   })
 })

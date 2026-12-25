@@ -141,20 +141,48 @@ describe('ChatInputArea 模型选择（live 列表 + 默认值）', () => {
     wrapper.unmount()
   })
 
-  it('Mock 模型：标记选项并在输入区持续显示演示模式提示', async () => {
+  it('仅返回 Mock 模型时全部过滤：不回显选项/演示提示，禁用选择且不切换当前模型', async () => {
     adminApiMock.getAvailableModels.mockResolvedValue({
       data: { models: [{ label: 'Mock 模型', value: 'mock', isDefault: true, is_mock: true }] },
     })
     const wrapper = mountInput({ selectedModel: 'mock' })
     await flushPromises()
 
-    const banner = wrapper.find('[data-testid="demo-mode-banner"]')
-    expect(banner.exists()).toBe(true)
-    expect(banner.text()).toContain('演示模式')
-    expect(banner.text()).toContain('Mock 回答仅用于体验')
-    const option = wrapper.find('el-option-stub')
-    expect(option.exists()).toBe(true)
-    expect(option.attributes('label')).toContain('（演示模式）')
+    expect(wrapper.find('[data-testid="demo-mode-banner"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('演示模式')
+    expect(wrapper.text()).not.toContain('Mock 模型')
+    expect(wrapper.text()).not.toContain('mock')
+    expect(wrapper.text()).toContain('暂无可用模型，沿用当前模型')
+    expect(wrapper.find('el-option-stub').exists()).toBe(false)
+    const select = wrapper.findComponent(SelectStub)
+    expect(select.attributes('data-model')).toBe('')
+    expect(select.attributes('data-disabled')).toBe('true')
+    expect(wrapper.emitted('modelChange')).toBeUndefined()
+    expect(localStorage.getItem('selectedModel')).toBeNull()
+  })
+
+  it('混合列表隐藏 Mock 选项并把失效的 Mock 选择回退到真实模型，不显示演示提示', async () => {
+    adminApiMock.getAvailableModels.mockResolvedValue({
+      data: {
+        models: [
+          { label: 'Mock 演示模型', value: 'mock-llm', isDefault: true, is_mock: true },
+          ...listA,
+        ],
+      },
+    })
+    localStorage.setItem('selectedModel', 'mock-llm')
+    const wrapper = mountInput({ selectedModel: 'mock-llm' })
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="demo-mode-banner"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('Mock')
+    expect(wrapper.text()).not.toContain('演示')
+    const options = wrapper.findAll('el-option-stub')
+    expect(options.length).toBe(2)
+    expect(options.map(option => option.attributes('label'))).toEqual(['DeepSeek V4 Flash', 'DeepSeek V4 Pro'])
+    expect(wrapper.findComponent(SelectStub).attributes('data-model')).toBe('deepseek-v4-pro')
+    expect(wrapper.emitted('modelChange')![0]).toEqual(['deepseek-v4-pro'])
+    expect(localStorage.getItem('selectedModel')).toBe('deepseek-v4-pro')
   })
 
   it('真实模型不显示演示模式提示', async () => {

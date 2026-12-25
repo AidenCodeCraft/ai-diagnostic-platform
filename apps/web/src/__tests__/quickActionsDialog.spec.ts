@@ -109,75 +109,49 @@ describe('快捷动作草稿编辑与客户回复语义', () => {
     expect(wrapper.find('.qa-badge').text()).toBe('需管理员审核')
   })
 
-  it('复制诊断摘要（保留 ticket_draft key）：入口/按钮/提示不承诺建单，仍可修订后复制且不提供发送', async () => {
-    // 旧后端仍可能返回 "工单草稿" 标题；展示层也必须统一成“诊断摘要”语义。
-    runAction.mockResolvedValueOnce({
-      data: {
-        action: 'ticket_draft',
-        title: '工单草稿',
-        content: '# 工单草稿\n\n**标题**：设备无法上电',
-        requires_confirmation: true,
-        requires_admin: false,
-      },
-    })
+  it('菜单仅保留三个精简动作，不再出现继续追问、工单/诊断摘要或对比版本', async () => {
     const wrapper = mount(QuickActionsDialog, {
       props: { sessionId: 7, messageId: 11, question: '设备无法上电' },
       global: { stubs: { 'el-dialog': DialogStub } },
     })
     mounted.push(wrapper)
     await wrapper.find('.qa-trigger').trigger('click')
-    const menuLabels = wrapper.findAll('.qa-menu-item').map(b => b.text())
-    expect(menuLabels).toContain('复制诊断摘要')
-    expect(menuLabels.join('|')).not.toMatch(/工单|生成工单/)
-
-    await wrapper.findAll('.qa-menu-item').find(b => b.text() === '复制诊断摘要')!.trigger('click')
-    await flushPromises()
-    // action key 保持不变，兼容后端接口
-    expect(runAction).toHaveBeenCalledWith(7, 11, 'ticket_draft', '设备无法上电')
-
-    const dialog = wrapper.findComponent(DialogStub)
-    expect(dialog.props('title')).toBe('诊断摘要预览')
-    const preview = wrapper.find('[data-testid="quick-action-preview"]')
-    expect(preview.find('.qa-warning').text()).toContain('诊断摘要')
-    expect(preview.find('.qa-warning').text()).toContain('不会创建或提交工单')
-    expect(preview.find('.qa-warning').text()).not.toContain('工单草稿')
-    const editor = wrapper.find('[data-testid="quick-action-editor"]')
-    expect((editor.element as HTMLTextAreaElement).value).toContain('# 工单草稿')
-    await editor.setValue('## 诊断摘要\n\n设备无法上电，建议先测供电电压。')
-
-    const labels = buttons(wrapper).map(b => b.text())
-    expect(labels).toEqual(['复制诊断摘要', '取消'])
-    expect(labels.join('|')).not.toContain('工单')
-    expect(labels).not.toContain('发送给 AI')
-    expect(labels).not.toContain('填入输入框')
-
-    await buttons(wrapper)[0].trigger('click')
-    await flushPromises()
-    expect(writeText).toHaveBeenCalledWith('## 诊断摘要\n\n设备无法上电，建议先测供电电压。')
-    expect(messages.success).toHaveBeenCalledWith('已复制诊断摘要（当前未接入工单系统，不会创建工单）')
-    expect(wrapper.emitted('send')).toBeUndefined()
-    expect(wrapper.emitted('fill')).toBeUndefined()
+    const items = wrapper.findAll('.qa-menu-item')
+    expect(items.map(b => b.text())).toEqual([
+      '生成排查清单', '客户可读回复', '知识草稿（需管理员审核）',
+    ])
+    expect(wrapper.text()).not.toMatch(/继续追问|跟进回复|诊断摘要|工单|对比版本/)
+    expect(runAction).not.toHaveBeenCalled()
   })
 
-  it('复制诊断摘要进行中显示“整理诊断摘要”而不是生成工单', async () => {
+  it('嵌入“更多”菜单时直接展示三个动作，确认后通知父菜单关闭', async () => {
     let resolveAction!: (value: any) => void
     runAction.mockReturnValueOnce(new Promise(resolve => { resolveAction = resolve }))
     const wrapper = mount(QuickActionsDialog, {
-      props: { sessionId: 7, messageId: 11, question: '设备无法上电' },
+      props: { sessionId: 7, messageId: 11, question: '设备无法上电', embedded: true },
       global: { stubs: { 'el-dialog': DialogStub } },
     })
     mounted.push(wrapper)
-    await wrapper.find('.qa-trigger').trigger('click')
-    await wrapper.findAll('.qa-menu-item').find(b => b.text() === '复制诊断摘要')!.trigger('click')
+    expect(wrapper.find('.qa-trigger').exists()).toBe(false)
+    expect(wrapper.find('.qa-menu').exists()).toBe(false)
+    const actions = wrapper.findAll('.qa-embedded-item')
+    expect(actions.map(b => b.attributes('data-testid'))).toEqual([
+      'quick-action-checklist', 'quick-action-customer_reply', 'quick-action-knowledge_draft',
+    ])
+    await wrapper.find('[data-testid="quick-action-checklist"]').trigger('click')
     await flushPromises()
-    expect(wrapper.find('.qa-trigger').text()).toBe('正在整理诊断摘要…')
-    expect(wrapper.text()).toContain('正在整理诊断摘要…')
-    expect(wrapper.text()).not.toContain('工单')
+    // 生成期间三项均禁用，当前项展示进度并标记 aria-busy
+    expect(wrapper.findAll('.qa-embedded-item').every(b => b.attributes('disabled') !== undefined)).toBe(true)
+    expect(wrapper.find('[data-testid="quick-action-checklist"]').attributes('aria-busy')).toBe('true')
+    expect(wrapper.find('[data-testid="quick-action-checklist"]').text()).toBe('正在生成排查清单…')
     resolveAction({
-      data: { action: 'ticket_draft', title: '复制诊断摘要', content: '# 诊断摘要\n\n设备无法上电', requires_confirmation: true, requires_admin: false },
+      data: { action: 'checklist', title: '草稿预览', content: '1. 检查供电', requires_confirmation: true },
     })
     await flushPromises()
-    expect(wrapper.findComponent(DialogStub).props('title')).toBe('诊断摘要预览')
+    await buttons(wrapper)[1].trigger('click')
+    expect(wrapper.emitted('done')).toHaveLength(1)
+    expect(wrapper.emitted('fill')).toEqual([['1. 检查供电']])
+    expect(wrapper.find('[data-testid="quick-action-preview"]').exists()).toBe(false)
   })
 
   it('生成期间显示具体进度并禁用触发按钮和菜单，菜单保持打开直到成功', async () => {

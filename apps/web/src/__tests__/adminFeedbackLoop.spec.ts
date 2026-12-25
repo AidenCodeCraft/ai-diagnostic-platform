@@ -704,11 +704,16 @@ describe('用户反馈审核页：处置工作流', () => {
     expect((statusSelect.element as HTMLSelectElement).value).toBe('verifying')
     const closedOption = statusSelect.findAll('option').find(opt => opt.text().includes('已关闭'))
     expect(closedOption).toBeTruthy()
-    expect((closedOption!.element as HTMLOptionElement).disabled).toBe(true)
-    expect(dialog.find('[data-testid="closed-needs-golden"]').exists()).toBe(true)
+    expect((closedOption!.element as HTMLOptionElement).disabled).toBe(false)
+    expect(dialog.find('[data-testid="closed-needs-golden"]').exists()).toBe(false)
+    const manualHint = dialog.find('[data-testid="manual-close-hint"]')
+    expect(manualHint.exists()).toBe(true)
+    expect(manualHint.text()).toContain('处置类型')
+    expect(manualHint.text()).toContain('处置说明')
+    expect(manualHint.text()).toContain('回归证据校验')
 
     await statusSelect.setValue('planned')
-    expect(dialog.find('[data-testid="closed-needs-golden"]').exists()).toBe(true)
+    expect(dialog.find('[data-testid="closed-needs-golden"]').exists()).toBe(false)
     const assigneeSelect = dialog.find('[data-testid="workflow-assignee"]')
     expect(assigneeSelect.text()).toContain('工程师九')
     expect(assigneeSelect.text()).toContain('工程师')
@@ -764,6 +769,203 @@ describe('用户反馈审核页：处置工作流', () => {
     expect(messages.success).not.toHaveBeenCalled()
     expect(rowOf(wrapper, 'fb-1').find('.status-stack').text()).toContain('验证中')
     expect(ops.getFeedbackClusters).toHaveBeenCalledTimes(1)
+  })
+
+  it('人工关闭：未关联黄金样本且无回归证据也可选择 closed，提交人工处置类型与说明成功', async () => {
+    masterRows[0] = {
+      ...masterRows[0],
+      process_status: 'verifying',
+      resolution_type: null,
+      resolution_note: null,
+      golden_sample_id: null,
+      golden_sample_status: null,
+      regression_evidence: null,
+    }
+    ops.updateFeedbackWorkflow.mockResolvedValueOnce({
+      ok: true,
+      feedback: {
+        id: 'fb-1',
+        process_status: 'closed',
+        assigned_to: 7,
+        resolution_type: 'product_fix',
+        resolution_note: '已修复产品缺陷并发布',
+        regression_evidence: null,
+        resolved_at: '2026-12-25T02:00:00Z',
+      },
+    })
+
+    const wrapper = mountAudit()
+    await flushPromises()
+    await openDetail(wrapper, 'fb-1')
+    await rowOf(wrapper, 'fb-1').find('[data-command="workflow"]').trigger('click')
+    const dialog = wrapper.find('.el-dialog[data-title="处置反馈"]')
+    const statusSelect = dialog.find('[data-testid="workflow-status"]')
+    const closedOption = statusSelect.findAll('option').find(opt => opt.text().includes('已关闭'))!
+    expect((closedOption.element as HTMLOptionElement).disabled).toBe(false)
+
+    // 进入 closed 不自动填 regression_passed，保持原有空处置类型；也不因缺少黄金样本而禁用
+    await statusSelect.setValue('closed')
+    expect((dialog.find('[data-testid="workflow-resolution-type"]').element as HTMLSelectElement).value).toBe('')
+    expect(dialog.find('[data-testid="closed-needs-golden"]').exists()).toBe(false)
+    expect(ops.updateFeedbackWorkflow).not.toHaveBeenCalled()
+
+    // 缺处置类型拦截
+    await dialog.find('[data-testid="workflow-submit"]').trigger('click')
+    await flushPromises()
+    expect(ops.updateFeedbackWorkflow).not.toHaveBeenCalled()
+    expect(dialog.find('.dialog-error').text()).toContain('处置类型')
+    expect(dialog.exists()).toBe(true)
+
+    // 人工处置类型必须填写处置说明
+    await dialog.find('[data-testid="workflow-resolution-type"]').setValue('product_fix')
+    await dialog.find('[data-testid="workflow-submit"]').trigger('click')
+    await flushPromises()
+    expect(ops.updateFeedbackWorkflow).not.toHaveBeenCalled()
+    expect(dialog.find('.dialog-error').text()).toContain('处置说明')
+
+    // 填写说明后允许人工关闭提交（无黄金样本、无回归证据）
+    await dialog.find('[data-testid="workflow-note"]').setValue('  已修复产品缺陷并发布  ')
+    await dialog.find('[data-testid="workflow-submit"]').trigger('click')
+    await flushPromises()
+
+    expect(ops.updateFeedbackWorkflow).toHaveBeenCalledTimes(1)
+    expect(ops.updateFeedbackWorkflow).toHaveBeenCalledWith('fb-1', {
+      process_status: 'closed',
+      assigned_to: 7,
+      resolution_type: 'product_fix',
+      resolution_note: '已修复产品缺陷并发布',
+    })
+    expect(wrapper.find('.el-dialog[data-title="处置反馈"]').exists()).toBe(false)
+    expect(messages.success).toHaveBeenCalled()
+    const drawer = wrapper.find('.admin-detail-drawer')
+    expect(drawer.text()).toContain('产品缺陷修复')
+    expect(drawer.text()).toContain('已修复产品缺陷并发布')
+    expect(drawer.find('[data-testid="regression-evidence-card"]').exists()).toBe(false)
+    expect(rowOf(wrapper, 'fb-1').find('.status-stack').text()).toContain('已关闭')
+    expect(ops.getFeedbackClusters).toHaveBeenCalledTimes(2)
+  })
+
+  it('关闭不自动填 regression_passed；选择回归通过被后端 409 拒绝时保留表单并展示错误', async () => {
+    masterRows[0] = {
+      ...masterRows[0],
+      process_status: 'verifying',
+      resolution_type: null,
+      resolution_note: null,
+      golden_sample_id: 41,
+      golden_sample_status: 'approved',
+      regression_evidence: null,
+    }
+    ops.updateFeedbackWorkflow.mockRejectedValueOnce({
+      response: { status: 409, data: { detail: '缺少逐样本回归证据：关联黄金样本须已通过审核，最新回归须整体通过' } },
+    })
+
+    const wrapper = mountAudit()
+    await flushPromises()
+    await openDetail(wrapper, 'fb-1')
+    await rowOf(wrapper, 'fb-1').find('[data-command="workflow"]').trigger('click')
+    const dialog = wrapper.find('.el-dialog[data-title="处置反馈"]')
+    await dialog.find('[data-testid="workflow-status"]').setValue('closed')
+    expect((dialog.find('[data-testid="workflow-resolution-type"]').element as HTMLSelectElement).value).toBe('')
+    expect(dialog.find('[data-testid="regression-evidence-hint"]').exists()).toBe(false)
+
+    // regression_passed 保持可选，但标注需通过逐样本回归证据校验
+    await dialog.find('[data-testid="workflow-resolution-type"]').setValue('regression_passed')
+    const hint = dialog.find('[data-testid="regression-evidence-hint"]')
+    expect(hint.exists()).toBe(true)
+    expect(hint.text()).toContain('证据校验')
+    expect(hint.text()).toContain('仅确定性重放')
+    expect(hint.text()).toContain('不代表原回答模型已验证')
+
+    await dialog.find('[data-testid="workflow-submit"]').trigger('click')
+    await flushPromises()
+
+    expect(ops.updateFeedbackWorkflow).toHaveBeenCalledTimes(1)
+    expect(ops.updateFeedbackWorkflow).toHaveBeenCalledWith('fb-1', {
+      process_status: 'closed',
+      assigned_to: 7,
+      resolution_type: 'regression_passed',
+      resolution_note: null,
+    })
+    const stillOpen = wrapper.find('.el-dialog[data-title="处置反馈"]')
+    expect(stillOpen.exists()).toBe(true)
+    expect(stillOpen.find('.dialog-error').text()).toContain('缺少逐样本回归证据')
+    expect((stillOpen.find('[data-testid="workflow-status"]').element as HTMLSelectElement).value).toBe('closed')
+    expect((stillOpen.find('[data-testid="workflow-resolution-type"]').element as HTMLSelectElement).value)
+      .toBe('regression_passed')
+    expect(messages.error).toHaveBeenCalled()
+    expect(messages.success).not.toHaveBeenCalled()
+    expect(rowOf(wrapper, 'fb-1').find('.status-stack').text()).toContain('验证中')
+    expect(ops.getFeedbackClusters).toHaveBeenCalledTimes(1)
+  })
+
+  it('暂不处理仍必须填写处置说明', async () => {
+    const wrapper = mountAudit()
+    await flushPromises()
+    await rowOf(wrapper, 'fb-1').find('[data-command="workflow"]').trigger('click')
+    const dialog = wrapper.find('.el-dialog[data-title="处置反馈"]')
+    await dialog.find('[data-testid="workflow-status"]').setValue('ignored')
+    await dialog.find('[data-testid="workflow-note"]').setValue('   ')
+    await dialog.find('[data-testid="workflow-submit"]').trigger('click')
+    await flushPromises()
+    expect(ops.updateFeedbackWorkflow).not.toHaveBeenCalled()
+    expect(dialog.find('.dialog-error').text()).toContain('暂不处理')
+  })
+
+  it('人工关闭响应携带有效 regression_evidence 时同步更新详情并显示可选关联证据卡', async () => {
+    const evidence = {
+      run_id: 'run-1',
+      sample_id: 41,
+      sample_version: 2,
+      scope: 'sample_level',
+      tested_config: { provider: 'deepseek', model: 'deepseek-chat', replay_mode: 'deterministic' },
+      original_answer_config_verified: false,
+    }
+    masterRows[0] = {
+      ...masterRows[0],
+      process_status: 'verifying',
+      resolution_type: null,
+      resolution_note: null,
+      golden_sample_id: 41,
+      golden_sample_status: 'approved',
+      regression_evidence: null,
+    }
+    ops.updateFeedbackWorkflow.mockResolvedValueOnce({
+      ok: true,
+      feedback: {
+        id: 'fb-1',
+        process_status: 'closed',
+        assigned_to: 7,
+        resolution_type: 'model_updated',
+        resolution_note: '模型侧已更新',
+        regression_evidence: evidence,
+      },
+    })
+
+    const wrapper = mountAudit()
+    await flushPromises()
+    await openDetail(wrapper, 'fb-1')
+    expect(wrapper.find('.admin-detail-drawer [data-testid="regression-evidence-card"]').exists()).toBe(false)
+
+    await rowOf(wrapper, 'fb-1').find('[data-command="workflow"]').trigger('click')
+    const dialog = wrapper.find('.el-dialog[data-title="处置反馈"]')
+    await dialog.find('[data-testid="workflow-status"]').setValue('closed')
+    await dialog.find('[data-testid="workflow-resolution-type"]').setValue('model_updated')
+    await dialog.find('[data-testid="workflow-note"]').setValue('模型侧已更新')
+    await dialog.find('[data-testid="workflow-submit"]').trigger('click')
+    await flushPromises()
+
+    expect(ops.updateFeedbackWorkflow).toHaveBeenCalledWith('fb-1', {
+      process_status: 'closed',
+      assigned_to: 7,
+      resolution_type: 'model_updated',
+      resolution_note: '模型侧已更新',
+    })
+    const card = wrapper.find('.admin-detail-drawer [data-testid="regression-evidence-card"]')
+    expect(card.exists()).toBe(true)
+    expect(card.text()).toContain('可选关联证据')
+    expect(card.text()).toContain('仅确定性重放')
+    expect(card.text()).toContain('不代表原回答模型已验证')
+    expect(card.text()).toContain('deepseek-chat')
   })
 })
 
@@ -1058,7 +1260,7 @@ describe('用户反馈审核页：P1 状态语义（M4）、索引状态（M2）
     expect(ops.createGoldenSampleFromFeedback).toHaveBeenCalledTimes(1)
   })
 
-  it('Audit 读取 feedback_id query（纯数字补 fb- 前缀）：打开详情并仅预填关闭表单，不自动提交', async () => {
+  it('Audit 读取 feedback_id query（纯数字补 fb- 前缀）：只打开详情，不预填关闭表单、不自动提交', async () => {
     routeState.query = { feedback_id: '1' }
     const linked = {
       ...masterRows[0],
@@ -1073,11 +1275,12 @@ describe('用户反馈审核页：P1 状态语义（M4）、索引状态（M2）
     await flushPromises()
 
     expect(feedbackApi.getReviewItem).toHaveBeenCalledWith('fb-1')
-    expect(wrapper.find('.admin-detail-drawer').exists()).toBe(true)
-    const dialog = wrapper.find('.el-dialog[data-title="处置反馈"]')
-    expect(dialog.exists()).toBe(true)
-    expect(dialog.find('[data-testid="workflow-prefill-hint"]').exists()).toBe(true)
-    expect(dialog.find('[data-testid="workflow-prefill-hint"]').text()).toContain('尚未提交')
+    const drawer = wrapper.find('.admin-detail-drawer')
+    expect(drawer.exists()).toBe(true)
+    expect(drawer.text()).toContain('验证中')
+    expect(drawer.text()).toContain('已生成黄金样本')
+    // 带黄金样本的反馈从 query 定位也只打开详情：不自动打开处置弹窗、不预填 closed/regression_passed、不提交
+    expect(wrapper.find('.el-dialog[data-title="处置反馈"]').exists()).toBe(false)
     expect(ops.updateFeedbackWorkflow).not.toHaveBeenCalled()
   })
 

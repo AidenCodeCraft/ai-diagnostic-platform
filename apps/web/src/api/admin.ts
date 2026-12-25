@@ -1,5 +1,6 @@
 import client from './client'
 import type { UserInfo } from '@/stores/user'
+import { filterPublicModels, filterPublicProviders } from '@/utils/publicModel'
 
 export type { UserInfo }
 
@@ -149,13 +150,21 @@ export interface AdminAuditLog {
 export const adminApi = {
   // ── 模型配置 ──────────────────────────────────────────────
   /** 获取可用模型列表（用于对话界面选择器） */
-  getAvailableModels() {
-    return client.get<{ models: ModelOption[] }>('/admin/config/llm/models')
+  async getAvailableModels() {
+    const res = await client.get<{ models: ModelOption[] }>('/admin/config/llm/models')
+    if (res?.data && Array.isArray(res.data.models)) {
+      return { ...res, data: { ...res.data, models: filterPublicModels(res.data.models) } }
+    }
+    return res
   },
 
   /** 获取供应商及其可用模型清单（LLM 配置下拉数据源） */
-  getLLMProviders() {
-    return client.get<{ providers: LLMProviderInfo[] }>('/admin/config/llm/providers')
+  async getLLMProviders() {
+    const res = await client.get<{ providers: LLMProviderInfo[] }>('/admin/config/llm/providers')
+    if (res?.data && Array.isArray(res.data.providers)) {
+      return { ...res, data: { ...res.data, providers: filterPublicProviders(res.data.providers) } }
+    }
+    return res
   },
 
   /** 获取完整的 LLM 配置 */

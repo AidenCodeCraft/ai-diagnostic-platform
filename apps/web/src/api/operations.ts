@@ -75,8 +75,6 @@ export interface OperationsModelRow {
   tokens: number
   /** 估算费用；币种未约定时为空，展示端不带货币符号，仅显示「估算 + 数值」 */
   estimated_cost: number | null
-  /** 可选：是否为 Mock 演示模型流量（不计入正式统计） */
-  is_mock?: boolean
 }
 
 export interface OperationsDailyRow {
@@ -98,17 +96,6 @@ export interface OperationsAlert {
   route?: string
 }
 
-/** 可选扩展：Mock 演示模型流量提示（后端若返回则展示） */
-export interface OperationsMockInfo {
-  active?: boolean
-  provider?: string | null
-  model?: string | null
-  sessions?: number
-  cost?: number | null
-  token?: number | null
-  alert?: string | null
-}
-
 export interface OperationsOverview {
   generated_at: string | null
   window_days: number
@@ -120,8 +107,6 @@ export interface OperationsOverview {
   models: OperationsModelRow[]
   daily: OperationsDailyRow[]
   alerts: OperationsAlert[]
-  /** 可选扩展：仅当后端返回 mock 字段时存在 */
-  mock?: OperationsMockInfo | null
 }
 
 /**

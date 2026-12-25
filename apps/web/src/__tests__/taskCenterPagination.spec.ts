@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
-import { taskUnreadStorageKey, useTaskCenter } from '@/composables/useTaskCenter'
+import { useTaskCenter } from '@/composables/useTaskCenter'
 import type { TaskStatus, WorkspaceTask } from '@/api/workspace'
 
 const api = vi.hoisted(() => ({ listTasks: vi.fn() }))
@@ -34,7 +34,7 @@ function deferred<T>() {
 /** 新测试统一 intervalMs: 0（不启动定时器），仅手动触发 start/refresh/loadMore，避免轮询干扰请求次数断言。 */
 function makeCenter(extra: Record<string, any> = {}) {
   return useTaskCenter({
-    userId: () => 'alice', isOpen: () => false, intervalMs: 0, storage: localStorage, now: () => 1000,
+    userId: () => 'alice', intervalMs: 0,
     ...extra,
   })
 }
@@ -94,7 +94,7 @@ describe('useTaskCenter 真实分页：追加去重 / has_more / 失败保留 / 
 
     // 切到另一个用户验证旧形状：无 page/page_size/has_more，仅 items + total
     const legacy = useTaskCenter({
-      userId: () => 'legacy', isOpen: () => false, intervalMs: 0, storage: localStorage,
+      userId: () => 'legacy', intervalMs: 0,
     })
     api.listTasks.mockResolvedValueOnce({ data: { items: range(1, 50), total: 60 } })
     legacy.start()
@@ -243,7 +243,6 @@ describe('useTaskCenter 真实分页：追加去重 / has_more / 失败保留 / 
     api.listTasks.mockResolvedValueOnce({ data: { items: range(201, 250, 'running'), total: 60, has_more: true } })
     user.value = 'bob'
     await flush()
-    expect(center.storageKey.value).toBe(taskUnreadStorageKey('bob'))
     expect(center.items.value.map(item => item.id)).toEqual(range(201, 250).map(item => item.id))
     expect(center.total.value).toBe(60)
     expect(center.hasMore.value).toBe(true)
@@ -258,8 +257,9 @@ describe('useTaskCenter 真实分页：追加去重 / has_more / 失败保留 / 
     expect(center.items.value.map(item => item.id)).toEqual(range(201, 250).map(item => item.id))
     expect(center.total.value).toBe(60)
     expect(center.unreadCount.value).toBe(0)
-    expect(center.unreadRecords.value).toEqual([])
-    expect(localStorage.getItem(taskUnreadStorageKey('alice')!)).toBeNull()
+    // alice 的迟到第二页（含未读完成任务）不得进入 bob 的列表或未读计数。
+    expect(center.items.value.some(item => item.id === 60 || item.title === 'Alice 完成任务')).toBe(false)
+    expect(localStorage.length).toBe(0)
 
     // bob 自己再加载第二页不受 alice 旧请求影响
     api.listTasks.mockResolvedValueOnce({ data: { items: [task(251, 'running')], total: 60, has_more: false } })
@@ -335,19 +335,26 @@ describe('useTaskCenter 真实分页：追加去重 / has_more / 失败保留 / 
     center.stop()
   })
 
-  it('分页响应中 is_read=false 的终态任务仍写入当前用户持久未读', async () => {
+  it('分页响应以后端 unread_count 为全局未读；缺失时回退本次已加载条目的 is_read，不写本地存储', async () => {
     const center = makeCenter()
     api.listTasks.mockResolvedValueOnce({ data: { items: range(1, 50, 'running'), total: 60, has_more: true } })
     center.start()
     await flush()
     api.listTasks.mockResolvedValueOnce({
-      data: { items: [task(51, 'completed', { is_read: false, title: '翻页发现的完成任务' })], total: 60, has_more: true },
+      data: { items: [task(51, 'completed', { is_read: false, title: '翻页发现的完成任务' })], total: 60, has_more: true, unread_count: 5, active_count: 0 },
     })
     await center.loadMore()
-    expect(center.unreadCount.value).toBe(1)
-    expect(center.unreadRecords.value.map(record => record.id)).toEqual([51])
-    const saved = JSON.parse(localStorage.getItem(taskUnreadStorageKey('alice')!)!)
-    expect(saved.entries.map((entry: any) => entry.id)).toEqual([51])
+    expect(center.unreadCount.value).toBe(5)
+    expect(center.isUnread(center.items.value.find(item => item.id === 51)!)).toBe(true)
+    expect(localStorage.length).toBe(0)
+    // 后端缺 unread_count 的新实例只能按已加载条目回退，不会从本地存储复活旧未读。
+    const fallback = makeCenter({ userId: () => 'fresh' })
+    api.listTasks.mockResolvedValueOnce({ data: { items: [task(51, 'completed', { is_read: false })], total: 1, has_more: false } })
+    fallback.start()
+    await flush()
+    expect(fallback.unreadCount.value).toBe(1)
+    expect(localStorage.length).toBe(0)
+    fallback.stop()
     center.stop()
   })
 })

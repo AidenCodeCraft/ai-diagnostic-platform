@@ -13,9 +13,10 @@ function makeData(overrides: Record<string, any> = {}): Record<string, any> {
   return {
     generated_at: '2026-12-23T08:00:00Z',
     window_days: 30,
+    // funnel 与 models/daily 故意给不同数字，用来验证会话/回答优先取 funnel
     funnel: [
-      { key: 'sessions', label: '对话会话', count: 40 },
-      { key: 'answers', label: '回答消息', count: 20 },
+      { key: 'sessions', label: '对话会话', count: 47 },
+      { key: 'answers', label: '回答消息', count: 23 },
       { key: 'feedback', label: '已评价', count: 4 },
       { key: 'negative', label: '无帮助', count: 1 },
       { key: 'pending', label: '待处理反馈', count: 1 },
@@ -57,6 +58,7 @@ function makeData(overrides: Record<string, any> = {}): Record<string, any> {
       draft: 1,
       in_review: 1,
       needs_recheck: 1,
+      // 黄金集审核通过率：不是最近回归通过率，界面不应展示它
       pass_rate: 0.7,
       last_run_at: '2026-12-22T10:00:00Z',
       last_run_status: 'passed',
@@ -120,8 +122,26 @@ function mountOverview() {
   return wrapper
 }
 
-function metricItem(wrapper: VueWrapper, label: string) {
-  return wrapper.findAll('.metric-item').find(item => item.find('.metric-label').text() === label)
+function metricItem(wrapper: VueWrapper, key: string) {
+  return wrapper.find(`.metric-item[data-metric="${key}"]`)
+}
+
+function metricValue(wrapper: VueWrapper, key: string) {
+  return metricItem(wrapper, key).find('.metric-value').text()
+}
+
+function metricCards(wrapper: VueWrapper) {
+  return wrapper.findAll('.metric-item')
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
 }
 
 beforeEach(() => {
@@ -141,302 +161,302 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('Overview 运营闭环看板渲染', () => {
-  it('加载中展示占位，完成后以 30 天调用接口并渲染标题与四个口径分区', async () => {
+describe('Overview 核心经营指标', () => {
+  it('加载后只渲染四张只读核心卡，准确展示口径并移除已下线的看板区域', async () => {
     const wrapper = mountOverview()
     expect(api.overview).toHaveBeenCalledWith(30)
     expect(wrapper.find('[role="status"]').text()).toContain('加载中')
+    expect(wrapper.find('.refresh-btn').attributes('disabled')).toBeDefined()
 
     await flushPromises()
     expect(wrapper.find('.page-title').text()).toBe('运营概览')
     expect(wrapper.find('[role="status"]').exists()).toBe(false)
+    expect(wrapper.find('.refresh-btn').attributes('disabled')).toBeUndefined()
+    expect(wrapper.find('.ops-meta').text()).toMatch(/快照时间：\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/)
+    expect(wrapper.find('.ops-window').text()).toContain('近 30 天')
 
-    for (const name of ['回答质量', '反馈闭环', '知识运营', '黄金集与回归']) {
-      expect(wrapper.text()).toContain(name)
-    }
-    expect(wrapper.find('[data-section="quality"]').exists()).toBe(true)
-    expect(wrapper.find('[data-section="feedback"]').exists()).toBe(true)
-    expect(wrapper.find('[data-section="knowledge"]').exists()).toBe(true)
-    expect(wrapper.find('[data-section="golden"]').exists()).toBe(true)
-
-    // 页面明确区分：有帮助率不是回答成功率，也不等于黄金集通过率
-    expect(wrapper.text()).toContain('不是回答成功率')
-    expect(wrapper.text()).toContain('不等于黄金集通过率')
-    // 运营概览只保留关键 KPI / 待处理与风险项：32 → 20 张卡
-    const metrics = wrapper.findAll('.metric-item')
-    expect(metrics.length).toBe(20)
-    const labels = metrics.map(item => item.find('.metric-label').text())
-    expect(labels).toEqual([
-      '有帮助率', '反馈覆盖率', '解决率',
-      '反馈总数', '待审核', '未关闭', '转黄金样本',
-      '知识文档', '被引用文档', '未被引用文档', '零命中提问', '零命中率', '需复核', '过期未核验',
-      '黄金样本', '黄金集通过率', '最近回归通过率', '需复核', '最近回归结果', '最近回归时间',
+    const cards = metricCards(wrapper)
+    expect(cards.length).toBe(4)
+    expect(cards.map(card => card.find('.metric-label').text())).toEqual([
+      '对话会话', '回答消息', '有帮助率', '最近回归通过率',
     ])
-    for (const item of metrics) {
-      expect(item.find('.metric-def').text().length).toBeGreaterThan(0)
+    expect(cards.map(card => card.find('.metric-value').text())).toEqual([
+      '47', '23', '75.0%', '90.0%',
+    ])
+    expect(cards.map(card => card.find('.metric-def').text())).toEqual([
+      '窗口内真实模型对话会话',
+      '窗口内真实模型回答消息数',
+      '有帮助 ÷（有帮助 + 无帮助），仅有效回答反馈',
+      '最近一次回归的通过率，独立于用户评价',
+    ])
+
+    // 四张卡只读展示：不是按钮/链接，点击不触发路由跳转
+    for (const card of cards) {
+      expect(card.element.tagName).toBe('DIV')
+      expect(card.find('button').exists()).toBe(false)
+      expect(card.find('a').exists()).toBe(false)
+      await card.trigger('click')
     }
-    // 没有 mock 字段时不显示演示流量提示
+    expect(push).not.toHaveBeenCalled()
+
+    // 漏斗、四个口径分区、知识/反馈/黄金明细卡、模型表现表、每日趋势全部下线
+    expect(wrapper.find('.funnel-panel').exists()).toBe(false)
+    expect(wrapper.find('.funnel-step').exists()).toBe(false)
+    expect(wrapper.find('.sections-grid').exists()).toBe(false)
+    expect(wrapper.find('[data-section]').exists()).toBe(false)
+    expect(wrapper.find('.model-table').exists()).toBe(false)
+    expect(wrapper.find('.daily-table').exists()).toBe(false)
+    expect(wrapper.find('.daily-scroll').exists()).toBe(false)
+    expect(wrapper.find('.mini-bars').exists()).toBe(false)
+    expect(wrapper.find('.table-scroll').exists()).toBe(false)
+    expect(wrapper.find('table').exists()).toBe(false)
+    expect(wrapper.findAll('.panel-title').map(el => el.text())).toEqual(['异动提醒'])
+
+    const text = wrapper.text()
+    for (const removed of [
+      '运营闭环漏斗', '回答质量', '反馈闭环', '知识运营', '黄金集与回归', '模型表现', '每日趋势',
+      '知识文档', '反馈总数', '零命中率', '黄金集通过率', '最近回归结果', '最近回归时间', '回答反馈对比',
+    ]) {
+      expect(text).not.toContain(removed)
+    }
     expect(wrapper.find('.mock-banner').exists()).toBe(false)
   })
 
-  it('清理重复指标卡：有帮助率只出现一次，回答/反馈/知识/黄金明细并入定义而不丢真实数值', async () => {
-    const wrapper = mountOverview()
-    await flushPromises()
+  it('有帮助率优先取 rates.helpful_rate，空值才回退 feedback.helpful_rate，0 不触发回退', async () => {
+    api.overview
+      .mockResolvedValueOnce(makeData({
+        rates: { helpful_rate: 0.75, golden_pass_rate: 0.9 },
+        feedback: { ...makeData().feedback, helpful_rate: 0.25 },
+      }))
+      .mockResolvedValueOnce(makeData({
+        rates: { helpful_rate: null, golden_pass_rate: 0.9 },
+        feedback: { ...makeData().feedback, helpful_rate: 0.625 },
+      }))
+      .mockResolvedValueOnce(makeData({
+        rates: { helpful_rate: 0, golden_pass_rate: 0.9 },
+        feedback: { ...makeData().feedback, helpful_rate: 0.625 },
+      }))
 
-    // 有帮助率不再在「回答质量」和「反馈闭环」各占一张卡
-    expect(wrapper.findAll('.metric-item').filter(item => item.find('.metric-label').text() === '有帮助率')).toHaveLength(1)
-    expect(wrapper.find('[data-section="feedback"]').text()).not.toContain('有帮助率')
-    // 「回答消息」只在闭环漏斗里展示，不在 KPI 卡里重复
-    expect(wrapper.findAll('.metric-label').map(el => el.text())).not.toContain('回答消息')
-    // 反馈：总数 = 有帮助 + 无帮助；已关闭并入未关闭说明
-    const feedback = metricItem(wrapper, '反馈总数')!
-    expect(feedback.find('.metric-value').text()).toBe('4')
-    expect(feedback.find('.metric-def').text()).toContain('有帮助 3')
-    expect(feedback.find('.metric-def').text()).toContain('无帮助 1')
-    expect(metricItem(wrapper, '未关闭')!.find('.metric-def').text()).toContain('已关闭 1')
-    expect(metricItem(wrapper, '转黄金样本')!.find('.metric-def').text()).toContain('已撤回 0')
-    // 知识：生效/已核验/未核验并入知识文档说明；零命中率仍保留独立 KPI
-    const knowledge = metricItem(wrapper, '知识文档')!
-    expect(knowledge.find('.metric-value').text()).toBe('12')
-    expect(knowledge.find('.metric-def').text()).toContain('生效 10')
-    expect(knowledge.find('.metric-def').text()).toContain('已核验 7')
-    expect(knowledge.find('.metric-def').text()).toContain('未核验 5')
-    expect(metricItem(wrapper, '零命中提问')!.find('.metric-value').text()).toBe('0')
-    // 黄金：已通过/草稿/审核中并入黄金样本说明
-    const golden = metricItem(wrapper, '黄金样本')!
-    expect(golden.find('.metric-value').text()).toBe('10')
-    expect(golden.find('.metric-def').text()).toContain('已通过 7')
-    expect(golden.find('.metric-def').text()).toContain('草稿 1')
-    expect(golden.find('.metric-def').text()).toContain('审核中 1')
+    const preferred = mountOverview()
+    await flushPromises()
+    expect(metricValue(preferred, 'helpful_rate')).toBe('75.0%')
+
+    const fallback = mountOverview()
+    await flushPromises()
+    expect(metricValue(fallback, 'helpful_rate')).toBe('62.5%')
+
+    const zero = mountOverview()
+    await flushPromises()
+    expect(metricValue(zero, 'helpful_rate')).toBe('0.0%')
   })
 
-  it('零命中率为 0 时不再用警示色，有命中失败风险时才高亮', async () => {
-    const wrapper = mountOverview()
+  it('最近回归通过率只取 rates.golden_pass_rate，不拿黄金集通过率顶替，0 是真实值', async () => {
+    api.overview
+      .mockResolvedValueOnce(makeData({
+        rates: { helpful_rate: 0.75, golden_pass_rate: 0.9 },
+        golden: { ...makeData().golden, pass_rate: 0.1 },
+      }))
+      .mockResolvedValueOnce(makeData({
+        rates: { helpful_rate: 0.75, golden_pass_rate: null },
+        golden: { ...makeData().golden, pass_rate: 0.7 },
+      }))
+      .mockResolvedValueOnce(makeData({
+        rates: { helpful_rate: 0.75, golden_pass_rate: 0 },
+        golden: { ...makeData().golden, pass_rate: 0.7 },
+      }))
+
+    const independent = mountOverview()
     await flushPromises()
-    expect(metricItem(wrapper, '零命中率')!.find('.metric-value').classes()).not.toContain('warn')
-    expect(metricItem(wrapper, '需复核')!.find('.metric-value').classes()).toContain('warn')
-    expect(metricItem(wrapper, '过期未核验')!.find('.metric-value').classes()).not.toContain('danger')
+    expect(metricValue(independent, 'golden_pass_rate')).toBe('90.0%')
+    expect(independent.text()).not.toContain('10.0%')
+
+    const missing = mountOverview()
+    await flushPromises()
+    expect(metricValue(missing, 'golden_pass_rate')).toBe('—')
+
+    const zero = mountOverview()
+    await flushPromises()
+    expect(metricValue(zero, 'golden_pass_rate')).toBe('0.0%')
   })
 
-  it('0 是真实数值照常展示：零命中率显示 0.0%，不显示 —', async () => {
-    const wrapper = mountOverview()
+  it('会话/回答取 funnel 的 sessions/answers；funnel 在但缺对应项时显示 —，不拿 models/daily 顶替', async () => {
+    api.overview
+      .mockResolvedValueOnce(makeData())
+      .mockResolvedValueOnce(makeData({
+        funnel: [{ key: 'feedback', label: '已评价', count: 4 }],
+      }))
+      .mockResolvedValueOnce(makeData({
+        funnel: [{ key: 'sessions', count: null }, { key: 'answers' }],
+      }))
+
+    const fromFunnel = mountOverview()
     await flushPromises()
+    expect(metricValue(fromFunnel, 'sessions')).toBe('47')
+    expect(metricValue(fromFunnel, 'answers')).toBe('23')
 
-    const zeroHit = metricItem(wrapper, '零命中率')
-    expect(zeroHit).toBeTruthy()
-    expect(zeroHit!.find('.metric-value').text()).toBe('0.0%')
-    expect(zeroHit!.text()).not.toContain('—')
+    const missing = mountOverview()
+    await flushPromises()
+    expect(metricValue(missing, 'sessions')).toBe('—')
+    expect(metricValue(missing, 'answers')).toBe('—')
+    expect(metricValue(missing, 'helpful_rate')).toBe('75.0%')
 
-    const stale = metricItem(wrapper, '过期未核验')
-    expect(stale!.find('.metric-value').text()).toBe('0')
-
-    const quality = wrapper.find('[data-section="quality"]')
-    const rateItems = wrapper.findAll('[data-section="quality"] .metric-item')
-    const helpfulRate = rateItems.find(item => item.find('.metric-label').text() === '有帮助率')!
-    expect(helpfulRate.find('.metric-value').text()).toBe('75.0%')
-    expect(helpfulRate.find('.metric-def').text()).toContain('仅有效回答反馈')
-    expect(quality.text()).toContain('40.0%') // 解决率 0.4
+    const nullCounts = mountOverview()
+    await flushPromises()
+    expect(metricValue(nullCounts, 'sessions')).toBe('—')
+    expect(metricValue(nullCounts, 'answers')).toBe('—')
   })
 
-  it('null 比率显示 — 而不是 NaN/0%', async () => {
-    api.overview.mockResolvedValue(makeData({
-      rates: {
-        helpful_rate: null,
-        resolution_rate: null,
-        golden_pass_rate: null,
-        feedback_coverage: null,
-      },
-      feedback: {
-        helpful: 0,
-        not_helpful: 0,
-        total: 0,
-        helpful_rate: null,
-        pending_review: 0,
-        open: 0,
-        closed: 0,
-        golden_converted: 0,
-        withdrawn: 0,
-      },
-      knowledge: {
-        total: 0,
-        active: 0,
-        cited_docs: 0,
-        uncited_docs: 0,
-        zero_hit_questions: 0,
-        zero_hit_rate: null,
-        needs_recheck: 0,
-        verified: 0,
-        unverified: 0,
-        stale_unverified: 0,
-      },
-      golden: {
-        total: 0,
-        approved: 0,
-        draft: 0,
-        in_review: 0,
-        needs_recheck: 0,
-        pass_rate: null,
-        last_run_at: null,
-        last_run_status: null,
-      },
-    }))
-    const wrapper = mountOverview()
-    await flushPromises()
+  it('funnel 缺失时先汇总过滤 Mock 后的 models，再回退 daily；0 与无数据口径正确', async () => {
+    const withoutFunnel = makeData()
+    delete withoutFunnel.funnel
+    api.overview
+      .mockResolvedValueOnce(withoutFunnel)
+      .mockResolvedValueOnce(makeData({ funnel: [], models: [] }))
+      .mockResolvedValueOnce(makeData({
+        funnel: [],
+        models: [{ model: 'mock-llm', sessions: 9, answers: 9, is_mock: true }],
+        daily: [],
+      }))
+      .mockResolvedValueOnce(makeData({
+        funnel: [],
+        models: [{ model: 'deepseek-chat', sessions: 0, answers: 0 }],
+      }))
 
-    const qualityRate = wrapper.findAll('[data-section="quality"] .metric-item')
-      .find(item => item.find('.metric-label').text() === '有帮助率')!
-    expect(qualityRate.find('.metric-value').text()).toBe('—')
-    expect(wrapper.text()).not.toContain('NaN')
-    expect(metricItem(wrapper, '零命中率')!.find('.metric-value').text()).toBe('—')
-    expect(metricItem(wrapper, '最近回归时间')!.find('.metric-value').text()).toBe('—')
-    expect(metricItem(wrapper, '待审核')!.find('.metric-value').text()).toBe('0')
+    const fromModels = mountOverview()
+    await flushPromises()
+    // Mock 行已剔除：会话 30 + 10 = 40，回答 12 + 8 = 20（不是含 mock 的 44 / 23）
+    expect(metricValue(fromModels, 'sessions')).toBe('40')
+    expect(metricValue(fromModels, 'answers')).toBe('20')
+    expect(fromModels.text()).not.toContain('mock-llm')
+    expect(fromModels.text()).not.toContain('演示')
+
+    const fromDaily = mountOverview()
+    await flushPromises()
+    // models 为空才回退 daily：会话 12 + 0 = 12，回答 20 + 20 = 20
+    expect(metricValue(fromDaily, 'sessions')).toBe('12')
+    expect(metricValue(fromDaily, 'answers')).toBe('20')
+
+    const onlyMock = mountOverview()
+    await flushPromises()
+    expect(metricValue(onlyMock, 'sessions')).toBe('—')
+    expect(metricValue(onlyMock, 'answers')).toBe('—')
+
+    const zeroModels = mountOverview()
+    await flushPromises()
+    // models 非空且汇总为 0 时，0 是真实值，不再回退 daily
+    expect(metricValue(zeroModels, 'sessions')).toBe('0')
+    expect(metricValue(zeroModels, 'answers')).toBe('0')
   })
-})
 
-describe('Overview 漏斗闭环', () => {
-  it('按 funnel 顺序展示每项 count 与相对上一步（或回答消息）的转化率', async () => {
-    const wrapper = mountOverview()
+  it('null 显示 —，0 是真实值照常展示，不产生 NaN/Infinity', async () => {
+    api.overview
+      .mockResolvedValueOnce(makeData({
+        funnel: [{ key: 'sessions', count: null }, { key: 'answers', count: null }],
+        rates: { helpful_rate: null, golden_pass_rate: null },
+        feedback: { ...makeData().feedback, helpful: 0, not_helpful: 0, helpful_rate: null },
+      }))
+      .mockResolvedValueOnce(makeData({
+        funnel: [{ key: 'sessions', count: 0 }, { key: 'answers', count: 0 }],
+        rates: { helpful_rate: 0, golden_pass_rate: 0 },
+      }))
+
+    const emptyValues = mountOverview()
     await flushPromises()
+    expect(metricCards(emptyValues).map(card => card.find('.metric-value').text())).toEqual(['—', '—', '—', '—'])
+    expect(emptyValues.text()).not.toContain('NaN')
+    expect(emptyValues.text()).not.toContain('Infinity')
+    expect(emptyValues.text()).not.toContain('0.0%')
 
-    const steps = wrapper.findAll('.funnel-step')
-    expect(steps.length).toBe(7)
-    expect(steps.map(s => s.find('.funnel-label').text())).toEqual([
-      '对话会话', '回答消息', '已评价', '无帮助', '待处理反馈', '黄金样本', '最近回归通过',
-    ])
-    expect(steps.map(s => s.find('.funnel-count').text())).toEqual(['40', '20', '4', '1', '1', '10', '9'])
+    const zeroValues = mountOverview()
+    await flushPromises()
+    expect(metricCards(zeroValues).map(card => card.find('.metric-value').text())).toEqual(['0', '0', '0.0%', '0.0%'])
+    expect(zeroValues.text()).not.toContain('暂无运营数据')
+  })
 
-    // 起点：会话不估算转化
-    expect(steps[0].find('.funnel-rate').text()).toBe('流程起点')
+  it('快照时间为空时不渲染快照行；window_days 缺失时沿用请求天数', async () => {
+    const withoutWindowDays = makeData()
+    delete withoutWindowDays.window_days
+    api.overview
+      .mockResolvedValueOnce(makeData({ generated_at: null }))
+      .mockResolvedValueOnce(withoutWindowDays)
 
-    // 回答消息 / 对话会话 = 50.0%
-    expect(steps[1].find('.funnel-rate').text()).toContain('转化 50.0%')
-    expect(steps[1].find('.funnel-rate').text()).toContain('对话会话')
-    // 已评价 / 回答消息 = 20.0%
-    expect(steps[2].find('.funnel-rate').text()).toContain('转化 20.0%')
-    expect(steps[2].find('.funnel-rate').text()).toContain('回答消息')
-    // 无帮助 / 已评价 = 25.0%
-    expect(steps[3].find('.funnel-rate').text()).toContain('转化 25.0%')
-    expect(steps[3].find('.funnel-rate').text()).toContain('已评价')
-    // 待处理反馈 / 无帮助 = 100.0%
-    expect(steps[4].find('.funnel-rate').text()).toContain('转化 100.0%')
-    expect(steps[4].find('.funnel-rate').text()).toContain('无帮助')
-    // 黄金样本相对回答消息：10 / 20 = 50.0%
-    expect(steps[5].find('.funnel-rate').text()).toContain('转化 50.0%')
-    expect(steps[5].find('.funnel-rate').text()).toContain('回答消息')
-    // 最近回归通过 / 黄金样本：9 / 10 = 90.0%
-    expect(steps[6].find('.funnel-rate').text()).toContain('转化 90.0%')
-    expect(steps[6].find('.funnel-rate').text()).toContain('黄金样本')
+    const noSnapshot = mountOverview()
+    await flushPromises()
+    expect(noSnapshot.find('.ops-meta').exists()).toBe(false)
+    expect(metricCards(noSnapshot).length).toBe(4)
 
-    // 每个环节都是原生 button，带 aria-label 与 type=button，可键盘聚焦/触发
-    for (const step of steps) {
-      expect(step.element.tagName).toBe('BUTTON')
-      expect(step.attributes('type')).toBe('button')
-      expect(step.attributes('aria-label')).toBeTruthy()
-      expect((step.element as HTMLButtonElement).disabled).toBe(false)
+    const noWindow = mountOverview()
+    await flushPromises()
+    expect(noWindow.find('.ops-meta').exists()).toBe(true)
+    expect(noWindow.find('.ops-window').text()).toContain('近 30 天')
+  })
+
+  it('历史 mock 字段与 Mock 模型行不进入界面；只有 mock 字段的响应按空态处理', async () => {
+    const mockPayload = {
+      active: true,
+      provider: 'mock',
+      model: 'mock-llm',
+      sessions: 3,
+      cost: 0,
+      token: 1234,
+      alert: '存在 3 个未关闭的 Mock 会话',
     }
-    expect(steps[2].attributes('aria-label')).toContain('已评价')
-    expect(steps[2].attributes('aria-label')).toContain('20.0%')
-  })
+    api.overview
+      .mockResolvedValueOnce(makeData({ mock: mockPayload }))
+      .mockResolvedValueOnce({ mock: mockPayload })
 
-  it('点击漏斗环节跳转到对应路由', async () => {
-    const wrapper = mountOverview()
+    const withData = mountOverview()
     await flushPromises()
-    const steps = wrapper.findAll('.funnel-step')
+    expect(withData.find('.mock-banner').exists()).toBe(false)
+    expect(withData.find('.mock-tag').exists()).toBe(false)
+    expect(withData.text()).not.toContain('Mock 演示')
+    expect(withData.text()).not.toContain('mock-llm')
+    expect(withData.text()).not.toContain('存在 3 个未关闭的 Mock 会话')
+    expect(withData.text()).not.toContain('演示')
+    expect(metricCards(withData).length).toBe(4)
+    expect(metricValue(withData, 'sessions')).toBe('47')
 
-    await steps[0].trigger('click')
-    expect(push).toHaveBeenLastCalledWith('/admin/logs')
-    await steps[1].trigger('click')
-    expect(push).toHaveBeenLastCalledWith('/admin/logs')
-    await steps[2].trigger('click')
-    expect(push).toHaveBeenLastCalledWith('/admin/stats')
-    await steps[3].trigger('click')
-    expect(push).toHaveBeenLastCalledWith('/admin/audit')
-    await steps[4].trigger('click')
-    expect(push).toHaveBeenLastCalledWith('/admin/audit')
-    await steps[5].trigger('click')
-    expect(push).toHaveBeenLastCalledWith('/admin/quality')
-    await steps[6].trigger('click')
-    expect(push).toHaveBeenLastCalledWith('/admin/quality')
-    expect(push).toHaveBeenCalledTimes(7)
-  })
-
-  it('优先采用后端 funnel 顺序与 label；未知 key 用前一项作分母', async () => {
-    api.overview.mockResolvedValue(makeData({
-      funnel: [
-        { key: 'sessions', label: '全部会话', count: 8 },
-        { key: 'mystery', label: '自定义环节', count: 4 },
-        { key: 'golden', label: '黄金样本', count: 2 },
-      ],
-    }))
-    const wrapper = mountOverview()
+    const onlyMock = mountOverview()
     await flushPromises()
-    const steps = wrapper.findAll('.funnel-step')
-    expect(steps.map(s => s.find('.funnel-label').text())).toEqual(['全部会话', '自定义环节', '黄金样本'])
-    // 未知 key 无已知路由：禁用不可点，但仍是原生 button（可聚焦读 aria-label）
-    expect(steps[1].attributes('disabled')).toBeDefined()
-    expect(steps[1].find('.funnel-rate').text()).toContain('转化 50.0%')
-    expect(steps[1].find('.funnel-rate').text()).toContain('全部会话')
-    // golden 固定相对回答消息；funnel 里没有 answers → 显示 —，不估造
-    expect(steps[2].find('.funnel-rate').text()).toContain('转化 —')
-    expect(steps[2].find('.funnel-rate').text()).toContain('回答消息')
-  })
-
-  it('漏斗上一步为 0 时转化率显示 —，不出现 Infinity/NaN', async () => {
-    api.overview.mockResolvedValue(makeData({
-      funnel: [
-        { key: 'sessions', label: '对话会话', count: 0 },
-        { key: 'answers', label: '回答消息', count: 0 },
-        { key: 'feedback', label: '已评价', count: 0 },
-      ],
-    }))
-    const wrapper = mountOverview()
-    await flushPromises()
-    const rates = wrapper.findAll('.funnel-rate').map(r => r.text())
-    expect(rates[0]).toBe('流程起点')
-    expect(rates[1]).toContain('转化 —')
-    expect(rates[2]).toContain('转化 —')
-    expect(wrapper.text()).not.toContain('NaN')
-    expect(wrapper.text()).not.toContain('Infinity')
-  })
-
-  it('funnel 缺失时用反馈/黄金/模型汇总降级，不臆造最近回归通过数', async () => {
-    const data = makeData()
-    delete data.funnel
-    api.overview.mockResolvedValue(data)
-    const wrapper = mountOverview()
-    await flushPromises()
-
-    const steps = wrapper.findAll('.funnel-step')
-    expect(steps.map(s => s.find('.funnel-label').text())).toEqual([
-      '对话会话', '回答消息', '已评价', '无帮助', '待处理反馈', '黄金样本', '最近回归通过',
-    ])
-    expect(steps.map(s => s.find('.funnel-count').text())).toEqual(['44', '23', '4', '1', '1', '10', '—'])
-    expect(steps[1].find('.funnel-rate').text()).toContain('转化 52.3%')
-    // 降级口径下黄金样本相对降级后的回答消息 23：10 / 23 = 43.5%
-    expect(steps[5].find('.funnel-rate').text()).toContain('转化 43.5%')
-    expect(steps[6].find('.funnel-rate').text()).toContain('转化 —')
+    expect(onlyMock.find('.panel-empty').text()).toContain('当前时间范围内暂无运营数据')
+    expect(onlyMock.text()).not.toContain('Mock')
+    expect(onlyMock.text()).not.toContain('mock-llm')
   })
 })
 
-describe('Overview 时间范围、加载与异常', () => {
-  it('时间范围切换与刷新均带上 days 重新请求并更新 active 状态', async () => {
-    api.overview.mockImplementation(async (d: number) => makeData({ window_days: d }))
+describe('Overview 时间范围、加载、错误与空态', () => {
+  it('默认近 30 天；切换范围、重复点击与刷新均正确请求并更新选中态、窗口文案和指标', async () => {
+    api.overview.mockImplementation(async (d: number) => makeData({
+      window_days: d,
+      funnel: [{ key: 'sessions', count: d }, { key: 'answers', count: d * 2 }],
+    }))
     const wrapper = mountOverview()
-    await flushPromises()
     expect(api.overview).toHaveBeenCalledTimes(1)
     expect(api.overview).toHaveBeenLastCalledWith(30)
+    expect(wrapper.find('.refresh-btn').attributes('disabled')).toBeDefined()
+    await flushPromises()
+    expect(api.overview).toHaveBeenCalledTimes(1)
 
     expect(wrapper.findAll('.range-btn').map(b => b.text())).toEqual(['近 1 天', '近 7 天', '近 30 天', '近 90 天'])
     expect(wrapper.find('.range-btn.active').text()).toBe('近 30 天')
+    expect(wrapper.find('.ops-window').text()).toContain('近 30 天')
+    expect(metricValue(wrapper, 'sessions')).toBe('30')
 
     const range = (label: string) => wrapper.findAll('.range-btn').find(b => b.text() === label)!
     await range('近 7 天').trigger('click')
-    await flushPromises()
     expect(api.overview).toHaveBeenCalledTimes(2)
     expect(api.overview).toHaveBeenLastCalledWith(7)
+    await flushPromises()
     expect(range('近 7 天').classes()).toContain('active')
     expect(range('近 30 天').classes()).not.toContain('active')
     expect(wrapper.find('.ops-window').text()).toContain('近 7 天')
+    expect(metricValue(wrapper, 'sessions')).toBe('7')
+    expect(metricValue(wrapper, 'answers')).toBe('14')
+
+    // 已选中的范围再次点击不重复请求
+    await range('近 7 天').trigger('click')
+    await flushPromises()
+    expect(api.overview).toHaveBeenCalledTimes(2)
 
     await range('近 1 天').trigger('click')
     await flushPromises()
@@ -451,20 +471,60 @@ describe('Overview 时间范围、加载与异常', () => {
     await flushPromises()
     expect(api.overview).toHaveBeenLastCalledWith(90)
     expect(range('近 90 天').classes()).toContain('active')
+    expect(wrapper.find('.ops-window').text()).toContain('近 90 天')
   })
 
-  it('加载中刷新按钮禁用，加载失败显示错误态，重试成功后恢复看板', async () => {
+  it('快速切换时间范围时丢弃过期响应', async () => {
+    const slow = deferred<Record<string, any>>()
+    const fast = deferred<Record<string, any>>()
+    api.overview
+      .mockImplementationOnce(() => slow.promise as any)
+      .mockImplementationOnce(() => fast.promise as any)
+
+    const wrapper = mountOverview()
+    await wrapper.findAll('.range-btn').find(b => b.text() === '近 7 天')!.trigger('click')
+    expect(api.overview).toHaveBeenNthCalledWith(1, 30)
+    expect(api.overview).toHaveBeenNthCalledWith(2, 7)
+
+    fast.resolve(makeData({
+      window_days: 7,
+      funnel: [{ key: 'sessions', count: 7 }, { key: 'answers', count: 14 }],
+    }))
+    await flushPromises()
+    expect(metricValue(wrapper, 'sessions')).toBe('7')
+    expect(metricValue(wrapper, 'answers')).toBe('14')
+    expect(wrapper.find('.ops-window').text()).toContain('近 7 天')
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
+
+    // 较慢的 30 天请求后返回，不能覆盖当前 7 天数据
+    slow.resolve(makeData({
+      window_days: 30,
+      funnel: [{ key: 'sessions', count: 30 }, { key: 'answers', count: 60 }],
+    }))
+    await flushPromises()
+    expect(metricValue(wrapper, 'sessions')).toBe('7')
+    expect(metricValue(wrapper, 'answers')).toBe('14')
+    expect(wrapper.find('.ops-window').text()).toContain('近 7 天')
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
+  })
+
+  it('加载失败显示错误态，重试成功后恢复四卡与异动提醒', async () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
     api.overview.mockRejectedValueOnce(new Error('network down'))
     const wrapper = mountOverview()
     expect(wrapper.find('.refresh-btn').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[role="status"]').text()).toContain('加载中')
     await flushPromises()
 
     expect(wrapper.find('.error-state').exists()).toBe(true)
-    expect(wrapper.find('.error-state').text()).toContain('加载失败')
-    expect(wrapper.find('.funnel-step').exists()).toBe(false)
+    expect(wrapper.find('[role="alert"]').text()).toContain('加载失败')
+    expect(wrapper.find('[role="alert"]').text()).toContain('重试')
+    expect(wrapper.find('.metric-item').exists()).toBe(false)
+    expect(wrapper.find('.alerts-panel').exists()).toBe(false)
+    expect(wrapper.find('.ops-meta').exists()).toBe(false)
     expect(wrapper.find('.ops-window').exists()).toBe(false)
     expect(wrapper.find('.mock-banner').exists()).toBe(false)
+    expect(wrapper.find('.refresh-btn').attributes('disabled')).toBeUndefined()
     expect(errorSpy).toHaveBeenCalled()
 
     await wrapper.find('.retry-btn').trigger('click')
@@ -472,63 +532,47 @@ describe('Overview 时间范围、加载与异常', () => {
     expect(api.overview).toHaveBeenCalledTimes(2)
     expect(api.overview).toHaveBeenLastCalledWith(30)
     expect(wrapper.find('.error-state').exists()).toBe(false)
-    expect(wrapper.findAll('.funnel-step').length).toBe(7)
+    expect(metricCards(wrapper).length).toBe(4)
+    expect(metricValue(wrapper, 'sessions')).toBe('47')
+    expect(wrapper.find('.alert-item').exists()).toBe(true)
     expect(wrapper.find('.refresh-btn').attributes('disabled')).toBeUndefined()
   })
 
   it('响应没有任何可用字段时展示空态，而不是展示全 0 假数据', async () => {
-    api.overview.mockResolvedValue({})
-    const wrapper = mountOverview()
-    await flushPromises()
+    api.overview
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce(null)
 
-    expect(wrapper.text()).toContain('暂无运营数据')
-    expect(wrapper.find('.funnel-step').exists()).toBe(false)
-    expect(wrapper.find('.metric-item').exists()).toBe(false)
-    expect(wrapper.find('.error-state').exists()).toBe(false)
+    const emptyObject = mountOverview()
+    await flushPromises()
+    expect(emptyObject.find('.panel-empty').text()).toContain('当前时间范围内暂无运营数据')
+    expect(emptyObject.find('.metric-item').exists()).toBe(false)
+    expect(emptyObject.find('.alert-item').exists()).toBe(false)
+    expect(emptyObject.find('.alerts-panel').exists()).toBe(false)
+    expect(emptyObject.find('.error-state').exists()).toBe(false)
+    expect(emptyObject.find('.ops-meta').exists()).toBe(false)
+
+    const nullResponse = mountOverview()
+    await flushPromises()
+    expect(nullResponse.find('.panel-empty').text()).toContain('当前时间范围内暂无运营数据')
+    expect(nullResponse.find('.metric-item').exists()).toBe(false)
+    expect(nullResponse.find('.error-state').exists()).toBe(false)
   })
 })
 
-describe('Overview 模型表现、异动提醒与每日趋势', () => {
-  it('模型表现表展示会话/回答/评价/好评率/Token/估算费用，空费用显示 —', async () => {
-    const wrapper = mountOverview()
-    await flushPromises()
-
-    const panel = wrapper.findAll('.ops-panel').find(p => p.text().includes('模型表现'))!
-    const headers = panel.findAll('thead th').map(th => th.text())
-    expect(headers).toEqual(['模型', '会话', '回答', '有帮助 / 无帮助', '有帮助率', 'Token', '估算费用'])
-    expect(panel.text()).toContain('评价口径')
-
-    const rows = panel.findAll('tbody tr')
-    expect(rows.length).toBe(3)
-    const cells = (i: number) => rows[i].findAll('td').map(td => td.text())
-
-    expect(cells(0)).toEqual(['deepseek-chat', '30', '12', '3 / 1', '75.0%', '12,000', '估算 0.0123'])
-    // total 为 0 / helpful_rate 为 null → —；estimated_cost 为 null → —；不臆造 ¥ 符号
-    expect(cells(1)).toEqual(['qwen-plus', '10', '8', '0 / 0', '—', '0', '—'])
-    expect(panel.text()).not.toContain('¥')
-    // Mock 模型：演示标记 + 0.0% 照常显示 + 估算 0
-    expect(cells(2)).toEqual(['演示mock-llm', '4', '3', '0 / 1', '0.0%', '100', '估算 0'])
-    expect(rows[2].find('.mock-tag').text()).toBe('演示')
-  })
-
-  it('模型为空时显示空态', async () => {
-    api.overview.mockResolvedValue(makeData({ models: [] }))
-    const wrapper = mountOverview()
-    await flushPromises()
-    const panel = wrapper.findAll('.ops-panel').find(p => p.text().includes('模型表现'))!
-    expect(panel.find('.panel-empty').text()).toContain('暂无模型调用数据')
-    expect(panel.find('table').exists()).toBe(false)
-  })
-
+describe('Overview 异动提醒与安全路由', () => {
   it('异动提醒展示严重度/标题/提示/计数，点击跳转到 route', async () => {
     const wrapper = mountOverview()
     await flushPromises()
+    expect(wrapper.find('.alerts-panel .panel-title').text()).toBe('异动提醒')
+    expect(wrapper.find('.alerts-panel .panel-hint').text()).toContain('1 条待关注')
     const alert = wrapper.find('.alert-item')
     expect(alert.exists()).toBe(true)
-    expect(alert.text()).toContain('高')
+    expect(alert.find('.alert-sev').text()).toBe('高')
     expect(alert.text()).toContain('待审核反馈积压')
     expect(alert.text()).toContain('请尽快处理无帮助反馈')
-    expect(alert.text()).toContain('3')
+    expect(alert.find('.alert-count').text()).toBe('3')
+    expect(alert.text()).toContain('查看 →')
     expect(alert.attributes('disabled')).toBeUndefined()
 
     await alert.trigger('click')
@@ -536,64 +580,110 @@ describe('Overview 模型表现、异动提醒与每日趋势', () => {
     expect(push).toHaveBeenCalledWith('/admin/audit')
   })
 
-  it('外链/协议 route 的提醒禁用不可跳转', async () => {
-    api.overview.mockResolvedValue(makeData({
-      alerts: [
-        { key: 'bad', severity: 'medium', title: '外链告警', hint: '不可点击', count: 2, route: 'https://evil.example/path' },
-      ],
-    }))
-    const wrapper = mountOverview()
-    await flushPromises()
-    const alert = wrapper.find('.alert-item')
-    expect(alert.attributes('disabled')).toBeDefined()
-    expect(alert.text()).toContain('中')
-    await alert.trigger('click')
-    expect(push).not.toHaveBeenCalled()
-  })
-
-  it('后端 knowledge 告警 route=/admin/knowledge 映射到真实存在的 /knowledge', async () => {
-    api.overview.mockResolvedValue(makeData({
-      alerts: [
-        { key: 'knowledge_zero_hit', severity: 'high', title: '知识库零命中升高', hint: '建议补充或更新知识文档', count: 4, route: '/admin/knowledge' },
-      ],
+  it('告警字段缺失时给安全默认值，count 0 不被吞掉，非法路由禁用', async () => {
+    api.overview.mockResolvedValueOnce(makeData({
+      alerts: [{ key: 'unrouted_alert', hint: '', count: 0, route: '/admin/not-exist' }],
     }))
     const wrapper = mountOverview()
     await flushPromises()
     const alert = wrapper.find('.alert-item')
     expect(alert.exists()).toBe(true)
-    expect(alert.text()).toContain('知识库零命中升高')
-    // /admin/knowledge 不是 router 中注册的路径：改写到 /knowledge 后按钮才可点击
-    expect(alert.attributes('disabled')).toBeUndefined()
-    expect(alert.text()).toContain('查看 →')
+    expect(alert.find('.alert-sev').text()).toBe('低')
+    expect(alert.find('.alert-sev').classes()).toContain('low')
+    expect(alert.text()).toContain('unrouted_alert')
+    expect(alert.text()).toContain('0')
+    expect(alert.attributes('disabled')).toBeDefined()
+    expect(alert.text()).not.toContain('查看 →')
     await alert.trigger('click')
-    expect(push).toHaveBeenCalledTimes(1)
-    expect(push).toHaveBeenCalledWith('/knowledge')
+    expect(push).not.toHaveBeenCalled()
   })
 
-  it('保留合法 admin 路由（/admin/overview 等），未知或不存在路径禁用不跳转', async () => {
-    api.overview.mockResolvedValue(makeData({
+  it('alerts 为空时显示暂无异常提醒，不自行造告警', async () => {
+    api.overview.mockResolvedValueOnce(makeData({ alerts: [] }))
+    const wrapper = mountOverview()
+    await flushPromises()
+    expect(wrapper.find('.alerts-panel').text()).toContain('暂无异常提醒')
+    expect(wrapper.find('.alerts-panel .panel-hint').exists()).toBe(false)
+    expect(wrapper.findAll('.alert-item').length).toBe(0)
+  })
+
+  it('旧页面路由映射到新 tab 地址，并谨慎合并/保留 query 与 hash', async () => {
+    api.overview.mockResolvedValueOnce(makeData({
       alerts: [
-        { key: 'to_overview', severity: 'low', title: '运营概览', hint: '合法 admin 路由', count: 1, route: '/admin/overview' },
-        { key: 'to_admin_root', severity: 'low', title: '后台根路径', hint: '映射到运营概览', count: 1, route: '/admin' },
-        { key: 'to_quality_query', severity: 'medium', title: '黄金集回归', hint: '保留查询串', count: 1, route: '/admin/quality?tab=regression' },
-        { key: 'to_knowledge', severity: 'medium', title: '知识库', hint: '直接站内路由', count: 1, route: '/knowledge' },
-        { key: 'unknown_admin', severity: 'medium', title: '未知后台页', hint: '不在路由表中', count: 1, route: '/admin/not-exist' },
-        { key: 'unknown_extra', severity: 'medium', title: 'knowledge 子路径', hint: '不前缀放行', count: 1, route: '/admin/knowledge/extra' },
-        { key: 'unknown_top', severity: 'medium', title: '未知前台页', hint: '会被 catch-all 吞掉', count: 1, route: '/not-exist' },
-        { key: 'protocol', severity: 'medium', title: '脚本协议', hint: '拒绝', count: 1, route: 'javascript:alert(1)' },
-        { key: 'protocol_relative', severity: 'medium', title: '协议相对外链', hint: '拒绝', count: 1, route: '//evil.example/admin/overview' },
-        { key: 'backslash', severity: 'medium', title: '反斜杠路径', hint: '拒绝', count: 1, route: '/admin\\overview' },
+        { key: 'stats', title: '回答质量', route: '/admin/stats' },
+        { key: 'stats_query', title: '回答质量带参数', route: '/admin/stats?tab=old&days=7#top' },
+        { key: 'regression', title: '失败归因', route: '/admin/regression-failures' },
+        { key: 'regression_query', title: '失败归因带参数', route: '/admin/regression-failures?model=qwen#list' },
+        { key: 'candidates', title: '知识候选', route: '/admin/knowledge-candidates?from=alert' },
+        { key: 'knowledge', title: '知识库', route: '/admin/knowledge?tab=docs' },
+        { key: 'admin_root', title: '后台根路径', route: '/admin' },
       ],
     }))
     const wrapper = mountOverview()
     await flushPromises()
     const alerts = wrapper.findAll('.alert-item')
-    expect(alerts.length).toBe(10)
-    const enabledKeys = ['to_overview', 'to_admin_root', 'to_quality_query', 'to_knowledge']
-    const enabledIndexes = [0, 1, 2, 3]
+    expect(alerts.length).toBe(7)
+    for (const alert of alerts) {
+      expect(alert.attributes('disabled')).toBeUndefined()
+      expect(alert.text()).toContain('查看 →')
+    }
+    for (const alert of alerts) await alert.trigger('click')
+    expect(push.mock.calls.map(call => call[0])).toEqual([
+      '/admin/audit?tab=satisfaction',
+      '/admin/audit?tab=satisfaction&days=7#top',
+      '/admin/quality?tab=attribution',
+      '/admin/quality?tab=attribution&model=qwen#list',
+      '/admin/knowledge-inbox?from=alert',
+      '/knowledge?tab=docs',
+      '/admin/overview',
+    ])
+  })
+
+  it('白名单保留其余真实路由，旧页面子路径、未知路径、外链与协议路由禁用', async () => {
+    const enabledRoutes = [
+      '/admin/overview',
+      '/admin/quality?tab=regression',
+      '/knowledge',
+      '/admin/audit?tab=satisfaction',
+      '/admin/knowledge-inbox',
+      '/admin/users',
+      '/admin/logs',
+      '/admin/pipeline',
+      '/admin/costs',
+      '/admin/audit-logs',
+      '/admin/settings',
+      '/admin/about',
+      '/chat',
+    ]
+    const rejectedRoutes: Array<[string, unknown]> = [
+      ['stats_child', '/admin/stats/extra'],
+      ['regression_child', '/admin/regression-failures/extra'],
+      ['candidates_child', '/admin/knowledge-candidates/extra'],
+      ['knowledge_child', '/admin/knowledge/extra'],
+      ['unknown_admin', '/admin/not-exist'],
+      ['unknown_top', '/not-exist'],
+      ['external', 'https://evil.example/admin/overview'],
+      ['javascript', 'javascript:alert(1)'],
+      ['protocol_relative', '//evil.example/admin/overview'],
+      ['backslash', '/admin\\overview'],
+      ['empty', ''],
+      ['blank', '   '],
+      ['non_string', null],
+    ]
+    api.overview.mockResolvedValueOnce(makeData({
+      alerts: [
+        ...enabledRoutes.map((route, idx) => ({ key: `ok_${idx}`, title: `可跳转 ${idx}`, route })),
+        ...rejectedRoutes.map(([key, route]) => ({ key, title: key, route })),
+      ],
+    }))
+    const wrapper = mountOverview()
+    await flushPromises()
+    const alerts = wrapper.findAll('.alert-item')
+    expect(alerts.length).toBe(enabledRoutes.length + rejectedRoutes.length)
+
     alerts.forEach((alert, idx) => {
-      if (enabledIndexes.includes(idx)) {
-        expect(alert.attributes('disabled'), `${enabledKeys[idx]} 应可点击`).toBeUndefined()
+      if (idx < enabledRoutes.length) {
+        expect(alert.attributes('disabled'), `alerts[${idx}] 应可点击`).toBeUndefined()
         expect(alert.text()).toContain('查看 →')
       } else {
         // 未知/不存在/非站内路径：安全归一化为空 → 禁用、不显示跳转提示
@@ -602,100 +692,16 @@ describe('Overview 模型表现、异动提醒与每日趋势', () => {
       }
     })
 
-    // 点击所有项：只有白名单/已映射的路径真正 push，其余（即使派发 click）也不跳转
     for (const alert of alerts) await alert.trigger('click')
-    expect(push).toHaveBeenCalledTimes(4)
-    expect(push.mock.calls.map(call => call[0])).toEqual([
-      '/admin/overview',
-      '/admin/overview',
-      '/admin/quality?tab=regression',
-      '/knowledge',
-    ])
-    expect(push).not.toHaveBeenCalledWith('/admin/not-exist')
-    expect(push).not.toHaveBeenCalledWith('/admin/knowledge')
-  })
-
-  it('alerts 为空时显示暂无异常提醒，不自行造告警', async () => {
-    api.overview.mockResolvedValue(makeData({ alerts: [] }))
-    const wrapper = mountOverview()
-    await flushPromises()
-    expect(wrapper.find('.alerts-panel').text()).toContain('暂无异常提醒')
-    expect(wrapper.findAll('.alert-item').length).toBe(0)
-  })
-
-  it('每日趋势用 CSS 迷你双条 + 表格展示，0 值日不丢行', async () => {
-    const wrapper = mountOverview()
-    await flushPromises()
-    const rows = wrapper.findAll('.daily-table tbody tr')
-    expect(rows.length).toBe(2)
-    expect(rows[0].findAll('td').slice(0, 5).map(td => td.text())).toEqual([
-      '2026-12-01', '12', '20', '4', '2',
-    ])
-    const bars = rows[0].findAll('.mini-bar')
-    expect(bars.length).toBe(2)
-    // 峰值 4 → 100%，无帮助 2 → 50%
-    expect(bars[0].attributes('style')).toContain('width: 100%')
-    expect(bars[1].attributes('style')).toContain('width: 50%')
-    // 全 0 的行保留并显示 0 宽条
-    expect(rows[1].findAll('td').slice(0, 5).map(td => td.text())).toEqual([
-      '2026-12-02', '0', '0', '0', '0',
-    ])
-    expect(rows[1].findAll('.mini-bar')[0].attributes('style')).toContain('width: 0%')
-    // 外层横向滚动，移动端可用
-    expect(wrapper.find('.daily-scroll').exists()).toBe(true)
-    expect(wrapper.find('.daily-scroll').classes()).toContain('table-scroll')
-  })
-
-  it('daily 为空时显示空态', async () => {
-    api.overview.mockResolvedValue(makeData({ daily: [] }))
-    const wrapper = mountOverview()
-    await flushPromises()
-    const panel = wrapper.findAll('.ops-panel').find(p => p.text().includes('每日趋势'))!
-    expect(panel.find('.panel-empty').text()).toContain('暂无每日趋势数据')
-    expect(panel.find('table').exists()).toBe(false)
-  })
-
-  it('后端返回可选 mock 字段时展示演示流量提示，不藏 mock 流量', async () => {
-    api.overview.mockResolvedValue(makeData({
-      mock: {
-        active: true,
-        provider: 'mock',
-        model: 'mock-llm',
-        sessions: 3,
-        cost: 0,
-        token: 1234,
-        alert: '存在 3 个未关闭的 Mock 会话',
-      },
-    }))
-    const wrapper = mountOverview()
-    await flushPromises()
-    const banner = wrapper.find('.mock-banner')
-    expect(banner.exists()).toBe(true)
-    expect(banner.text()).toContain('Mock 演示')
-    expect(banner.text()).toContain('存在 3 个未关闭的 Mock 会话')
-    expect(banner.text()).toContain('Mock 会话 3')
-    expect(banner.text()).toContain('Mock Token 1,234')
+    expect(push).toHaveBeenCalledTimes(enabledRoutes.length)
+    expect(push.mock.calls.map(call => call[0])).toEqual(enabledRoutes)
+    for (const oldPath of ['/admin/stats', '/admin/regression-failures', '/admin/knowledge-candidates']) {
+      expect(push).not.toHaveBeenCalledWith(oldPath)
+    }
   })
 })
 
 describe('Overview 响应式安全与快捷 mock 兼容', () => {
-  it('后端 funnel 元素缺少 count 时显示 —，不崩溃', async () => {
-    api.overview.mockResolvedValue(makeData({
-      funnel: [{ key: 'feedback', label: '已评价' }, { key: 'answers', count: null }],
-    }))
-    const wrapper = mountOverview()
-    await flushPromises()
-    const steps = wrapper.findAll('.funnel-step')
-    expect(steps.length).toBe(2)
-    expect(steps[0].find('.funnel-count').text()).toBe('—')
-    expect(steps[0].find('.funnel-rate').text()).toContain('转化 —')
-    expect(steps[1].find('.funnel-count').text()).toBe('—')
-    // 非起点环节缺少基准/计数时只展示 —，不显示 NaN 也不把回答消息误标为流程起点
-    expect(steps[1].find('.funnel-rate').text()).toContain('转化 —')
-    expect(steps[1].find('.funnel-rate').text()).toContain('对话会话')
-    expect(steps[1].text()).not.toContain('流程起点')
-  })
-
   it('兼容只 mock 具名 getOperationsOverview 的测试写法', async () => {
     vi.resetModules()
     const named = vi.fn().mockResolvedValue(makeData())
@@ -706,7 +712,9 @@ describe('Overview 响应式安全与快捷 mock 兼容', () => {
       wrappers.push(wrapper)
       await flushPromises()
       expect(named).toHaveBeenCalledWith(30)
-      expect(wrapper.findAll('.funnel-step').length).toBe(7)
+      expect(wrapper.findAll('.metric-item').length).toBe(4)
+      expect(metricValue(wrapper, 'sessions')).toBe('47')
+      expect(metricValue(wrapper, 'golden_pass_rate')).toBe('90.0%')
       expect(wrapper.find('.page-title').text()).toBe('运营概览')
     } finally {
       vi.doUnmock('@/api/operations')

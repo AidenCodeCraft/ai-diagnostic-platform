@@ -81,7 +81,6 @@ vi.mock('@/components/chat/ChatInputArea.vue', () => ({ default: inputStub }))
 vi.mock('@/components/common/UserMenu.vue', () => ({ default: stub }))
 vi.mock('@/components/common/SettingsDialog.vue', () => ({ default: stub }))
 vi.mock('@/components/common/HelpDialog.vue', () => ({ default: stub }))
-vi.mock('@/components/common/DownloadDialog.vue', () => ({ default: stub }))
 vi.mock('@/components/common/BranchPanel.vue', () => ({ default: stub }))
 
 vi.mock('element-plus', () => ({

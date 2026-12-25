@@ -57,18 +57,62 @@ const health = vi.hoisted(() => ({
     scenes: [{ scene: 'chat', label: '对话问答（流式）', tokens: 1600, calls: 4, cost_yuan: 0.005, share: 1 }],
     providers: [
       {
-        provider: 'mock',
-        provider_label: 'Mock（本地模拟）',
-        tokens: 1600,
-        calls: 4,
-        cost_yuan: 0.005,
-        share: 1,
+        provider: 'deepseek',
+        provider_label: 'DeepSeek',
+        tokens: 1000,
+        calls: 2,
+        cost_yuan: 0.003,
+        share: 0.625,
         pricing: {
           model_key: null,
           input_per_million: 2,
           output_per_million: 8,
           source: 'provider',
         },
+      },
+      {
+        provider: 'mock',
+        provider_label: 'Mock（本地模拟）',
+        tokens: 300,
+        calls: 1,
+        cost_yuan: 0.001,
+        share: 0.1875,
+        pricing: {
+          model_key: null,
+          input_per_million: 2,
+          output_per_million: 8,
+          source: 'provider',
+        },
+      },
+      {
+        provider: 'qwen',
+        provider_label: '通义千问',
+        tokens: 600,
+        calls: 2,
+        cost_yuan: 0.002,
+        share: 0.375,
+        pricing: {
+          model_key: null,
+          input_per_million: 1,
+          output_per_million: 4,
+          source: 'catalog',
+        },
+      },
+      {
+        provider: 'demo-preview',
+        provider_label: 'Demo 演示',
+        tokens: 150,
+        calls: 1,
+        cost_yuan: 0.0005,
+        share: 0.09375,
+      },
+      {
+        provider: 'internal-preview',
+        provider_label: 'Demo 模型',
+        tokens: 50,
+        calls: 1,
+        cost_yuan: 0.0002,
+        share: 0.03125,
       },
     ],
     sessions: [
@@ -89,7 +133,7 @@ const health = vi.hoisted(() => ({
         off_peak_output_per_million: 4,
       },
     ],
-    price_sources: { mock: 'provider' },
+    price_sources: { deepseek: 'provider' },
     generated_at: '2026-11-20T00:00:00Z',
   },
   generated_at: '2026-11-20T00:00:00Z',
@@ -166,5 +210,37 @@ describe('费用页', () => {
     // 单价来源由「供应商分布与单价来源」表按行给出（定价注释块已按需求下线）
     expect(text).toContain('供应商分布与单价来源')
     expect(text).toContain('单价来源')
+  })
+
+  it('供应商分布隐藏 Mock/Demo 记账行，保留真实供应商顺序与费用汇总', async () => {
+    const tableStub = {
+      props: ['data'],
+      template: `<div class="el-table">
+        <div v-for="(row, index) in data || []" :key="row.provider || row.rowKey || index" class="stub-table-row">{{ row.provider }}|{{ row.provider_label }}|{{ row.tokens }}|{{ row.calls }}|{{ row.cost_yuan }}</div>
+        <slot />
+      </div>`,
+    }
+    const wrapper = mount(Costs, {
+      global: { stubs: { ...stubs, 'el-table': tableStub } },
+    })
+    await flushPromises()
+
+    const distribution = wrapper.findAll('.sub-block').find(
+      block => block.find('.sub-title').exists() && block.find('.sub-title').text() === '供应商分布与单价来源',
+    )
+    expect(distribution, '存在真实供应商时应展示供应商分布').toBeTruthy()
+    expect(distribution!.findAll('.stub-table-row').map(row => row.text())).toEqual([
+      'deepseek|DeepSeek|1000|2|0.003',
+      'qwen|通义千问|600|2|0.002',
+    ])
+    expect(distribution!.text()).not.toMatch(/mock|demo|演示/i)
+
+    // 过滤只作用于展示行：调用次数、总 tokens 与估算费用仍保持后端汇总口径
+    const metrics = wrapper.findAll('.metrics .metric')
+    const metricValue = (label: string) => metrics.find(item => item.find('.k').text() === label)
+      ?.find('.v').text()
+    expect(metricValue('总 tokens')).toBe('1,600')
+    expect(metricValue('估算费用')).toBe('¥0.0050')
+    expect(wrapper.find('.pane-sub').text()).toContain('4 次调用')
   })
 })

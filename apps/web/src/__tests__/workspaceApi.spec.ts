@@ -34,18 +34,25 @@ describe('workspaceApi 使用统一鉴权 client 并遵守后端契约', () => {
     expect(clientMock.delete).toHaveBeenCalledWith('/workspace/favorites/9')
   })
 
-  it('诊断任务：列表/创建/更新/重试/取消', async () => {
+  it('诊断任务：仅列表/详情/已读标记/重试/取消；不提供创建任务接口，PATCH 只发送 is_read', async () => {
+    expect((workspaceApi as any).createTask).toBeUndefined()
     await workspaceApi.listTasks({ status: 'failed', unread: true, limit: 50 })
     expect(clientMock.get).toHaveBeenLastCalledWith('/workspace/tasks', { params: { status: 'failed', unread: true, limit: 50 } })
     await workspaceApi.listTasks({ status: '' })
     expect(clientMock.get).toHaveBeenLastCalledWith('/workspace/tasks', { params: {} })
-    const task = { title: '无法上电诊断', kind: 'chat', session_id: 7, message_id: 42, status: 'running' as const, progress: 20, stage: '分析中' }
-    await workspaceApi.createTask(task)
-    expect(clientMock.post).toHaveBeenCalledWith('/workspace/tasks', task)
-    await workspaceApi.updateTask(3, { status: 'completed', progress: 100, result_summary: '保险丝熔断' })
-    expect(clientMock.patch).toHaveBeenCalledWith('/workspace/tasks/3', { status: 'completed', progress: 100, result_summary: '保险丝熔断' })
-    await workspaceApi.updateTask(3, { is_read: true })
+    await workspaceApi.getTask(7)
+    expect(clientMock.get).toHaveBeenLastCalledWith('/workspace/tasks/7')
+
+    await workspaceApi.updateTask(3, { is_read: false })
+    expect(clientMock.patch).toHaveBeenLastCalledWith('/workspace/tasks/3', { is_read: false })
+    // 即便调用方越权夹带状态/进度字段，客户端也只发送后端允许的 is_read。
+    await (workspaceApi.updateTask as any)(3, {
+      is_read: true, status: 'completed', progress: 100, result_summary: '保险丝熔断', error_message: 'x',
+    })
     expect(clientMock.patch).toHaveBeenLastCalledWith('/workspace/tasks/3', { is_read: true })
+    expect(clientMock.patch.mock.calls[clientMock.patch.mock.calls.length - 1][1]).toEqual({ is_read: true })
+    expect(clientMock.post).not.toHaveBeenCalledWith('/workspace/tasks', expect.anything())
+
     await workspaceApi.retryTask(3)
     expect(clientMock.post).toHaveBeenCalledWith('/workspace/tasks/3/retry')
     await workspaceApi.cancelTask(4)
@@ -62,8 +69,8 @@ describe('workspaceApi 使用统一鉴权 client 并遵守后端契约', () => {
   it('快捷动作：动作名与可选问题进入请求体；证据按消息读取', async () => {
     await workspaceApi.runAction(7, 42, 'checklist', '无法上电')
     expect(clientMock.post).toHaveBeenCalledWith('/workspace/sessions/7/messages/42/actions', { action: 'checklist', question: '无法上电' })
-    await workspaceApi.runAction(7, 42, 'ticket_draft')
-    expect(clientMock.post).toHaveBeenLastCalledWith('/workspace/sessions/7/messages/42/actions', { action: 'ticket_draft' })
+    await workspaceApi.runAction(7, 42, 'customer_reply')
+    expect(clientMock.post).toHaveBeenLastCalledWith('/workspace/sessions/7/messages/42/actions', { action: 'customer_reply' })
     await workspaceApi.getEvidence(7, 42)
     expect(clientMock.get).toHaveBeenCalledWith('/workspace/sessions/7/messages/42/evidence')
   })

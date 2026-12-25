@@ -11,8 +11,25 @@ const stub = vi.hoisted(() => ({
   template: '<div />',
   methods: { scrollToBottom() {} },
 }))
+const inputStub = vi.hoisted(() => ({
+  props: ['modelValue'],
+  emits: ['update:modelValue', 'send'],
+  methods: { onInput(this: any, e: any) { this.$emit('update:modelValue', e.target.value) } },
+  template: '<div data-testid="chat-input-stub">'
+    + '<input data-testid="chat-input-stub-field" :value="modelValue" @input="onInput" />'
+    + '<button data-testid="chat-input-stub-send" @click="$emit(\'send\')">send</button>'
+    + '</div>',
+}))
 
 vi.mock('@/api/client', () => ({ default: { get: vi.fn(), post: vi.fn() } }))
+const workspaceApiMock = vi.hoisted(() => ({
+  listTasks: vi.fn(),
+  getTask: vi.fn(),
+  updateTask: vi.fn(),
+  retryTask: vi.fn(),
+  cancelTask: vi.fn(),
+}))
+vi.mock('@/api/workspace', () => ({ workspaceApi: workspaceApiMock }))
 
 const chatApiMock = vi.hoisted(() => ({
   listSessions: vi.fn(),
@@ -47,11 +64,10 @@ vi.mock('@/composables/useChatBranch', () => ({
 
 vi.mock('@/components/chat/ChatSidebar.vue', () => ({ default: stub }))
 vi.mock('@/components/chat/ChatMessageList.vue', () => ({ default: stub }))
-vi.mock('@/components/chat/ChatInputArea.vue', () => ({ default: stub }))
+vi.mock('@/components/chat/ChatInputArea.vue', () => ({ default: inputStub }))
 vi.mock('@/components/common/UserMenu.vue', () => ({ default: stub }))
 vi.mock('@/components/common/SettingsDialog.vue', () => ({ default: stub }))
 vi.mock('@/components/common/HelpDialog.vue', () => ({ default: stub }))
-vi.mock('@/components/common/DownloadDialog.vue', () => ({ default: stub }))
 vi.mock('@/components/common/BranchPanel.vue', () => ({ default: stub }))
 
 // 任务中心：真实轮询/emit 由 taskCenterDrawer / taskCenterUnified 覆盖；这里用可控桩验证 ChatLayout 的消费与 badge 渲染。
@@ -234,7 +250,9 @@ describe('ChatLayout P2：顶栏只保留“诊断中心”单一入口（上传
     expect(openBtn.text()).toContain('诊断中心')
     // 进行中计数（pending 计入 active）：badge 并入“诊断中心”入口，不虚构独立入口
     expect(openBtn.find('[data-testid="task-center-queue-badge"]').exists()).toBe(true)
-    expect(openBtn.find('[data-testid="task-center-queue-badge"]').text()).toBe('队列 1')
+    expect(openBtn.find('[data-testid="task-center-queue-badge"]').text()).toBe('本地上传 1')
+    expect(openBtn.find('[data-testid="task-center-queue-badge"]').attributes('title')).toContain('本地上传项')
+    expect(openBtn.find('[data-testid="task-center-queue-badge"]').attributes('title')).toContain('不计入诊断任务')
     // 只有一个任务中心入口
     expect(wrapper.findAll('[data-testid="task-center-open"]').length).toBe(1)
 
@@ -254,7 +272,7 @@ describe('ChatLayout P2：顶栏只保留“诊断中心”单一入口（上传
     expect(uploadQueueState.items.some((i) => i.id === 'failed-removable-1')).toBe(false)
     expect(uploadQueueState.items.some((i) => i.id === 'structured-pending-1')).toBe(true)
     await flushPromises()
-    expect(wrapper.find('[data-testid="task-center-queue-badge"]').text()).toBe('队列 1')
+    expect(wrapper.find('[data-testid="task-center-queue-badge"]').text()).toBe('本地上传 1')
   })
 })
 
@@ -349,5 +367,48 @@ describe('ChatLayout P1：跨设备交接领取结果落入新对话草稿', () 
     expect(router.currentRoute.value.query.code).toBeUndefined()
     // 同浏览器接力键未被误写
     expect(sessionStorage.getItem('mobilePendingEvidence')).toBeNull()
+  })
+})
+
+describe('ChatLayout P1：纯文本问答只走聊天，不创建任何伪诊断任务', () => {
+  it('发送纯文本只调用聊天流式接口与聊天记录持久化；不调用任何 workspace 任务写接口、不产生任务计数或本地队列项', async () => {
+    chatApiMock.saveMessage.mockResolvedValue({ data: { id: 99 } })
+    chatApiMock.sendMessageStream.mockImplementation(async (
+      _chatId: number, _text: string, _model: any, onToken: (t: string) => void, onDone: (m: string) => Promise<void> | void,
+    ) => {
+      onToken('这是纯文本问答的流式回答')
+      await onDone('mock')
+    })
+    const { wrapper } = await mountAt('/chat')
+    mounted.push(wrapper)
+    // 打开已有对话的历史记录本身不读写任何诊断任务
+    expect(chatApiMock.getMessages).toHaveBeenCalled()
+    expect(workspaceApiMock.listTasks).not.toHaveBeenCalled()
+    expect(workspaceApiMock.updateTask).not.toHaveBeenCalled()
+
+    const field = wrapper.find('[data-testid="chat-input-stub-field"]')
+    expect(field.exists()).toBe(true)
+    await field.setValue('帮我解释一下这个报错的含义')
+    await wrapper.find('[data-testid="chat-input-stub-send"]').trigger('click')
+    for (let i = 0; i < 4; i += 1) await flushPromises()
+
+    // 只走真实聊天：流式回答 + 用户/助手聊天消息落库
+    expect(chatApiMock.sendMessageStream).toHaveBeenCalledTimes(1)
+    expect(chatApiMock.sendMessageStream.mock.calls[0][0]).toBe(42)
+    expect(chatApiMock.sendMessageStream.mock.calls[0][1]).toBe('帮我解释一下这个报错的含义')
+    const savedRoles = chatApiMock.saveMessage.mock.calls.map((c: any[]) => [c[0], c[1], c[2]])
+    expect(savedRoles).toEqual([
+      [42, 'user', '帮我解释一下这个报错的含义'],
+      [42, 'assistant', '这是纯文本问答的流式回答'],
+    ])
+    expect(uploadQueueState.items).toHaveLength(0)
+
+    // 不创建、不更新、不重试、不取消任何 workspace 任务，也没有假进度/伪任务入口计数
+    for (const [name, fn] of Object.entries(workspaceApiMock)) {
+      expect(fn, `${name} 不应在纯文本问答中被调用`).not.toHaveBeenCalled()
+    }
+    expect(wrapper.find('[data-testid="task-center-active-badge"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="task-center-unread-badge"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="task-center-queue-badge"]').exists()).toBe(false)
   })
 })

@@ -50,6 +50,7 @@ const stubs = {
       '<button class="stub-tab-pending" @click="$emit(\'update:modelValue\', \'pending\'); $emit(\'tab-change\', \'pending\')">pending</button>' +
       '<button class="stub-tab-recheck" @click="$emit(\'update:modelValue\', \'recheck\'); $emit(\'tab-change\', \'recheck\')">recheck</button>' +
       '<button class="stub-tab-all" @click="$emit(\'update:modelValue\', \'all\'); $emit(\'tab-change\', \'all\')">all</button>' +
+      '<button class="stub-tab-attribution" @click="$emit(\'update:modelValue\', \'attribution\'); $emit(\'tab-change\', \'attribution\')">attribution</button>' +
       '</div>',
   },
   'el-tab-pane': {
@@ -220,7 +221,7 @@ describe('黄金集页面搜索与筛选', () => {
 })
 
 describe('黄金集「我创建」页签与统一列', () => {
-  it('「我创建」位于「待我审核」之前，并包含全部状态分类', async () => {
+  it('「我创建」位于「待我审核」之前，并包含全部状态分类；「失败归因」为最后一个页签且默认不挂载', async () => {
     const wrapper = mountQuality()
     await flushPromises()
 
@@ -229,7 +230,12 @@ describe('黄金集「我创建」页签与统一列', () => {
     // 待我审核标签带数量后缀，按前缀判断顺序
     expect(labels[0]).toBe('我创建')
     expect(labels[1]).toMatch(/^待我审核/)
-    expect(labels.slice(2)).toEqual(['待复核', '全部样本'])
+    expect(labels.slice(2)).toEqual(['待复核', '全部样本', '失败归因'])
+    expect(panes[4].attributes('data-pane')).toBe('attribution')
+    // 默认停留在「我创建」：归因工作台未挂载，黄金样本工具栏与体检条正常展示
+    expect(wrapper.find('.failure-page').exists()).toBe(false)
+    expect(wrapper.find('.quality-toolbar').exists()).toBe(true)
+    expect(wrapper.find('.quality-health').exists()).toBe(true)
 
     const minePane = wrapper.find('.stub-pane[data-pane="mine"]')
     const statusLabels = minePane.findAll('.mine-status-btn').map((n) => n.text())

@@ -95,13 +95,19 @@ export interface TaskListParams {
 }
 
 export interface TaskListResponse extends PagedListResponse<WorkspaceTask> {
-  unread_count: number
+  /** 当前用户全量未读真实任务数（不随筛选/分页变化） */
+  unread_count?: number | null
+  /** 当前用户全量活跃真实任务数（pending/running，不随筛选/分页变化） */
+  active_count?: number | null
 }
 
 export type TaskStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
 
+/** 任务中心视图：只读投影自后端真实 Analysis（id 即 Analysis.id）。 */
 export interface WorkspaceTask {
   id: number
+  analysis_id?: number | null
+  log_id?: number | null
   title: string
   kind?: string | null
   status: TaskStatus
@@ -117,16 +123,9 @@ export interface WorkspaceTask {
   completed_at?: string | null
 }
 
-export interface TaskInput {
-  title: string
-  kind?: string
-  session_id?: number | null
-  message_id?: number | string | null
-  status?: TaskStatus
-  progress?: number
-  stage?: string
-  result_summary?: string
-  is_read?: boolean
+/** PATCH /workspace/tasks/{id} 唯一允许的更新体：其余字段由后端 422 拒绝。 */
+export interface TaskReadUpdate {
+  is_read: boolean
 }
 
 export interface Conclusion {
@@ -146,7 +145,7 @@ export interface Conclusion {
   generated_at?: string | null
 }
 
-export type QuickActionType = 'checklist' | 'followup' | 'customer_reply' | 'knowledge_draft' | 'ticket_draft'
+export type QuickActionType = 'checklist' | 'customer_reply' | 'knowledge_draft'
 
 export interface QuickActionResult {
   action: QuickActionType
@@ -222,11 +221,12 @@ export const workspaceApi = {
       params: compactParams(params as Record<string, unknown>),
     })
   },
-  createTask(data: TaskInput) {
-    return client.post<WorkspaceTask>(`${ws}/tasks`, data)
+  getTask(id: number) {
+    return client.get<WorkspaceTask>(`${ws}/tasks/${id}`)
   },
-  updateTask(id: number, data: Partial<TaskInput>) {
-    return client.patch<WorkspaceTask>(`${ws}/tasks/${id}`, data)
+  /** 只更新已读回执，且只发送 is_read 一个字段；调用方额外字段不会透传。 */
+  updateTask(id: number, data: TaskReadUpdate) {
+    return client.patch<WorkspaceTask>(`${ws}/tasks/${id}`, { is_read: data.is_read })
   },
   retryTask(id: number) {
     return client.post<WorkspaceTask>(`${ws}/tasks/${id}/retry`)
